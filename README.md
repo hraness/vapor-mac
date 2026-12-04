@@ -3,20 +3,38 @@
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://vapor.town/brand/vapor-mark-dark.svg" />
       <source media="(prefers-color-scheme: light)" srcset="https://vapor.town/brand/vapor-mark-light.svg" />
-      <img alt="Vapor" src="https://vapor.town/brand/vapor-mark-dark.svg" width="72" height="72" />
+      <img alt="Vapor" src="https://vapor.town/brand/vapor-mark-dark.svg" width="80" height="80" />
     </picture>
   </a>
 </p>
 
 <h1 align="center">Vapor for macOS</h1>
 
-A lightweight macOS menu bar subscription & task router for [`vapord`](https://github.com/hraness/vapor) — paired with [Rex](https://github.com/hraness/rex) for self-organizing task dispatch from anywhere (`⌘⇧V`), or usable standalone as a multi-account AI coding router to watch live quotas, claim earned resets in one click, enroll isolated Claude & Codex profiles, and get notified on limit hits and session handoffs.
+<p align="center">
+  Native macOS 14+ menu bar companion for <a href="https://github.com/hraness/vapor">Vapor</a>.
+  <br />
+  Quick <code>⌘⇧V</code> Rex dispatch, live 5-hour &amp; weekly quota bars, one-click reset claims, and handoff notifications.
+  <br />
+  <a href="#about">About</a>
+  ·
+  <a href="#install">Install</a>
+  ·
+  <a href="#features">Features</a>
+  ·
+  <a href="https://vapor.town/docs/getting-started">Documentation</a>
+  ·
+  <a href="https://vapor.town">vapor.town</a>
+</p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/vapor-mac-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/vapor-mac-light.svg">
   <img alt="Vapor for macOS architecture" src="docs/vapor-mac-light.svg" width="100%">
 </picture>
+
+## About
+
+`Vapor.app` is a lightweight native Swift menu bar companion for [`vapord`](https://github.com/hraness/vapor). Pair it with [Rex](https://www.superlogical.com/rex) to dispatch tasks from anywhere via `⌘⇧V`, or use it standalone to watch live quota windows, claim earned resets in one click, enroll isolated Claude and Codex profiles, and get notified on limit hits and session handoffs.
 
 ## Install
 
