@@ -33,6 +33,7 @@ targets.append(
             .copy("Resources/AppIcon.icns"),
             .copy("Resources/MenuBarIcon.png"),
             .copy("Resources/MenuBarIcon@2x.png"),
+            .copy("Resources/Fonts"),
         ]
     )
 )

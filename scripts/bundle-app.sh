@@ -109,6 +109,14 @@ for icon_png in MenuBarIcon.png MenuBarIcon@2x.png; do
     cp "$RES_SRC/$icon_png" "$OUT_PATH/Contents/Resources/$icon_png"
   fi
 done
+if [[ -d "$RES_SRC/Fonts" ]]; then
+  mkdir -p "$OUT_PATH/Contents/Resources/Fonts"
+  for font_ttf in "$RES_SRC/Fonts"/*.ttf; do
+    if [[ -f "$font_ttf" ]]; then
+      cp "$font_ttf" "$OUT_PATH/Contents/Resources/Fonts/"
+    fi
+  done
+fi
 SWIFTPM_BUNDLE="$(dirname "$BINARY_PATH")/VaporMac_VaporApp.bundle"
 if [[ -d "$SWIFTPM_BUNDLE" ]]; then
   ditto "$SWIFTPM_BUNDLE" "$OUT_PATH/Contents/Resources/VaporMac_VaporApp.bundle"
@@ -121,6 +129,8 @@ cat > "$OUT_PATH/Contents/Info.plist" <<EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>ATSApplicationFontsPath</key>
+  <string>Fonts</string>
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>

@@ -3,10 +3,11 @@ import Foundation
 import SwiftUI
 import VaporMacCore
 
-/// Headless 2× Retina (`800×1040px`) visual verification snapshot renderer for `--render-snapshots <dir>`.
+/// Headless 2× Retina (`840×1080px`) visual verification snapshot renderer for `--render-snapshots <dir>`.
 @MainActor
 enum SnapshotRenderer {
     static func renderAll(to outputDir: String) throws -> [String] {
+        VaporFonts.register()
         let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
         try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
 
@@ -276,8 +277,8 @@ enum SnapshotRenderer {
         [
             TaskRecord(
                 id: "task-01",
-                prompt: "Overhaul Vapor.app with Swiss-grid obsidian tokens",
-                title: "obsidian-panel-overhaul",
+                prompt: "Rebuild Vapor.app with Rex design language and OpenMono Nerd",
+                title: "rex-panel-redesign",
                 provider: .claude,
                 cwd: "/home/dev/src/vapor-mac",
                 project: "vapor-mac",
@@ -288,7 +289,7 @@ enum SnapshotRenderer {
                 sessionId: "sess-101",
                 pid: 4821,
                 state: .working,
-                headline: "Building VaporTheme & borderless FloatingPanel",
+                headline: "Applying OpenMono Nerd & flat Rex layout",
                 createdAtSecs: nowSecs - 135,
                 updatedAtSecs: nowSecs - 4
             ),
@@ -356,7 +357,7 @@ enum SnapshotRenderer {
                 timestampSecs: nowSecs - 14,
                 kind: "task_working",
                 category: .tasks,
-                summary: "obsidian-panel-overhaul running",
+                summary: "rex-panel-redesign running",
                 detail: "vapor-mac/ui"
             ),
             ActivityEntry(

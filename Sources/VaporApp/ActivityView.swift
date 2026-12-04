@@ -24,7 +24,6 @@ struct ActivityView: View {
 
         VStack(spacing: 0) {
             filterBar
-            VaporHairline(subtle: true)
 
             if filtered.isEmpty {
                 emptyState
@@ -35,11 +34,12 @@ struct ActivityView: View {
                             activityRow(entry)
                             if entry.id != lastId {
                                 VaporHairline(subtle: true)
-                                    .padding(.leading, 26)
+                                    .padding(.leading, 32)
+                                    .padding(.trailing, 14)
                             }
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.bottom, 10)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
@@ -61,68 +61,61 @@ struct ActivityView: View {
                     store.clearActivity()
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(VaporTheme.inkSubtle)
+                .font(VaporFont.regular(12))
+                .foregroundStyle(VaporTheme.inkMuted)
                 .accessibilityIdentifier("vapor.activity.clear")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
     }
 
     private func activityRow(_ entry: ActivityEntry) -> some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: 10) {
             Circle()
                 .fill(dotColor(for: entry))
                 .frame(width: 6, height: 6)
+                .padding(.top, 6)
 
-            Text(entry.summary)
-                .font(.system(size: 11.5))
-                .foregroundStyle(VaporTheme.ink)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .layoutPriority(1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.summary)
+                    .font(VaporFont.regular(12.5))
+                    .foregroundStyle(VaporTheme.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
 
-            Spacer(minLength: 4)
-
-            if let detail = entry.detail, !detail.isEmpty {
-                VaporMonoChip(text: detail)
-                    .frame(maxWidth: 112, alignment: .trailing)
+                if let detail = entry.detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(VaporFont.regular(12))
+                        .foregroundStyle(VaporTheme.inkMuted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(DurationFormatter.formatElapsed(since: entry.timestampSecs, nowSecs: store.nowSecs))
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+            Text(VaporTheme.relativeTime(since: entry.timestampSecs, nowSecs: store.nowSecs))
+                .font(VaporFont.regular(12))
                 .monospacedDigit()
-                .foregroundStyle(VaporTheme.inkSubtle)
-                .frame(minWidth: 26, alignment: .trailing)
+                .foregroundStyle(VaporTheme.inkMuted)
+                .padding(.top, 1)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
     }
 
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(emptyTitle.uppercased())
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .kerning(0.6)
-                .foregroundStyle(VaporTheme.inkSubtle)
+        VStack(alignment: .leading, spacing: 6) {
+            VaporSectionHeader(emptyTitle)
             Text("Task transitions, limit hits, and account rotations appear here in real time.")
-                .font(.system(size: 12))
+                .font(VaporFont.regular(12.5))
                 .foregroundStyle(VaporTheme.inkMuted)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 10)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(VaporTheme.card)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
-        )
-        .padding(.horizontal, 12)
-        .padding(.top, 10)
+        .padding(.horizontal, 8)
+        .padding(.top, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 

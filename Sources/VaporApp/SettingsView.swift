@@ -39,30 +39,29 @@ struct SettingsView: View {
             subpageHeader
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    // Daemon Endpoint Card
+                VStack(alignment: .leading, spacing: 14) {
+                    // Daemon Endpoint
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("DAEMON ENDPOINT")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .kerning(0.6)
-                            .foregroundStyle(VaporTheme.inkSubtle)
+                        Text("Daemon Endpoint")
+                            .font(VaporFont.bold(12))
+                            .foregroundStyle(VaporTheme.inkMuted)
 
                         TextField("http://127.0.0.1:7845", text: $urlDraft)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(VaporFont.regular(13))
                             .foregroundStyle(VaporTheme.ink)
                             .focused($isURLFocused)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7.5)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
                             .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(VaporTheme.well)
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(VaporTheme.fieldBg)
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .strokeBorder(
-                                        isURLFocused ? VaporTheme.accent.opacity(0.65) : VaporTheme.rule,
-                                        lineWidth: 0.75
+                                        isURLFocused ? VaporTheme.focusRing : Color.white.opacity(0.06),
+                                        lineWidth: isURLFocused ? 1 : 0.5
                                     )
                             )
 
@@ -79,26 +78,18 @@ struct SettingsView: View {
                             .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
                         }
                     }
-                    .padding(12)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(VaporTheme.card)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
-                    )
 
-                    // Preferences Card
+                    VaporHairline()
+
+                    // Preferences
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("PREFERENCES")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .kerning(0.6)
-                            .foregroundStyle(VaporTheme.inkSubtle)
+                        Text("Preferences")
+                            .font(VaporFont.bold(12))
+                            .foregroundStyle(VaporTheme.inkMuted)
 
                         Toggle(isOn: $launchAtLogin) {
                             Text("Launch at Login")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(VaporFont.regular(13))
                                 .foregroundStyle(VaporTheme.ink)
                         }
                         .toggleStyle(VaporToggleStyle())
@@ -109,15 +100,13 @@ struct SettingsView: View {
 
                         if isTranslocated {
                             Text("Move Vapor.app to /Applications to enable Launch at Login.")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(VaporTheme.inkSubtle)
+                                .font(VaporFont.regular(11.5))
+                                .foregroundStyle(VaporTheme.inkMuted)
                         }
-
-                        VaporHairline(subtle: true)
 
                         Toggle(isOn: $notificationsToggle) {
                             Text("Notifications")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(VaporFont.regular(13))
                                 .foregroundStyle(VaporTheme.ink)
                         }
                         .toggleStyle(VaporToggleStyle())
@@ -126,22 +115,14 @@ struct SettingsView: View {
                             Task { await updateNotifications(enabled) }
                         }
                     }
-                    .padding(12)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(VaporTheme.card)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
-                    )
 
-                    // Maintenance & Diagnostics Card
-                    VStack(alignment: .leading, spacing: 9) {
-                        Text("TOOLS & DIAGNOSTICS")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .kerning(0.6)
-                            .foregroundStyle(VaporTheme.inkSubtle)
+                    VaporHairline()
+
+                    // Tools & Diagnostics
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Tools & Diagnostics")
+                            .font(VaporFont.bold(12))
+                            .foregroundStyle(VaporTheme.inkMuted)
 
                         HStack(spacing: 8) {
                             Button("Import Local Accounts") {
@@ -160,56 +141,40 @@ struct SettingsView: View {
                             .accessibilityIdentifier("vapor.settings.copyDiagnostics")
                         }
 
-                        Button("Check for Updates…") {
-                            onCheckForUpdates()
+                        HStack(spacing: 8) {
+                            Button("Check for Updates...") {
+                                onCheckForUpdates()
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                            .disabled(!canCheckForUpdates)
+
+                            Spacer()
+
+                            Button("Quit Vapor") {
+                                onQuit()
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .destructive, compact: true))
                         }
-                        .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
-                        .disabled(!canCheckForUpdates)
 
                         if let statusNote {
                             Text(statusNote)
-                                .font(.system(size: 10.5, design: .monospaced))
+                                .font(VaporFont.regular(11.5))
                                 .foregroundStyle(VaporTheme.inkMuted)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(VaporTheme.card)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
-                    )
-
-                    // App Version & Quit Row
-                    HStack {
-                        HStack(spacing: 6) {
-                            Text("VAPOR")
-                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                .kerning(0.8)
-                                .foregroundStyle(VaporTheme.inkMuted)
-                            VaporMonoChip(text: "v\(VaporMacVersion.current) (\(VaporMacVersion.buildNumber))")
-                        }
-
-                        Spacer()
-
-                        Button("Quit Vapor") {
-                            onQuit()
-                        }
-                        .buttonStyle(VaporActionButtonStyle(variant: .destructive, compact: true))
-                    }
-                    .padding(.horizontal, 2)
-                    .padding(.top, 2)
                 }
-                .padding(12)
+                .padding(14)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-            VaporMicroFooter(store: store)
+            VaporSubpageBottomBar(
+                leftLabel: "Vapor v\(VaporMacVersion.current) (\(VaporMacVersion.buildNumber))"
+            ) {
+                store.page = .pool
+            }
         }
-        .background(VaporTheme.canvas)
+        .background(VaporTheme.panelBg)
     }
 
     private var subpageHeader: some View {
@@ -224,16 +189,14 @@ struct SettingsView: View {
                 .help("Back")
                 .accessibilityIdentifier("vapor.settings.back")
 
-                Text("SETTINGS")
-                    .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                    .kerning(0.9)
+                Text("Settings")
+                    .font(VaporFont.bold(13.5))
                     .foregroundStyle(VaporTheme.ink)
 
                 Spacer()
             }
-            .padding(.horizontal, 10)
-            .frame(height: VaporTheme.headerHeight)
-            .background(VaporTheme.header)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
 
             VaporHairline()
         }

@@ -13,7 +13,7 @@ struct PoolView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            topCommandArea
 
             if LocalDaemonDiscovery.isTranslocatedOrDMG(bundlePath: Bundle.main.bundlePath) {
                 banner(
@@ -39,17 +39,12 @@ struct PoolView: View {
                 }
             }
 
-            if isConnected {
-                commandComposer
-                tabStrip
-            }
-
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-            VaporMicroFooter(store: store)
+            bottomBar
         }
-        .background(VaporTheme.canvas)
+        .background(VaporTheme.panelBg)
         .onChange(of: store.shouldFocusPrompt) { _, _ in
             focusPromptIfNeeded()
         }
@@ -61,94 +56,32 @@ struct PoolView: View {
         }
     }
 
-    // MARK: - Header (`44pt`, `#161616` + `0.5pt` bottom rule)
+    // MARK: - Top Command / Dispatch Area (Zero Wasted Header Chrome)
 
-    private var header: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(statusDotColor)
-                    .frame(width: 7, height: 7)
-
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("VAPOR")
-                        .font(.system(size: 12, weight: .bold, design: .monospaced))
-                        .kerning(1.2)
-                        .foregroundStyle(VaporTheme.ink)
-
-                    Text(connectionSubtitle)
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(VaporTheme.inkMuted)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-
-                Spacer(minLength: 4)
-
-                HStack(spacing: 2) {
-                    Button {
-                        Task { await store.probeNow() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .buttonStyle(VaporToolButtonStyle())
-                    .help("Probe account usage now")
-                    .disabled(!isConnected || store.isBusy)
-                    .accessibilityIdentifier("vapor.header.probe")
-
-                    Button {
-                        store.page = .addAccount
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .buttonStyle(VaporToolButtonStyle())
-                    .help("Add account")
-                    .disabled(!isConnected)
-                    .accessibilityIdentifier("vapor.header.addAccount")
-
-                    Button {
-                        store.page = .settings
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                    .buttonStyle(VaporToolButtonStyle())
-                    .help("Settings")
-                    .accessibilityIdentifier("vapor.header.settings")
-                }
-            }
-            .padding(.horizontal, 12)
-            .frame(height: VaporTheme.headerHeight)
-            .background(VaporTheme.header)
-
-            VaporHairline()
-        }
-    }
-
-    // MARK: - Unified Command Composer (`#0d0d0d` well, terracotta focus border)
-
-    private var commandComposer: some View {
+    private var topCommandArea: some View {
         let projectActive = store.state.projects.first(where: { $0.name == store.selectedProject })?.activeRexSession ?? false
         let providerColor = VaporTheme.providerColor(store.selectedProvider)
 
         return VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top, spacing: 7) {
+                // Recessed `#2a2b30` dispatch pill (`38pt`-min, `8pt` radius)
+                HStack(alignment: .top, spacing: 8) {
                     Text("›")
-                        .font(.system(size: 15, weight: .bold, design: .monospaced))
-                        .foregroundStyle(VaporTheme.accent)
-                        .padding(.top, -1)
+                        .font(VaporFont.bold(14))
+                        .foregroundStyle(isPromptFocused || canDispatch ? VaporTheme.accent : VaporTheme.inkMuted)
+                        .padding(.top, 1)
 
                     TextField(
-                        "Dispatch a task to Rex…",
+                        "Dispatch a task to Rex...",
                         text: $store.dispatchPrompt,
                         axis: .vertical
                     )
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13))
+                    .font(VaporFont.regular(13.5))
                     .foregroundStyle(VaporTheme.ink)
                     .lineLimit(1...3)
                     .focused($isPromptFocused)
+                    .disabled(!isConnected)
                     .onKeyPress(keys: [.return]) { press in
                         if press.modifiers.contains(.command) {
                             submitDispatch()
@@ -158,179 +91,264 @@ struct PoolView: View {
                     }
                     .accessibilityIdentifier("vapor.dispatch.input")
                 }
-                .padding(.horizontal, 10)
-                .padding(.top, 9)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
+                .frame(minHeight: 38, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(VaporTheme.fieldBg)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(
+                            isPromptFocused ? VaporTheme.focusRing : Color.white.opacity(0.06),
+                            lineWidth: isPromptFocused ? 1 : 0.5
+                        )
+                )
 
+                // Slim `28pt` control row underneath
                 HStack(spacing: 6) {
-                    Menu {
-                        Button {
-                            store.selectedProject = nil
-                        } label: {
-                            if store.selectedProject == nil {
-                                Label("Auto", systemImage: "checkmark")
-                            } else {
-                                Text("Auto")
+                    if isConnected {
+                        Menu {
+                            Button {
+                                store.selectedProject = nil
+                            } label: {
+                                if store.selectedProject == nil {
+                                    Label("Auto", systemImage: "checkmark")
+                                } else {
+                                    Text("Auto")
+                                }
                             }
-                        }
 
-                        if !store.state.projects.isEmpty {
-                            Divider()
-                            ForEach(store.state.projects) { project in
-                                Button {
-                                    store.selectedProject = project.name
-                                } label: {
-                                    let label = project.activeRexSession ? "\(project.name) (Rex)" : project.name
-                                    if store.selectedProject == project.name {
-                                        Label(label, systemImage: "checkmark")
-                                    } else {
-                                        Text(label)
+                            if !store.state.projects.isEmpty {
+                                Divider()
+                                ForEach(store.state.projects) { project in
+                                    Button {
+                                        store.selectedProject = project.name
+                                    } label: {
+                                        let label = project.activeRexSession ? "\(project.name) (Rex)" : project.name
+                                        if store.selectedProject == project.name {
+                                            Label(label, systemImage: "checkmark")
+                                        } else {
+                                            Text(label)
+                                        }
                                     }
                                 }
                             }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(store.selectedProject == nil ? VaporTheme.inkSubtle : (projectActive ? VaporTheme.ok : VaporTheme.inkMuted))
+                                    .frame(width: 6, height: 6)
+                                Text(store.selectedProject ?? "Auto")
+                                    .font(VaporFont.regular(12))
+                                    .foregroundStyle(VaporTheme.ink.opacity(0.90))
+                                    .lineLimit(1)
+                                Text("▾")
+                                    .font(VaporFont.regular(11.5))
+                                    .foregroundStyle(VaporTheme.inkMuted)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(VaporTheme.fieldBg)
+                            )
                         }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(store.selectedProject == nil ? VaporTheme.inkSubtle : (projectActive ? VaporTheme.ok : VaporTheme.inkMuted))
-                                .frame(width: 5.5, height: 5.5)
-                            Text(store.selectedProject ?? "Auto")
-                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(VaporTheme.ink.opacity(0.86))
-                                .lineLimit(1)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8, weight: .semibold))
-                                .foregroundStyle(VaporTheme.inkSubtle)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.white.opacity(0.05), in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
-                        )
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .accessibilityIdentifier("vapor.dispatch.project")
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                        .accessibilityIdentifier("vapor.dispatch.project")
 
-                    Menu {
-                        ForEach([ProviderKind.claude, .codex], id: \.rawValue) { provider in
-                            Button {
-                                store.selectedProvider = provider
-                            } label: {
-                                if store.selectedProvider == provider {
-                                    Label(provider.displayName, systemImage: "checkmark")
-                                } else {
-                                    Text(provider.displayName)
+                        Menu {
+                            ForEach([ProviderKind.claude, .codex], id: \.rawValue) { provider in
+                                Button {
+                                    store.selectedProvider = provider
+                                } label: {
+                                    if store.selectedProvider == provider {
+                                        Label(provider.displayName, systemImage: "checkmark")
+                                    } else {
+                                        Text(provider.displayName)
+                                    }
                                 }
                             }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(providerColor)
+                                    .frame(width: 6, height: 6)
+                                Text(store.selectedProvider.displayName)
+                                    .font(VaporFont.regular(12))
+                                    .foregroundStyle(VaporTheme.ink.opacity(0.90))
+                                    .lineLimit(1)
+                                Text("▾")
+                                    .font(VaporFont.regular(11.5))
+                                    .foregroundStyle(VaporTheme.inkMuted)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(VaporTheme.fieldBg)
+                            )
                         }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(providerColor)
-                                .frame(width: 5.5, height: 5.5)
-                            Text(store.selectedProvider.displayName)
-                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(providerColor)
-                                .lineLimit(1)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8, weight: .semibold))
-                                .foregroundStyle(providerColor.opacity(0.7))
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(providerColor.opacity(0.11), in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(providerColor.opacity(0.28), lineWidth: 0.5)
-                        )
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                        .accessibilityIdentifier("vapor.dispatch.provider")
+                    } else {
+                        Text(connectionSubtitle)
+                            .font(VaporFont.regular(12))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                            .lineLimit(1)
                     }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .accessibilityIdentifier("vapor.dispatch.provider")
 
                     Spacer(minLength: 4)
 
-                    Button {
-                        submitDispatch()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("Dispatch")
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text("⌘↵")
-                                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                                .opacity(canDispatch ? 0.72 : 0.65)
+                    Circle()
+                        .fill(statusDotColor)
+                        .frame(width: 7, height: 7)
+                        .help(connectionSubtitle)
+                        .padding(.trailing, 4)
+
+                    HStack(spacing: 2) {
+                        Button {
+                            Task { await store.probeNow() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
                         }
-                        .foregroundStyle(canDispatch ? VaporTheme.canvas : VaporTheme.inkSubtle)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(
-                            Capsule()
-                                .fill(canDispatch ? VaporTheme.ink : Color.white.opacity(0.06))
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(canDispatch ? Color.clear : VaporTheme.ruleSubtle, lineWidth: 0.5)
-                        )
+                        .buttonStyle(VaporToolButtonStyle())
+                        .help("Probe account usage now")
+                        .disabled(!isConnected || store.isBusy)
+                        .accessibilityIdentifier("vapor.header.probe")
+
+                        Button {
+                            store.page = .addAccount
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .buttonStyle(VaporToolButtonStyle())
+                        .help("Add account")
+                        .disabled(!isConnected)
+                        .accessibilityIdentifier("vapor.header.addAccount")
+
+                        Button {
+                            store.page = .settings
+                        } label: {
+                            Image(systemName: "gearshape")
+                        }
+                        .buttonStyle(VaporToolButtonStyle())
+                        .help("Settings")
+                        .accessibilityIdentifier("vapor.header.settings")
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!canDispatch)
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .help("Dispatch task (⌘↵)")
-                    .accessibilityIdentifier("vapor.dispatch.send")
                 }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 8)
+                .frame(height: 28)
             }
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(VaporTheme.well)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(
-                        isPromptFocused ? VaporTheme.accent.opacity(0.65) : VaporTheme.rule,
-                        lineWidth: 0.75
-                    )
-            )
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, 4)
+            .padding(12)
+
+            VaporHairline()
         }
     }
 
-    // MARK: - Custom Underline Tabs
+    // MARK: - Rex-Style Bottom Bar (`38pt` tall, `0.5pt` top hairline)
 
-    private var tabStrip: some View {
+    private var bottomBar: some View {
         let activeCount = store.state.tasks.filter { $0.state.isActive }.count
-        return VaporUnderlineTabs(
-            selection: $store.selectedTab,
-            items: [
-                VaporUnderlineTabItem(
-                    id: .tasks,
+
+        return VStack(spacing: 0) {
+            VaporHairline()
+
+            HStack(spacing: 4) {
+                bottomTabButton(
+                    tab: .tasks,
                     title: "Tasks",
                     count: activeCount,
                     accessibilityId: "vapor.tab.tasks"
-                ),
-                VaporUnderlineTabItem(
-                    id: .pool,
+                )
+                bottomTabButton(
+                    tab: .pool,
                     title: "Pool",
+                    count: nil,
                     accessibilityId: "vapor.tab.pool"
-                ),
-                VaporUnderlineTabItem(
-                    id: .activity,
+                )
+                bottomTabButton(
+                    tab: .activity,
                     title: "Activity",
+                    count: nil,
                     accessibilityId: "vapor.tab.activity"
-                ),
-            ]
-        )
+                )
+
+                Spacer(minLength: 6)
+
+                if canDispatch {
+                    Button {
+                        submitDispatch()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text("Dispatch")
+                                .font(VaporFont.bold(12))
+                                .foregroundStyle(VaporTheme.ink)
+                            VaporKeycap(text: "⌘↩", highlighted: true)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .help("Dispatch task (⌘↩)")
+                    .accessibilityIdentifier("vapor.dispatch.send")
+                } else {
+                    HStack(spacing: 6) {
+                        Text("Toggle")
+                            .font(VaporFont.regular(12))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                        VaporKeycap(text: "⌘⇧V")
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: VaporTheme.bottomBarHeight)
+            .background(VaporTheme.panelBg)
+        }
+    }
+
+    private func bottomTabButton(
+        tab: MainTab,
+        title: String,
+        count: Int?,
+        accessibilityId: String
+    ) -> some View {
+        let isSelected = store.selectedTab == tab
+
+        return Button {
+            store.selectedTab = tab
+        } label: {
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(isSelected ? VaporFont.bold(12) : VaporFont.regular(12))
+                    .foregroundStyle(isSelected ? VaporTheme.ink : VaporTheme.inkMuted)
+
+                if let count, count > 0 {
+                    Text("\(count)")
+                        .font(VaporFont.regular(11.5))
+                        .monospacedDigit()
+                        .foregroundStyle(isSelected ? VaporTheme.ink : VaporTheme.inkMuted)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isSelected ? VaporTheme.tabActiveBg : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!isConnected)
+        .accessibilityIdentifier(accessibilityId)
     }
 
     private var canDispatch: Bool {
-        !store.isBusy && !store.dispatchPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        isConnected && !store.isBusy && !store.dispatchPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func focusPromptIfNeeded() {
@@ -352,7 +370,7 @@ struct PoolView: View {
     @ViewBuilder
     private var content: some View {
         if !isConnected {
-            disconnectedCard
+            disconnectedView
         } else {
             switch store.selectedTab {
             case .tasks:
@@ -365,44 +383,78 @@ struct PoolView: View {
         }
     }
 
+    // MARK: - Pool Tab (Flat Accounts + Flat Vapor Browser)
+
     private var poolContent: some View {
-        ScrollView {
-            LazyVStack(spacing: 8) {
-                if store.state.accounts.isEmpty {
-                    emptyPoolCard
+        let accounts = store.state.accounts
+        let lastAccountId = accounts.last?.id
+
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                VaporSectionHeader("Accounts")
+
+                if accounts.isEmpty {
+                    emptyPoolView
                 } else {
-                    ForEach(store.state.accounts) { account in
-                        accountCard(account)
+                    VStack(spacing: 0) {
+                        ForEach(accounts) { account in
+                            accountRow(account)
+                            if account.id != lastAccountId {
+                                VaporHairline(subtle: true)
+                                    .padding(.leading, 48)
+                                    .padding(.trailing, 10)
+                            }
+                        }
                     }
                 }
 
-                browserCompanionCard
+                VaporHairline()
+                    .padding(.horizontal, 10)
+                    .padding(.top, 8)
+
+                browserSection
             }
-            .padding(12)
+            .padding(.horizontal, 8)
+            .padding(.top, 2)
+            .padding(.bottom, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    // MARK: - Account Card
+    // MARK: - Flat Account Row
 
-    private func accountCard(_ account: AccountRecord) -> some View {
-        let providerColor = VaporTheme.providerColor(account.provider)
+    private func accountRow(_ account: AccountRecord) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
+                VaporProviderBadge(provider: account.provider)
 
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(providerColor)
-                    .frame(width: 7, height: 7)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(account.label)
+                        .font(VaporFont.bold(13.5))
+                        .foregroundStyle(VaporTheme.ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
 
-                Text(account.label)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(VaporTheme.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    HStack(spacing: 8) {
+                        readinessLabel(account.readiness)
 
-                Spacer(minLength: 4)
+                        if account.activeSessions > 0 {
+                            Text("· \(account.activeSessions) active")
+                                .font(VaporFont.regular(12))
+                                .monospacedDigit()
+                                .foregroundStyle(VaporTheme.inkMuted)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                readinessPill(account.readiness)
+                if account.usage?.earnedResetAvailable == true {
+                    Button("Claim Reset") {
+                        Task { await store.claimReset(accountId: account.id) }
+                    }
+                    .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
+                    .disabled(store.isBusy)
+                }
 
                 Menu {
                     if account.readiness.isHeld {
@@ -424,13 +476,10 @@ struct PoolView: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(VaporTheme.inkMuted)
-                        .frame(width: 22, height: 22)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(Color.white.opacity(0.04))
-                        )
+                        .frame(width: 24, height: 24)
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
@@ -438,7 +487,7 @@ struct PoolView: View {
             }
 
             if let usage = account.usage, (usage.fiveHour != nil || usage.weekly != nil) {
-                VStack(spacing: 5) {
+                VStack(spacing: 6) {
                     if let fiveHour = usage.fiveHour {
                         quotaBar(title: "5h", window: fiveHour)
                     }
@@ -446,37 +495,13 @@ struct PoolView: View {
                         quotaBar(title: "7d", window: weekly)
                     }
                 }
-            }
-
-            HStack(spacing: 8) {
-                VaporMonoChip(
-                    text: providerShortName(account.provider).lowercased(),
-                    tint: providerColor
-                )
-
-                if account.activeSessions > 0 {
-                    Text("\(account.activeSessions) active")
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(VaporTheme.inkMuted)
-                }
-
-                Spacer()
-
-                if account.usage?.earnedResetAvailable == true {
-                    Button("Claim Reset") {
-                        Task { await store.claimReset(accountId: account.id) }
-                    }
-                    .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
-                    .disabled(store.isBusy)
-                }
+                .padding(.leading, 38)
             }
 
             if let pending = pendingForceRemove, pending.id == account.id {
-                VaporHairline(subtle: true)
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Text("\(pending.activeSessions) active lease\(pending.activeSessions == 1 ? "" : "s"). Force remove?")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(VaporFont.regular(12))
                         .foregroundStyle(VaporTheme.err)
                     Spacer()
                     Button("Cancel") {
@@ -489,18 +514,13 @@ struct PoolView: View {
                     }
                     .buttonStyle(VaporActionButtonStyle(variant: .destructive, compact: true))
                 }
+                .padding(.leading, 38)
+                .padding(.top, 2)
             }
         }
-        .padding(11)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(VaporTheme.card)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
-        )
     }
 
     private func quotaBar(title: String, window: QuotaWindow) -> some View {
@@ -509,38 +529,38 @@ struct PoolView: View {
 
         return HStack(spacing: 8) {
             Text(title)
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(VaporTheme.inkSubtle)
-                .frame(width: 18, alignment: .leading)
+                .font(VaporFont.regular(12))
+                .foregroundStyle(VaporTheme.inkMuted)
+                .frame(width: 20, alignment: .leading)
 
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(VaporTheme.well)
+                        .fill(VaporTheme.fieldBg)
                     Capsule()
                         .fill(barColor)
-                        .frame(width: max(fraction > 0 ? 4 : 0, geo.size.width * fraction))
+                        .frame(width: max(fraction > 0 ? 5 : 0, geo.size.width * fraction))
                 }
             }
-            .frame(height: 4)
+            .frame(height: 5)
 
             Text("\(Int(window.percentUsed.rounded()))%")
-                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .font(VaporFont.regular(12))
                 .monospacedDigit()
-                .foregroundStyle(fraction >= 0.90 ? VaporTheme.err : VaporTheme.inkMuted)
-                .frame(width: 32, alignment: .trailing)
+                .foregroundStyle(fraction >= 0.90 ? VaporTheme.err : VaporTheme.ink)
+                .frame(width: 38, alignment: .trailing)
 
             if let resetsAt = window.resetsAtSecs {
                 Text(DurationFormatter.formatResetCountdown(resetsAtSecs: resetsAt, nowSecs: store.nowSecs))
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .font(VaporFont.regular(12))
                     .monospacedDigit()
-                    .foregroundStyle(VaporTheme.inkSubtle)
-                    .frame(width: 44, alignment: .trailing)
+                    .foregroundStyle(VaporTheme.inkMuted)
+                    .frame(width: 54, alignment: .trailing)
             }
         }
     }
 
-    private func readinessPill(_ readiness: AccountReadiness) -> some View {
+    private func readinessLabel(_ readiness: AccountReadiness) -> some View {
         let color: Color = switch readiness {
         case .ready: VaporTheme.ok
         case .limited: VaporTheme.warn
@@ -548,71 +568,67 @@ struct PoolView: View {
         case .signedOut: VaporTheme.err
         case .unknown: VaporTheme.inkMuted
         }
-        return VaporStatusPill(text: readiness.displayLabel, color: color, showDot: true)
+        return HStack(spacing: 5) {
+            Circle()
+                .fill(color)
+                .frame(width: 6, height: 6)
+            Text(readiness.displayLabel)
+                .font(VaporFont.regular(12))
+                .foregroundStyle(color == VaporTheme.inkMuted ? VaporTheme.inkMuted : color)
+        }
     }
 
-    // MARK: - Vapor Browser Companion Card
+    // MARK: - Flat Vapor Browser Section
 
-    private var browserCompanionCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private var browserSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
             switch store.browserStatus {
             case .notInstalled:
-                HStack(spacing: 6) {
-                    Image(systemName: "globe")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(VaporTheme.inkMuted)
-                    Text("VAPOR BROWSER")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .kerning(0.6)
-                        .foregroundStyle(VaporTheme.ink)
-                    Spacer()
+                VaporSectionHeader("Vapor Browser") {
                     Button {
                         store.refreshBrowserStatus()
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 10, weight: .medium))
                     }
                     .buttonStyle(VaporToolButtonStyle())
                     .help("Recheck Vapor Browser")
                 }
 
-                Text("Shared headless WebKit browser for agents")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(VaporTheme.inkMuted)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Shared headless WebKit browser for agents.")
+                        .font(VaporFont.regular(12))
+                        .foregroundStyle(VaporTheme.inkMuted)
 
-                HStack(spacing: 6) {
-                    Button("Install Vapor Browser") {
-                        store.installVaporBrowser()
-                    }
-                    .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
-                    .accessibilityIdentifier("vapor.browser.install")
+                    HStack(spacing: 8) {
+                        Button("Install Vapor Browser") {
+                            store.installVaporBrowser()
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
+                        .accessibilityIdentifier("vapor.browser.install")
 
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(LocalBrowserDiscovery.installCommand, forType: .string)
-                        copiedBrowserInstall = true
-                    } label: {
-                        Image(systemName: copiedBrowserInstall ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 10))
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(LocalBrowserDiscovery.installCommand, forType: .string)
+                            copiedBrowserInstall = true
+                        } label: {
+                            Image(systemName: copiedBrowserInstall ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 11.5))
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                        .help("Copy install command")
                     }
-                    .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
-                    .help("Copy install command")
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
 
             case .stopped:
-                HStack(spacing: 7) {
-                    Circle()
-                        .fill(VaporTheme.warn)
-                        .frame(width: 7, height: 7)
-                    Text("VAPOR BROWSER")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .kerning(0.6)
-                        .foregroundStyle(VaporTheme.ink)
-                    Spacer()
-                    VaporStatusPill(text: "Stopped", color: VaporTheme.warn, showDot: false)
+                VaporSectionHeader("Vapor Browser", dotColor: VaporTheme.warn) {
+                    Text("Stopped")
+                        .font(VaporFont.regular(12))
+                        .foregroundStyle(VaporTheme.warn)
                 }
 
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Button("Start Daemon") {
                         Task { await store.startBrowserDaemon() }
                     }
@@ -625,205 +641,136 @@ struct PoolView: View {
                     }
                     .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
 
-            case .running(let version, let tabs, let profiles):
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(VaporTheme.ok)
-                        .frame(width: 7, height: 7)
-                    Text("VAPOR BROWSER")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .kerning(0.6)
-                        .foregroundStyle(VaporTheme.ink)
-                    VaporMonoChip(text: "v\(version)")
-                    Spacer()
-                    Text("\(tabs.count) \(tabs.count == 1 ? "tab" : "tabs") · \(profiles.count) \(profiles.count == 1 ? "profile" : "profiles")")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(VaporTheme.inkSubtle)
+            case .running(let version, let tabs, _):
+                VaporSectionHeader("Vapor Browser", dotColor: VaporTheme.ok) {
+                    HStack(spacing: 8) {
+                        Text("v\(version) · \(tabs.count) \(tabs.count == 1 ? "tab" : "tabs")")
+                            .font(VaporFont.regular(12))
+                            .monospacedDigit()
+                            .foregroundStyle(VaporTheme.inkMuted)
+
+                        if tabs.count > 1 {
+                            Button("Close All") {
+                                Task { await store.closeAllBrowserTabs() }
+                            }
+                            .buttonStyle(.plain)
+                            .font(VaporFont.regular(11.5))
+                            .foregroundStyle(VaporTheme.inkSubtle)
+                            .disabled(store.isBusy)
+                            .accessibilityIdentifier("vapor.browser.closeAll")
+                        }
+                    }
                 }
 
-                if !tabs.isEmpty {
-                    VStack(spacing: 4) {
+                if tabs.isEmpty {
+                    Text("No open browser tabs.")
+                        .font(VaporFont.regular(12))
+                        .foregroundStyle(VaporTheme.inkMuted)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                } else {
+                    VStack(spacing: 2) {
                         ForEach(tabs.prefix(5)) { tab in
-                            browserTabRow(tab)
+                            BrowserTabRowView(tab: tab, isBusy: store.isBusy) {
+                                Task { await store.closeBrowserTab(tabId: tab.tabId) }
+                            }
                         }
-                    }
 
-                    if tabs.count > 5 || tabs.count > 1 {
-                        HStack {
-                            if tabs.count > 5 {
-                                Text("+\(tabs.count - 5) more")
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(VaporTheme.inkSubtle)
-                            }
-                            Spacer()
-                            if tabs.count > 1 {
-                                Button("Close All") {
-                                    Task { await store.closeAllBrowserTabs() }
-                                }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                                .foregroundStyle(VaporTheme.inkSubtle)
-                                .disabled(store.isBusy)
-                                .accessibilityIdentifier("vapor.browser.closeAll")
-                            }
+                        if tabs.count > 5 {
+                            Text("+\(tabs.count - 5) more")
+                                .font(VaporFont.regular(12))
+                                .foregroundStyle(VaporTheme.inkMuted)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 10)
+                                .padding(.top, 2)
                         }
                     }
                 }
             }
         }
-        .padding(11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(VaporTheme.card)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
-        )
         .accessibilityIdentifier("vapor.browser.card")
-    }
-
-    private func browserTabRow(_ tab: BrowserTab) -> some View {
-        let label = tab.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? tab.displayHost
-            : tab.title
-
-        return HStack(spacing: 6) {
-            Text(label)
-                .font(.system(size: 11))
-                .foregroundStyle(VaporTheme.ink.opacity(0.88))
-                .lineLimit(1)
-                .truncationMode(.tail)
-
-            Spacer(minLength: 4)
-
-            if !tab.profile.isEmpty {
-                VaporMonoChip(text: tab.profile)
-            }
-
-            Button {
-                Task { await store.closeBrowserTab(tabId: tab.tabId) }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(VaporTheme.inkSubtle)
-                    .frame(width: 18, height: 18)
-            }
-            .buttonStyle(.plain)
-            .help("Close tab")
-            .disabled(store.isBusy)
-            .accessibilityIdentifier("vapor.browser.closeTab.\(tab.tabId)")
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(VaporTheme.well)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .strokeBorder(VaporTheme.ruleSubtle, lineWidth: 0.5)
-        )
     }
 
     // MARK: - Disconnected & Empty Pool States
 
-    private var disconnectedCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(VaporTheme.err)
-                    .frame(width: 7, height: 7)
-                Text("VAPORD OFFLINE")
-                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                    .kerning(0.6)
-                    .foregroundStyle(VaporTheme.ink)
-            }
+    private var disconnectedView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VaporSectionHeader("vapord offline", dotColor: VaporTheme.err)
 
-            if store.endpoint.isLocalLoopback {
-                if store.localDaemonPath != nil {
-                    Text("Local vapord is installed but not responding at \(store.endpoint.rawString).")
-                        .font(.system(size: 12))
-                        .foregroundStyle(VaporTheme.inkMuted)
-                    HStack(spacing: 8) {
-                        Button("Start Daemon") {
-                            Task { await store.startLocalDaemon() }
-                        }
-                        .buttonStyle(VaporActionButtonStyle(variant: .inverted))
-                        .disabled(store.isBusy)
+            VStack(alignment: .leading, spacing: 10) {
+                if store.endpoint.isLocalLoopback {
+                    if store.localDaemonPath != nil {
+                        Text("Local vapord is installed but not responding at \(store.endpoint.rawString).")
+                            .font(VaporFont.regular(12.5))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            Button("Start Daemon") {
+                                Task { await store.startLocalDaemon() }
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .inverted))
+                            .disabled(store.isBusy)
 
-                        Button("Retry") {
-                            store.reconnect()
+                            Button("Retry") {
+                                store.reconnect()
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .secondary))
                         }
-                        .buttonStyle(VaporActionButtonStyle(variant: .secondary))
+                    } else {
+                        Text("Install vapor & vapord locally to manage your account pool.")
+                            .font(VaporFont.regular(12.5))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(Self.installCommand)
+                            .font(VaporFont.regular(11.5))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(VaporTheme.calloutBg)
+                            )
+                        HStack(spacing: 8) {
+                            Button(copiedInstall ? "Copied" : "Copy Install Command") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(Self.installCommand, forType: .string)
+                                copiedInstall = true
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .inverted))
+
+                            Button("Recheck") {
+                                store.reconnect()
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .secondary))
+                        }
                     }
                 } else {
-                    Text("Install vapor & vapord locally to manage your account pool.")
-                        .font(.system(size: 12))
+                    Text("Remote daemon: \(store.endpoint.rawString)")
+                        .font(VaporFont.regular(12))
                         .foregroundStyle(VaporTheme.inkMuted)
-                    Text(Self.installCommand)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(VaporTheme.inkMuted)
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(VaporTheme.well)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
-                        )
-                    HStack(spacing: 8) {
-                        Button(copiedInstall ? "Copied" : "Copy Install Command") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(Self.installCommand, forType: .string)
-                            copiedInstall = true
-                        }
-                        .buttonStyle(VaporActionButtonStyle(variant: .inverted))
-
-                        Button("Recheck") {
-                            store.reconnect()
-                        }
-                        .buttonStyle(VaporActionButtonStyle(variant: .secondary))
+                    Button("Reconnect") {
+                        store.reconnect()
                     }
+                    .buttonStyle(VaporActionButtonStyle(variant: .inverted))
                 }
-            } else {
-                Text("Remote daemon: \(store.endpoint.rawString)")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(VaporTheme.inkMuted)
-                Button("Reconnect") {
-                    store.reconnect()
-                }
-                .buttonStyle(VaporActionButtonStyle(variant: .inverted))
             }
+            .padding(.horizontal, 10)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(VaporTheme.card)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
-        )
-        .padding(12)
+        .padding(.horizontal, 8)
+        .padding(.top, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    private var emptyPoolCard: some View {
+    private var emptyPoolView: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("NO ACCOUNTS IN POOL")
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .kerning(0.6)
-                .foregroundStyle(VaporTheme.inkSubtle)
             Text("Import existing local CLI logins or sign in to a new isolated profile.")
-                .font(.system(size: 12))
+                .font(VaporFont.regular(12.5))
                 .foregroundStyle(VaporTheme.inkMuted)
+                .fixedSize(horizontal: false, vertical: true)
+
             HStack(spacing: 8) {
                 Button("Import Local Accounts") {
                     Task { await store.importLocalAccounts() }
@@ -837,41 +784,33 @@ struct PoolView: View {
                 .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
             }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(VaporTheme.card)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
-        )
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
     }
 
     private func banner(icon: String, tint: Color, text: String, onDismiss: (() -> Void)? = nil) -> some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 7) {
+            HStack(alignment: .top, spacing: 8) {
                 Image(systemName: icon)
                     .foregroundStyle(tint)
-                    .font(.system(size: 11))
-                    .padding(.top, 1)
+                    .font(.system(size: 12))
+                    .padding(.top, 2)
                 Text(text)
-                    .font(.system(size: 11))
-                    .foregroundStyle(VaporTheme.ink.opacity(0.9))
+                    .font(VaporFont.regular(12))
+                    .foregroundStyle(VaporTheme.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let onDismiss {
                     Button(action: onDismiss) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(VaporTheme.inkMuted)
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(tint.opacity(0.11))
+            .padding(.vertical, 8)
+            .background(tint.opacity(0.12))
 
             VaporHairline(subtle: true)
         }
@@ -901,20 +840,59 @@ struct PoolView: View {
             }
             return "\(readyCount) ready · vapord online"
         case .connecting:
-            return "connecting…"
+            return "connecting..."
         case .reconnecting(let attempt, _):
-            return "reconnecting (#\(attempt))…"
+            return "reconnecting (#\(attempt))..."
         case .disconnected:
             return "vapord offline"
         }
     }
+}
 
-    private func providerShortName(_ provider: ProviderKind) -> String {
-        switch provider {
-        case .claude: return "Claude"
-        case .codex: return "Codex"
-        case .antigravity: return "Agy"
-        case .unknown(let raw): return raw.capitalized
+private struct BrowserTabRowView: View {
+    let tab: BrowserTab
+    let isBusy: Bool
+    let onClose: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        let label = tab.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? tab.displayHost
+            : tab.title
+
+        HStack(spacing: 8) {
+            Text(label)
+                .font(VaporFont.regular(12.5))
+                .foregroundStyle(VaporTheme.ink.opacity(0.92))
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 4)
+
+            if !tab.profile.isEmpty {
+                VaporMonoChip(text: tab.profile)
+            }
+
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(isHovered ? VaporTheme.ink : VaporTheme.inkMuted)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Close tab")
+            .disabled(isBusy)
+            .accessibilityIdentifier("vapor.browser.closeTab.\(tab.tabId)")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isHovered ? VaporTheme.rowHover : Color.clear)
+        )
+        .onHover { hovering in
+            isHovered = hovering
         }
     }
 }

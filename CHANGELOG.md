@@ -2,6 +2,12 @@
 
 All notable changes to Vapor for macOS will be documented in this file.
 
+## 0.5.0
+
+- **Rex-Native Matte Charcoal Design (`420×540pt`)** — Rebuilt the floating panel to sit seamlessly beside Rex: `#1e1f22` panel surface (`14pt` continuous corners, `1pt` `#ffffff@12%` rim), `#2a2b30` recessed command input & controls, flat `#28292e` borderless hover rows, `#26272b` recessed inset callouts for active/blocked tasks, and a `38pt` Rex-style bottom tab bar with `[⌘↩]` / `[⌘⇧V]` keycap hints.
+- **Bundled `OpenMono Nerd` Typography Everywhere** — Bundled `OpenMonoNerd-Regular.ttf` and `OpenMonoNerd-Bold.ttf` in both `Vapor.app` (`ATSApplicationFontsPath = Fonts`) and the SwiftPM resource bundle, registered at process startup via CoreText (`VaporFonts.register()`), with breathable `11.5pt–13.5pt` sizing and title-case section headers across every screen.
+- **Grouped Rex Task Feed (`Blocked •`, `Working`, `Done`)** — Organized tasks into calm Rex-style sections with `28×28pt` provider badges (`C`, `X`, `A`), `session / window` subtitles, recessed status callouts, hover-revealed sibling dismiss buttons, and a flat `Projects` empty state.
+
 ## 0.4.0
 
 - **Custom Obsidian Swiss-Grid macOS UI (`VaporTheme`)** — Rebuilt the entire macOS shell with Vapor Town dark-first obsidian tokens (`#121212` canvas, `#181818`/`#191919` cards, `#0d0d0d` wells, `#f2f2f0` ink, `#e85d2a` terracotta accent, `0.5pt` structural rules) and custom micro-components (`VaporToolButtonStyle`, `VaporStatusPill`, `VaporMonoChip`, `VaporUnderlineTabs`, `VaporMiniSegmented`) with zero stock macOS blue controls.

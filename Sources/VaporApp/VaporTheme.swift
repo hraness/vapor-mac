@@ -1,55 +1,142 @@
+import AppKit
+import CoreText
+import os
 import SwiftUI
 import VaporMacCore
 
-/// Vapor Town dark-first Swiss-grid obsidian design tokens and micro-craft primitives.
+// MARK: - OpenMono Nerd Font Registration & Helpers
+
+enum VaporFonts {
+    static let regularPostScriptName = "OpenMonoNerd-Regular"
+    static let boldPostScriptName = "OpenMonoNerd-Bold"
+
+    private struct RegistrationState: Sendable {
+        var didRegister = false
+        var hasRegular = false
+        var hasBold = false
+    }
+
+    private static let state = OSAllocatedUnfairLock(initialState: RegistrationState())
+
+    /// Registers bundled `OpenMonoNerd-Regular.ttf` and `OpenMonoNerd-Bold.ttf` via CoreText.
+    /// Safe to call multiple times; searches `.app` bundle resources and SwiftPM resource bundles.
+    static func register() {
+        state.withLock { s in
+            if s.didRegister { return }
+            s.didRegister = true
+
+            var candidateDirs: [URL] = []
+            if let resourceURL = Bundle.main.resourceURL {
+                candidateDirs.append(resourceURL.appendingPathComponent("Fonts", isDirectory: true))
+                let resSwiftPM = resourceURL.appendingPathComponent("VaporMac_VaporApp.bundle", isDirectory: true)
+                candidateDirs.append(resSwiftPM.appendingPathComponent("Fonts", isDirectory: true))
+                candidateDirs.append(resSwiftPM)
+            }
+            if let execDir = Bundle.main.executableURL?.deletingLastPathComponent() {
+                let devSwiftPM = execDir.appendingPathComponent("VaporMac_VaporApp.bundle", isDirectory: true)
+                candidateDirs.append(devSwiftPM.appendingPathComponent("Fonts", isDirectory: true))
+                candidateDirs.append(devSwiftPM)
+            }
+
+            let fm = FileManager.default
+            var seenPaths = Set<String>()
+            for dir in candidateDirs {
+                guard let entries = try? fm.contentsOfDirectory(
+                    at: dir,
+                    includingPropertiesForKeys: nil,
+                    options: [.skipsHiddenFiles]
+                ) else {
+                    continue
+                }
+                for url in entries where url.pathExtension.lowercased() == "ttf" {
+                    let standardized = url.standardizedFileURL.path
+                    guard seenPaths.insert(standardized).inserted else { continue }
+                    CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+                }
+            }
+
+            s.hasRegular = NSFont(name: regularPostScriptName, size: 12) != nil
+            s.hasBold = NSFont(name: boldPostScriptName, size: 12) != nil
+        }
+    }
+
+    static var isRegularAvailable: Bool {
+        state.withLock { $0.hasRegular }
+    }
+
+    static var isBoldAvailable: Bool {
+        state.withLock { $0.hasBold }
+    }
+}
+
+enum VaporFont {
+    static func regular(_ size: CGFloat) -> Font {
+        if VaporFonts.isRegularAvailable {
+            return .custom(VaporFonts.regularPostScriptName, size: size)
+        }
+        return .system(size: size, weight: .regular, design: .monospaced)
+    }
+
+    static func bold(_ size: CGFloat) -> Font {
+        if VaporFonts.isBoldAvailable {
+            return .custom(VaporFonts.boldPostScriptName, size: size)
+        }
+        return .system(size: size, weight: .bold, design: .monospaced)
+    }
+}
+
+// MARK: - Rex-Native Matte Charcoal Design Tokens
+
 enum VaporTheme {
     // MARK: - Surface Palette
 
-    /// Primary canvas (`#121212`)
-    static let canvas = Color(red: 0.071, green: 0.071, blue: 0.071)
-    /// Standard surface (`#191919`)
-    static let surface = Color(red: 0.098, green: 0.098, blue: 0.098)
-    /// Card surface (`#181818`)
-    static let card = Color(red: 0.094, green: 0.094, blue: 0.094)
-    /// Header subtle elevation (`#161616`)
-    static let header = Color(red: 0.086, green: 0.086, blue: 0.086)
-    /// Micro footer surface (`#151515`)
-    static let footer = Color(red: 0.082, green: 0.082, blue: 0.082)
-    /// Elevated control surface (`#232323`)
-    static let surfaceElevated = Color(red: 0.137, green: 0.137, blue: 0.137)
-    /// Recessed input / track well (`#0d0d0d`)
-    static let well = Color(red: 0.051, green: 0.051, blue: 0.051)
+    /// Primary panel surface (`#1e1f22`)
+    static let panelBg = Color(red: 0.118, green: 0.122, blue: 0.133)
+    /// Recessed search/dispatch input & control pill fill (`#2a2b30`)
+    static let fieldBg = Color(red: 0.165, green: 0.169, blue: 0.188)
+    /// Signature recessed inset callout box (`#26272b`)
+    static let calloutBg = Color(red: 0.149, green: 0.153, blue: 0.169)
+    /// Borderless flat row hover fill (`#28292e`)
+    static let rowHover = Color(red: 0.157, green: 0.161, blue: 0.180)
+    /// Active bottom-bar tab pill (`#2d2e34`)
+    static let tabActiveBg = Color(red: 0.176, green: 0.180, blue: 0.204)
+    /// Keycap fill (`#2a2b30`)
+    static let keycapBg = Color(red: 0.165, green: 0.169, blue: 0.188)
 
     // MARK: - Interactive Fills & Structural Rules
 
     static let hoverFill = Color.white.opacity(0.07)
-    static let activeFill = Color.white.opacity(0.11)
-    static let pressFill = Color.white.opacity(0.14)
+    static let pressFill = Color.white.opacity(0.12)
+    static let panelRim = Color.white.opacity(0.12)
+    static let focusRing = Color.white.opacity(0.22)
+    static let keycapStroke = Color.white.opacity(0.14)
 
-    /// Primary hairline rule (`#f2f2f0` @ 14%)
-    static let rule = Color(red: 0.949, green: 0.949, blue: 0.941, opacity: 0.14)
-    /// Subtle hairline divider (`#f2f2f0` @ 8%)
-    static let ruleSubtle = Color(red: 0.949, green: 0.949, blue: 0.941, opacity: 0.08)
+    /// Subtle horizontal section divider (`#ffffff` @ 10%)
+    static let rule = Color.white.opacity(0.10)
+    /// Subtle inset row hairline (`#ffffff` @ 7%)
+    static let ruleSubtle = Color.white.opacity(0.07)
 
     // MARK: - Ink Hierarchy
 
-    /// Primary ink (`#f2f2f0`)
-    static let ink = Color(red: 0.949, green: 0.949, blue: 0.941)
-    /// Secondary ink (`#f2f2f0` @ 66%)
-    static let inkMuted = Color(red: 0.949, green: 0.949, blue: 0.941, opacity: 0.66)
-    /// Tertiary ink (`#f2f2f0` @ 38%)
-    static let inkSubtle = Color(red: 0.949, green: 0.949, blue: 0.941, opacity: 0.38)
+    /// Primary ink (`#f0f0f2`)
+    static let ink = Color(red: 0.941, green: 0.941, blue: 0.949)
+    /// Calm secondary ink (`#8e9198`)
+    static let inkMuted = Color(red: 0.557, green: 0.569, blue: 0.596)
+    /// Placeholder / disabled ink (`#63666d`)
+    static let inkSubtle = Color(red: 0.388, green: 0.400, blue: 0.427)
 
     // MARK: - Semantic & Provider Accents
 
-    /// Terracotta accent (`#e85d2a`)
+    /// Rex status blue (`#2e6be6`)
+    static let rexBlue = Color(red: 0.180, green: 0.420, blue: 0.902)
+    /// Vapor terracotta accent (`#e85d2a`)
     static let accent = Color(red: 0.910, green: 0.365, blue: 0.165)
-    /// Emerald OK (`#2fa36b`)
-    static let ok = Color(red: 0.184, green: 0.639, blue: 0.420)
-    /// Amber warn (`#d49b27`)
-    static let warn = Color(red: 0.831, green: 0.608, blue: 0.153)
-    /// Crimson error (`#d94b3d`)
-    static let err = Color(red: 0.851, green: 0.294, blue: 0.239)
+    /// Emerald OK (`#32c478`)
+    static let ok = Color(red: 0.196, green: 0.769, blue: 0.471)
+    /// Amber warn (`#e5a524`)
+    static let warn = Color(red: 0.898, green: 0.647, blue: 0.141)
+    /// Crimson error (`#e5534b`)
+    static let err = Color(red: 0.898, green: 0.325, blue: 0.294)
 
     /// Claude warm ochre (`#d97547`)
     static let claude = Color(red: 0.851, green: 0.459, blue: 0.278)
@@ -60,11 +147,10 @@ enum VaporTheme {
 
     // MARK: - Panel Dimensions
 
-    static let panelWidth: CGFloat = 400
-    static let panelHeight: CGFloat = 520
-    static let panelCornerRadius: CGFloat = 12
-    static let headerHeight: CGFloat = 44
-    static let footerHeight: CGFloat = 26
+    static let panelWidth: CGFloat = 420
+    static let panelHeight: CGFloat = 540
+    static let panelCornerRadius: CGFloat = 14
+    static let bottomBarHeight: CGFloat = 38
 
     static func providerColor(_ provider: ProviderKind) -> Color {
         switch provider {
@@ -72,6 +158,16 @@ enum VaporTheme {
         case .codex: return codex
         case .antigravity: return antigravity
         case .unknown: return inkMuted
+        }
+    }
+
+    static func providerGlyph(_ provider: ProviderKind) -> String {
+        switch provider {
+        case .claude: return "C"
+        case .codex: return "X"
+        case .antigravity: return "A"
+        case .unknown(let raw):
+            return raw.first.map { String($0).uppercased() } ?? "?"
         }
     }
 
@@ -84,6 +180,14 @@ enum VaporTheme {
             return ok
         }
     }
+
+    /// Formats a relative timestamp, returning `"now"` for <10s and delegating to `DurationFormatter` otherwise.
+    static func relativeTime(since timestampSecs: UInt64, nowSecs: UInt64) -> String {
+        if nowSecs <= timestampSecs || (nowSecs - timestampSecs) < 10 {
+            return "now"
+        }
+        return DurationFormatter.formatElapsed(since: timestampSecs, nowSecs: nowSecs)
+    }
 }
 
 // MARK: - Structural Hairlines
@@ -95,6 +199,101 @@ struct VaporHairline: View {
         Rectangle()
             .fill(subtle ? VaporTheme.ruleSubtle : VaporTheme.rule)
             .frame(height: 0.5)
+    }
+}
+
+// MARK: - Section Header (`12pt` bold title-case OpenMono Nerd)
+
+struct VaporSectionHeader<Trailing: View>: View {
+    let title: String
+    var dotColor: Color? = nil
+    @ViewBuilder var trailing: () -> Trailing
+
+    init(
+        _ title: String,
+        dotColor: Color? = nil,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+        self.title = title
+        self.dotColor = dotColor
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(VaporFont.bold(12))
+                .foregroundStyle(VaporTheme.inkMuted)
+
+            if let dotColor {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
+            }
+
+            Spacer(minLength: 4)
+
+            trailing()
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+    }
+}
+
+extension VaporSectionHeader where Trailing == EmptyView {
+    init(_ title: String, dotColor: Color? = nil) {
+        self.init(title, dotColor: dotColor) {
+            EmptyView()
+        }
+    }
+}
+
+// MARK: - Provider Badge (`28×28pt` rounded square, `7pt` radius, `OpenMono Nerd` bold initial)
+
+struct VaporProviderBadge: View {
+    let provider: ProviderKind
+
+    var body: some View {
+        let tint = VaporTheme.providerColor(provider)
+        Text(VaporTheme.providerGlyph(provider))
+            .font(VaporFont.bold(13.5))
+            .foregroundStyle(tint)
+            .frame(width: 28, height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(tint.opacity(0.16))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(tint.opacity(0.28), lineWidth: 0.5)
+            )
+    }
+}
+
+// MARK: - Rex Keycap (`5pt` radius, `0.5pt` `#ffffff@14%` stroke, `11.5pt` OpenMonoNerd-Regular)
+
+struct VaporKeycap: View {
+    let text: String
+    var highlighted: Bool = false
+
+    var body: some View {
+        Text(text)
+            .font(VaporFont.regular(11.5))
+            .foregroundStyle(highlighted ? VaporTheme.ink : VaporTheme.inkMuted)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(highlighted ? VaporTheme.tabActiveBg : VaporTheme.keycapBg)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(
+                        highlighted ? VaporTheme.focusRing : VaporTheme.keycapStroke,
+                        lineWidth: 0.5
+                    )
+            )
     }
 }
 
@@ -112,7 +311,7 @@ struct VaporToolButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(foregroundColor)
                 .frame(width: 26, height: 26)
                 .background(
@@ -126,20 +325,20 @@ struct VaporToolButtonStyle: ButtonStyle {
         }
 
         private var foregroundColor: Color {
-            guard isEnabled else { return VaporTheme.inkSubtle.opacity(0.6) }
+            guard isEnabled else { return VaporTheme.inkSubtle }
             return (isHovered || configuration.isPressed) ? VaporTheme.ink : VaporTheme.inkMuted
         }
 
         private var backgroundColor: Color {
             guard isEnabled else { return .clear }
             if configuration.isPressed { return VaporTheme.pressFill }
-            if isHovered { return VaporTheme.hoverFill }
+            if isHovered { return VaporTheme.rowHover }
             return .clear
         }
     }
 }
 
-// MARK: - Custom Action Button Styles (Zero Stock Blue)
+// MARK: - Custom Action Button Styles (Zero Stock Blue, >= 11.5pt OpenMono Nerd)
 
 enum VaporButtonVariant {
     case inverted
@@ -169,19 +368,19 @@ struct VaporActionButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: compact ? 10.5 : 11.5, weight: .semibold))
+                .font(VaporFont.bold(compact ? 11.5 : 12))
                 .foregroundStyle(textColor)
-                .padding(.horizontal, compact ? 8 : 11)
-                .padding(.vertical, compact ? 4 : 6)
+                .padding(.horizontal, compact ? 10 : 12)
+                .padding(.vertical, compact ? 5 : 6.5)
                 .background(
-                    RoundedRectangle(cornerRadius: compact ? 5 : 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(fillColor)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: compact ? 5 : 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .strokeBorder(borderColor, lineWidth: 0.5)
                 )
-                .contentShape(RoundedRectangle(cornerRadius: compact ? 5 : 6, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .onHover { hovering in
                     isHovered = hovering
                 }
@@ -191,11 +390,11 @@ struct VaporActionButtonStyle: ButtonStyle {
             guard isEnabled else { return VaporTheme.inkSubtle }
             switch variant {
             case .inverted:
-                return VaporTheme.canvas
+                return VaporTheme.panelBg
             case .accent:
                 return VaporTheme.ink
             case .secondary:
-                return isHovered ? VaporTheme.ink : VaporTheme.ink.opacity(0.88)
+                return isHovered ? VaporTheme.ink : VaporTheme.ink.opacity(0.90)
             case .destructive:
                 return VaporTheme.err
             }
@@ -205,7 +404,7 @@ struct VaporActionButtonStyle: ButtonStyle {
             guard isEnabled else { return Color.white.opacity(0.05) }
             switch variant {
             case .inverted:
-                if configuration.isPressed { return VaporTheme.ink.opacity(0.82) }
+                if configuration.isPressed { return VaporTheme.ink.opacity(0.84) }
                 if isHovered { return Color.white }
                 return VaporTheme.ink
             case .accent:
@@ -214,8 +413,8 @@ struct VaporActionButtonStyle: ButtonStyle {
                 return VaporTheme.accent
             case .secondary:
                 if configuration.isPressed { return VaporTheme.pressFill }
-                if isHovered { return VaporTheme.surfaceElevated.opacity(1.15) }
-                return VaporTheme.surfaceElevated
+                if isHovered { return VaporTheme.tabActiveBg }
+                return VaporTheme.fieldBg
             case .destructive:
                 if configuration.isPressed { return VaporTheme.err.opacity(0.24) }
                 if isHovered { return VaporTheme.err.opacity(0.18) }
@@ -229,9 +428,9 @@ struct VaporActionButtonStyle: ButtonStyle {
             case .inverted:
                 return .clear
             case .accent:
-                return VaporTheme.accent.opacity(0.4)
+                return VaporTheme.accent.opacity(0.40)
             case .secondary:
-                return isHovered ? VaporTheme.ink.opacity(0.22) : VaporTheme.rule
+                return isHovered ? VaporTheme.focusRing : VaporTheme.rule
             case .destructive:
                 return VaporTheme.err.opacity(0.32)
             }
@@ -239,36 +438,7 @@ struct VaporActionButtonStyle: ButtonStyle {
     }
 }
 
-// MARK: - Status Pill (`6pt` dot + `10pt` semibold mono, Capsule)
-
-struct VaporStatusPill: View {
-    let text: String
-    let color: Color
-    var showDot: Bool = true
-
-    var body: some View {
-        HStack(spacing: 4) {
-            if showDot {
-                Circle()
-                    .fill(color)
-                    .frame(width: 6, height: 6)
-            }
-            Text(text)
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .foregroundStyle(color)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2.5)
-        .background(color.opacity(0.12), in: Capsule())
-        .overlay(
-            Capsule()
-                .strokeBorder(color.opacity(0.28), lineWidth: 0.5)
-        )
-    }
-}
-
-// MARK: - Mono Chip (`10pt` medium mono, `5pt` continuous radius)
+// MARK: - Mono Chip (`11.5pt` OpenMonoNerd-Regular, `5pt` continuous radius)
 
 struct VaporMonoChip: View {
     let text: String
@@ -276,16 +446,16 @@ struct VaporMonoChip: View {
 
     var body: some View {
         let fg = tint ?? VaporTheme.inkMuted
-        let fill = tint.map { $0.opacity(0.10) } ?? Color.white.opacity(0.06)
-        let stroke = tint.map { $0.opacity(0.22) } ?? VaporTheme.rule
+        let fill = tint.map { $0.opacity(0.12) } ?? VaporTheme.fieldBg
+        let stroke = tint.map { $0.opacity(0.26) } ?? VaporTheme.rule
 
         Text(text)
-            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .font(VaporFont.regular(11.5))
             .foregroundStyle(fg)
             .lineLimit(1)
             .truncationMode(.tail)
-            .padding(.horizontal, 5.5)
-            .padding(.vertical, 2)
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 2.5)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .fill(fill)
@@ -297,97 +467,7 @@ struct VaporMonoChip: View {
     }
 }
 
-// MARK: - Underline Tabs (`34pt` tall, uppercase `10.5pt` bold mono + `2pt` terracotta indicator)
-
-struct VaporUnderlineTabItem<ID: Hashable>: Identifiable {
-    let id: ID
-    let title: String
-    let count: Int?
-    let accessibilityId: String
-
-    init(id: ID, title: String, count: Int? = nil, accessibilityId: String) {
-        self.id = id
-        self.title = title
-        self.count = count
-        self.accessibilityId = accessibilityId
-    }
-}
-
-struct VaporUnderlineTabs<ID: Hashable>: View {
-    @Binding var selection: ID
-    let items: [VaporUnderlineTabItem<ID>]
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                ForEach(items) { item in
-                    VaporUnderlineTabButton(
-                        item: item,
-                        isSelected: selection == item.id
-                    ) {
-                        selection = item.id
-                    }
-                }
-            }
-            .frame(height: 34)
-            .padding(.horizontal, 12)
-            VaporHairline()
-        }
-        .background(VaporTheme.canvas)
-    }
-
-    private struct VaporUnderlineTabButton: View {
-        let item: VaporUnderlineTabItem<ID>
-        let isSelected: Bool
-        let action: () -> Void
-        @State private var isHovered = false
-
-        var body: some View {
-            Button(action: action) {
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    HStack(spacing: 5) {
-                        Text(item.title.uppercased())
-                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                            .kerning(0.63)
-                            .foregroundStyle(labelColor)
-                        if let count = item.count, count > 0 {
-                            Text("\(count)")
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundStyle(isSelected ? VaporTheme.accent : VaporTheme.inkMuted)
-                                .padding(.horizontal, 4.5)
-                                .padding(.vertical, 1)
-                                .background(
-                                    (isSelected ? VaporTheme.accent.opacity(0.16) : Color.white.opacity(0.07)),
-                                    in: Capsule()
-                                )
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    Rectangle()
-                        .fill(isSelected ? VaporTheme.accent : Color.clear)
-                        .frame(height: 2)
-                }
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier(item.accessibilityId)
-            .onHover { hovering in
-                isHovered = hovering
-            }
-        }
-
-        private var labelColor: Color {
-            if isSelected { return VaporTheme.ink }
-            if isHovered { return VaporTheme.ink.opacity(0.84) }
-            return VaporTheme.inkSubtle
-        }
-    }
-}
-
-// MARK: - Mini Segmented Control (`oh-app` ComposerEffortControl style, zero stock blue)
+// MARK: - Mini Segmented Control (`11.5pt` OpenMono Nerd, zero stock blue)
 
 struct VaporMiniSegmentedOption<ID: Hashable>: Identifiable {
     let id: ID
@@ -417,9 +497,9 @@ struct VaporMiniSegmented<ID: Hashable>: View {
             }
         }
         .padding(2)
-        .background(Color.white.opacity(0.05), in: Capsule())
+        .background(VaporTheme.fieldBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .overlay(
-            Capsule()
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
         )
         .fixedSize()
@@ -434,15 +514,15 @@ struct VaporMiniSegmented<ID: Hashable>: View {
         var body: some View {
             Button(action: action) {
                 Text(option.label)
-                    .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium, design: .monospaced))
+                    .font(isSelected ? VaporFont.bold(11.5) : VaporFont.regular(11.5))
                     .foregroundStyle(foregroundColor)
                     .padding(.horizontal, 9)
-                    .padding(.vertical, 3.5)
+                    .padding(.vertical, 4)
                     .background(
-                        isSelected ? Color.white.opacity(0.14) : (isHovered ? VaporTheme.hoverFill : Color.clear),
-                        in: Capsule()
+                        isSelected ? VaporTheme.tabActiveBg : (isHovered ? VaporTheme.hoverFill : Color.clear),
+                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
                     )
-                    .contentShape(Capsule())
+                    .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             }
             .buttonStyle(.plain)
             .modifier(OptionalAccessibilityIdentifier(id: option.accessibilityId))
@@ -453,7 +533,7 @@ struct VaporMiniSegmented<ID: Hashable>: View {
 
         private var foregroundColor: Color {
             if isSelected { return VaporTheme.ink }
-            if isHovered { return VaporTheme.ink.opacity(0.82) }
+            if isHovered { return VaporTheme.ink.opacity(0.86) }
             return VaporTheme.inkMuted
         }
     }
@@ -471,7 +551,7 @@ private struct OptionalAccessibilityIdentifier: ViewModifier {
     }
 }
 
-// MARK: - Custom Obsidian Toggle Style (Zero Stock Blue)
+// MARK: - Custom Matte Toggle Style (Zero Stock Blue)
 
 struct VaporToggleStyle: ToggleStyle {
     @Environment(\.isEnabled) private var isEnabled
@@ -486,17 +566,17 @@ struct VaporToggleStyle: ToggleStyle {
                 ZStack(alignment: configuration.isOn ? .trailing : .leading) {
                     Capsule()
                         .fill(trackFill(isOn: configuration.isOn))
-                        .frame(width: 30, height: 17)
+                        .frame(width: 32, height: 18)
                         .overlay(
                             Capsule()
                                 .strokeBorder(
-                                    configuration.isOn ? VaporTheme.accent.opacity(0.5) : VaporTheme.rule,
+                                    configuration.isOn ? VaporTheme.accent.opacity(0.50) : VaporTheme.rule,
                                     lineWidth: 0.5
                                 )
                         )
                     Circle()
                         .fill(isEnabled ? VaporTheme.ink : VaporTheme.inkSubtle)
-                        .frame(width: 13, height: 13)
+                        .frame(width: 14, height: 14)
                         .padding(2)
                 }
             }
@@ -506,75 +586,42 @@ struct VaporToggleStyle: ToggleStyle {
     }
 
     private func trackFill(isOn: Bool) -> Color {
-        guard isEnabled else { return VaporTheme.well }
-        return isOn ? VaporTheme.accent : VaporTheme.surfaceElevated
+        guard isEnabled else { return VaporTheme.calloutBg }
+        return isOn ? VaporTheme.accent : VaporTheme.fieldBg
     }
 }
 
-// MARK: - Pinned Micro Footer (`26pt` tall, `#151515` + `0.5pt` top rule)
+// MARK: - Subpage Bottom Bar (`38pt` tall, matches Rex bottom bar)
 
-struct VaporMicroFooter: View {
-    let store: PoolStore
+struct VaporSubpageBottomBar: View {
+    let leftLabel: String
+    let onBack: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             VaporHairline()
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(daemonConnected ? VaporTheme.ok : VaporTheme.err)
-                    .frame(width: 5, height: 5)
-
-                Text(daemonLabel)
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+            HStack(spacing: 8) {
+                Text(leftLabel)
+                    .font(VaporFont.regular(12))
                     .foregroundStyle(VaporTheme.inkMuted)
                     .lineLimit(1)
 
-                Text("·")
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(VaporTheme.inkSubtle)
-
-                Text(browserLabel)
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(VaporTheme.inkSubtle)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
                 Spacer(minLength: 4)
 
-                Text("⌘⇧V")
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(VaporTheme.inkSubtle)
+                Button(action: onBack) {
+                    HStack(spacing: 6) {
+                        Text("Back")
+                            .font(VaporFont.regular(12))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                        VaporKeycap(text: "Esc")
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 12)
-            .frame(height: VaporTheme.footerHeight)
-            .background(VaporTheme.footer)
-        }
-    }
-
-    private var daemonConnected: Bool {
-        if case .connected = store.state.connection { return true }
-        return false
-    }
-
-    private var daemonLabel: String {
-        guard daemonConnected else { return "vapord offline" }
-        let version = store.daemonVersion ?? store.state.metadata["version"]
-        if let version, !version.isEmpty {
-            return "vapord \(version)"
-        }
-        return "vapord online"
-    }
-
-    private var browserLabel: String {
-        switch store.browserStatus {
-        case .running(let version, let tabs, _):
-            let tabWord = tabs.count == 1 ? "tab" : "tabs"
-            return "browser \(version) · \(tabs.count) \(tabWord)"
-        case .stopped:
-            return "browser stopped"
-        case .notInstalled:
-            return "browser offline"
+            .frame(height: VaporTheme.bottomBarHeight)
+            .background(VaporTheme.panelBg)
         }
     }
 }

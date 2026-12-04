@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     static func main() {
+        VaporFonts.register()
         let app = NSApplication.shared
 
         if let outputDir = snapshotOutputDirectory(from: CommandLine.arguments) {
@@ -191,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         window.title = "Vapor Dogfood"
         window.appearance = NSAppearance(named: .darkAqua)
-        window.backgroundColor = NSColor(red: 0.071, green: 0.071, blue: 0.071, alpha: 1.0)
+        window.backgroundColor = NSColor(red: 0.118, green: 0.122, blue: 0.133, alpha: 1.0)
         window.contentViewController = hostingController
         window.setContentSize(size)
         window.center()
@@ -390,11 +391,11 @@ struct RootPopoverView: View {
             }
         }
         .frame(width: VaporTheme.panelWidth, height: VaporTheme.panelHeight, alignment: .top)
-        .background(VaporTheme.canvas)
+        .background(VaporTheme.panelBg)
         .clipShape(shape)
         .overlay(
             shape
-                .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
+                .strokeBorder(VaporTheme.panelRim, lineWidth: 1)
                 .allowsHitTesting(false)
         )
         .preferredColorScheme(.dark)

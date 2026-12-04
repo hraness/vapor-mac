@@ -38,13 +38,12 @@ struct AddAccountView: View {
             subpageHeader
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 12) {
                         HStack {
-                            Text("PROVIDER")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .kerning(0.6)
-                                .foregroundStyle(VaporTheme.inkSubtle)
+                            Text("Provider")
+                                .font(VaporFont.bold(12))
+                                .foregroundStyle(VaporTheme.inkMuted)
                             Spacer()
                             VaporMiniSegmented(
                                 selection: $provider,
@@ -55,104 +54,85 @@ struct AddAccountView: View {
                             )
                         }
 
-                        VaporHairline(subtle: true)
-
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("ACCOUNT LABEL")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .kerning(0.6)
-                                .foregroundStyle(VaporTheme.inkSubtle)
+                            Text("Account Label")
+                                .font(VaporFont.bold(12))
+                                .foregroundStyle(VaporTheme.inkMuted)
 
-                            TextField("e.g. work or personal@example.com", text: $label)
+                            TextField("work or personal@example.com", text: $label)
                                 .textFieldStyle(.plain)
-                                .font(.system(size: 12.5))
+                                .font(VaporFont.regular(13.5))
                                 .foregroundStyle(VaporTheme.ink)
                                 .focused($isLabelFocused)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 9)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(VaporTheme.well)
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(VaporTheme.fieldBg)
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         .strokeBorder(
-                                            isLabelFocused ? VaporTheme.accent.opacity(0.65) : VaporTheme.rule,
-                                            lineWidth: 0.75
+                                            isLabelFocused ? VaporTheme.focusRing : Color.white.opacity(0.06),
+                                            lineWidth: isLabelFocused ? 1 : 0.5
                                         )
                                 )
                         }
                     }
-                    .padding(12)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(VaporTheme.card)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
-                    )
 
                     if let plan = loginPlan {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("ISOLATED PROFILE")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .kerning(0.6)
-                                .foregroundStyle(VaporTheme.inkSubtle)
+                        VaporHairline()
 
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Isolated Profile")
+                                .font(VaporFont.bold(12))
+                                .foregroundStyle(VaporTheme.inkMuted)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) {
                                     Text("ID")
-                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(VaporTheme.inkSubtle)
-                                        .frame(width: 28, alignment: .leading)
+                                        .font(VaporFont.bold(12))
+                                        .foregroundStyle(VaporTheme.inkMuted)
+                                        .frame(width: 30, alignment: .leading)
                                     VaporMonoChip(
                                         text: plan.accountId,
                                         tint: VaporTheme.providerColor(plan.provider)
                                     )
                                 }
 
-                                HStack(alignment: .top, spacing: 6) {
-                                    Text("DIR")
-                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(VaporTheme.inkSubtle)
-                                        .frame(width: 28, alignment: .leading)
+                                HStack(alignment: .top, spacing: 8) {
+                                    Text("Dir")
+                                        .font(VaporFont.bold(12))
+                                        .foregroundStyle(VaporTheme.inkMuted)
+                                        .frame(width: 30, alignment: .leading)
                                     Text(plan.profileDir)
-                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .font(VaporFont.regular(12))
                                         .foregroundStyle(VaporTheme.inkMuted)
                                         .lineLimit(2)
                                         .truncationMode(.middle)
                                 }
                             }
-                            .padding(9)
+                            .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(VaporTheme.well)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(VaporTheme.ruleSubtle, lineWidth: 0.5)
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(VaporTheme.calloutBg)
                             )
 
                             if !store.endpoint.isLocalLoopback {
                                 let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
                                 let cmd = "vapor pool add --provider \(plan.provider.rawValue) --id \(ProfileLoginPlan.shellSingleQuote(plan.accountId)) --label \(ProfileLoginPlan.shellSingleQuote(trimmed.isEmpty ? plan.slug : trimmed))"
                                 Text("Remote daemon detected. Run on the daemon host:")
-                                    .font(.system(size: 11.5))
+                                    .font(VaporFont.regular(12))
                                     .foregroundStyle(VaporTheme.inkMuted)
                                 Text(cmd)
-                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .font(VaporFont.regular(11.5))
                                     .foregroundStyle(VaporTheme.inkMuted)
-                                    .padding(8)
+                                    .padding(10)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .background(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .fill(VaporTheme.well)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(VaporTheme.calloutBg)
                                     )
                                 Button(copied ? "Copied" : "Copy Command") {
                                     copyToClipboard(cmd)
@@ -188,38 +168,31 @@ struct AddAccountView: View {
                                 .disabled(store.isBusy || isLabelEmpty)
                             }
                         }
-                        .padding(12)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(VaporTheme.card)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
-                        )
                     }
 
                     if let statusMessage {
                         Text(statusMessage)
-                            .font(.system(size: 11.5))
+                            .font(VaporFont.regular(12))
                             .foregroundStyle(VaporTheme.inkMuted)
-                            .padding(.horizontal, 2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if let error = store.errorMessage {
                         Text(error)
-                            .font(.system(size: 11.5))
+                            .font(VaporFont.regular(12))
                             .foregroundStyle(VaporTheme.err)
-                            .padding(.horizontal, 2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(12)
+                .padding(14)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-            VaporMicroFooter(store: store)
+            VaporSubpageBottomBar(leftLabel: "Add Account") {
+                store.page = .pool
+            }
         }
-        .background(VaporTheme.canvas)
+        .background(VaporTheme.panelBg)
     }
 
     private var subpageHeader: some View {
@@ -234,16 +207,14 @@ struct AddAccountView: View {
                 .help("Back")
                 .accessibilityIdentifier("vapor.addAccount.back")
 
-                Text("ADD ACCOUNT")
-                    .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                    .kerning(0.9)
+                Text("Add Account")
+                    .font(VaporFont.bold(13.5))
                     .foregroundStyle(VaporTheme.ink)
 
                 Spacer()
             }
-            .padding(.horizontal, 10)
-            .frame(height: VaporTheme.headerHeight)
-            .background(VaporTheme.header)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
 
             VaporHairline()
         }
