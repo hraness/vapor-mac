@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var launchAtLogin: Bool
     @State private var notificationsToggle: Bool
     @State private var statusNote: String?
+    @FocusState private var isURLFocused: Bool
 
     private var isTranslocated: Bool {
         LocalDaemonDiscovery.isTranslocatedOrDMG(bundlePath: Bundle.main.bundlePath)
@@ -35,119 +36,206 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button {
-                    store.page = .pool
-                } label: {
-                    Label("Back", systemImage: "chevron.left")
-                }
-                .buttonStyle(.borderless)
-                .accessibilityIdentifier("vapor.settings.back")
-                Spacer()
-                Text("Settings")
-                    .font(.headline)
-                Spacer()
-                Spacer().frame(width: 44)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            subpageHeader
 
-            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    // Daemon Endpoint Card
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("DAEMON ENDPOINT")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .kerning(0.6)
+                            .foregroundStyle(VaporTheme.inkSubtle)
 
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Daemon URL")
-                        .font(.caption.weight(.medium))
-                    TextField("http://127.0.0.1:7845", text: $urlDraft)
-                        .textFieldStyle(.roundedBorder)
-                    HStack {
-                        Button("Save & Reconnect") {
-                            saveURL()
+                        TextField("http://127.0.0.1:7845", text: $urlDraft)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(VaporTheme.ink)
+                            .focused($isURLFocused)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(VaporTheme.well)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(
+                                        isURLFocused ? VaporTheme.accent.opacity(0.65) : VaporTheme.rule,
+                                        lineWidth: 0.75
+                                    )
+                            )
+
+                        HStack(spacing: 8) {
+                            Button("Save & Reconnect") {
+                                saveURL()
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
+
+                            Button("Reset Default") {
+                                urlDraft = DaemonEndpoint.defaultLocal.rawString
+                                saveURL()
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-
-                        Button("Reset to Default") {
-                            urlDraft = DaemonEndpoint.defaultLocal.rawString
-                            saveURL()
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                     }
-                }
+                    .padding(12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(VaporTheme.card)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
+                    )
 
-                Divider()
+                    // Preferences Card
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("PREFERENCES")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .kerning(0.6)
+                            .foregroundStyle(VaporTheme.inkSubtle)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Toggle("Launch at Login", isOn: $launchAtLogin)
+                        Toggle(isOn: $launchAtLogin) {
+                            Text("Launch at Login")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(VaporTheme.ink)
+                        }
+                        .toggleStyle(VaporToggleStyle())
                         .disabled(isTranslocated || !NotificationManager.isBundledApp)
                         .onChange(of: launchAtLogin) { _, enabled in
                             updateLaunchAtLogin(enabled)
                         }
-                    if isTranslocated {
-                        Text("Move Vapor.app to /Applications to enable Launch at Login.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
 
-                    Toggle("Notifications", isOn: $notificationsToggle)
+                        if isTranslocated {
+                            Text("Move Vapor.app to /Applications to enable Launch at Login.")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(VaporTheme.inkSubtle)
+                        }
+
+                        VaporHairline(subtle: true)
+
+                        Toggle(isOn: $notificationsToggle) {
+                            Text("Notifications")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(VaporTheme.ink)
+                        }
+                        .toggleStyle(VaporToggleStyle())
                         .disabled(!NotificationManager.isBundledApp)
                         .onChange(of: notificationsToggle) { _, enabled in
                             Task { await updateNotifications(enabled) }
                         }
-                }
-
-                Divider()
-
-                HStack {
-                    Button("Check for Updates…") {
-                        onCheckForUpdates()
                     }
-                    .disabled(!canCheckForUpdates)
+                    .padding(12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(VaporTheme.card)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
+                    )
 
-                    Spacer()
+                    // Maintenance & Diagnostics Card
+                    VStack(alignment: .leading, spacing: 9) {
+                        Text("TOOLS & DIAGNOSTICS")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .kerning(0.6)
+                            .foregroundStyle(VaporTheme.inkSubtle)
 
-                    Button("Import Local Accounts") {
-                        Task {
-                            await store.importLocalAccounts()
-                            store.page = .pool
+                        HStack(spacing: 8) {
+                            Button("Import Local Accounts") {
+                                Task {
+                                    await store.importLocalAccounts()
+                                    store.page = .pool
+                                }
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                            .disabled(store.isBusy)
+
+                            Button("Copy Diagnostics") {
+                                copyDiagnostics()
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                            .accessibilityIdentifier("vapor.settings.copyDiagnostics")
+                        }
+
+                        Button("Check for Updates…") {
+                            onCheckForUpdates()
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                        .disabled(!canCheckForUpdates)
+
+                        if let statusNote {
+                            Text(statusNote)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(VaporTheme.inkMuted)
                         }
                     }
-                    .disabled(store.isBusy)
-                }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(VaporTheme.card)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
+                    )
 
-                HStack {
-                    Button("Copy Diagnostics") {
-                        copyDiagnostics()
+                    // App Version & Quit Row
+                    HStack {
+                        HStack(spacing: 6) {
+                            Text("VAPOR")
+                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                .kerning(0.8)
+                                .foregroundStyle(VaporTheme.inkMuted)
+                            VaporMonoChip(text: "v\(VaporMacVersion.current) (\(VaporMacVersion.buildNumber))")
+                        }
+
+                        Spacer()
+
+                        Button("Quit Vapor") {
+                            onQuit()
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .destructive, compact: true))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .accessibilityIdentifier("vapor.settings.copyDiagnostics")
-
-                    Spacer()
+                    .padding(.horizontal, 2)
+                    .padding(.top, 2)
                 }
-
-                if let statusNote {
-                    Text(statusNote)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-
-                Divider()
-
-                HStack {
-                    Text("Vapor v\(VaporMacVersion.current)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Quit Vapor", role: .destructive) {
-                        onQuit()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
+                .padding(12)
             }
-            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+            VaporMicroFooter(store: store)
+        }
+        .background(VaporTheme.canvas)
+    }
+
+    private var subpageHeader: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button {
+                    store.page = .pool
+                } label: {
+                    Image(systemName: "chevron.left")
+                }
+                .buttonStyle(VaporToolButtonStyle())
+                .help("Back")
+                .accessibilityIdentifier("vapor.settings.back")
+
+                Text("SETTINGS")
+                    .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                    .kerning(0.9)
+                    .foregroundStyle(VaporTheme.ink)
+
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .frame(height: VaporTheme.headerHeight)
+            .background(VaporTheme.header)
+
+            VaporHairline()
         }
     }
 

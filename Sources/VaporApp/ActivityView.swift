@@ -8,13 +8,23 @@ struct ActivityView: View {
         PoolReducer.filteredActivity(state: store.state, category: store.activityFilter)
     }
 
+    private var filterOptions: [VaporMiniSegmentedOption<ActivityCategory>] {
+        ActivityCategory.allCases.map { category in
+            VaporMiniSegmentedOption(
+                id: category,
+                label: category.displayName,
+                accessibilityId: "vapor.activity.filter.\(category.rawValue)"
+            )
+        }
+    }
+
     var body: some View {
         let filtered = entries
         let lastId = filtered.last?.id
 
         VStack(spacing: 0) {
             filterBar
-            Divider()
+            VaporHairline(subtle: true)
 
             if filtered.isEmpty {
                 emptyState
@@ -24,37 +34,25 @@ struct ActivityView: View {
                         ForEach(filtered) { entry in
                             activityRow(entry)
                             if entry.id != lastId {
-                                Divider()
+                                VaporHairline(subtle: true)
                                     .padding(.leading, 26)
                             }
                         }
                     }
                     .padding(.vertical, 4)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var filterBar: some View {
-        HStack(spacing: 6) {
-            ForEach(ActivityCategory.allCases, id: \.self) { category in
-                let isSelected = store.activityFilter == category
-                Button {
-                    store.activityFilter = category
-                } label: {
-                    Text(category.displayName)
-                        .font(.caption2.weight(isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(
-                            isSelected ? Color.primary.opacity(0.12) : Color.clear,
-                            in: Capsule()
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("vapor.activity.filter.\(category.rawValue)")
-            }
+        HStack(spacing: 8) {
+            VaporMiniSegmented(
+                selection: $store.activityFilter,
+                options: filterOptions
+            )
 
             Spacer()
 
@@ -62,14 +60,14 @@ struct ActivityView: View {
                 Button("Clear") {
                     store.clearActivity()
                 }
-                .buttonStyle(.borderless)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(VaporTheme.inkSubtle)
                 .accessibilityIdentifier("vapor.activity.clear")
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.vertical, 8)
     }
 
     private func activityRow(_ entry: ActivityEntry) -> some View {
@@ -79,8 +77,8 @@ struct ActivityView: View {
                 .frame(width: 6, height: 6)
 
             Text(entry.summary)
-                .font(.caption)
-                .foregroundStyle(.primary)
+                .font(.system(size: 11.5))
+                .foregroundStyle(VaporTheme.ink)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .layoutPriority(1)
@@ -88,42 +86,44 @@ struct ActivityView: View {
             Spacer(minLength: 4)
 
             if let detail = entry.detail, !detail.isEmpty {
-                Text(detail)
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
-                    .frame(maxWidth: 110, alignment: .trailing)
+                VaporMonoChip(text: detail)
+                    .frame(maxWidth: 112, alignment: .trailing)
             }
 
             Text(DurationFormatter.formatElapsed(since: entry.timestampSecs, nowSecs: store.nowSecs))
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.tertiary)
-                .frame(minWidth: 24, alignment: .trailing)
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(VaporTheme.inkSubtle)
+                .frame(minWidth: 26, alignment: .trailing)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .padding(.vertical, 8)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 6) {
-            Image(systemName: "clock.arrow.circlepath")
-                .font(.title3)
-                .foregroundStyle(.tertiary)
-            Text(emptyTitle)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 5) {
+            Text(emptyTitle.uppercased())
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .kerning(0.6)
+                .foregroundStyle(VaporTheme.inkSubtle)
             Text("Task transitions, limit hits, and account rotations appear here in real time.")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
+                .font(.system(size: 12))
+                .foregroundStyle(VaporTheme.inkMuted)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 32)
-        .frame(maxWidth: .infinity)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(VaporTheme.card)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
+        )
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var emptyTitle: String {
@@ -137,17 +137,17 @@ struct ActivityView: View {
     private func dotColor(for entry: ActivityEntry) -> Color {
         switch entry.kind {
         case "limit_hit", "task_failed":
-            return .red
+            return VaporTheme.err
         case "reset_eligible", "task_waiting":
-            return .orange
+            return VaporTheme.warn
         case "handoff_committed":
-            return .purple
+            return VaporTheme.accent
         case "task_working", "task_launched", "session_started":
-            return .green
+            return VaporTheme.ok
         case "task_exited", "task_removed", "session_ended":
-            return .secondary
+            return VaporTheme.inkSubtle
         default:
-            return entry.category == .tasks ? .blue : .teal
+            return entry.category == .tasks ? VaporTheme.antigravity : VaporTheme.codex
         }
     }
 }

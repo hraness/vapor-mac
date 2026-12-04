@@ -2,6 +2,13 @@
 
 All notable changes to Vapor for macOS will be documented in this file.
 
+## 0.4.0
+
+- **Custom Obsidian Swiss-Grid macOS UI (`VaporTheme`)** — Rebuilt the entire macOS shell with Vapor Town dark-first obsidian tokens (`#121212` canvas, `#181818`/`#191919` cards, `#0d0d0d` wells, `#f2f2f0` ink, `#e85d2a` terracotta accent, `0.5pt` structural rules) and custom micro-components (`VaporToolButtonStyle`, `VaporStatusPill`, `VaporMonoChip`, `VaporUnderlineTabs`, `VaporMiniSegmented`) with zero stock macOS blue controls.
+- **Borderless `FloatingPanel` (`NSPanel`)** — Replaced stock `NSPopover` with a crisp `400×520pt` borderless floating panel anchored 6pt below the menu bar status item, screen-clamped, with click-outside dismissal, IME-safe `Esc` handling, and zero dead top chrome.
+- **Unified Command Composer, Actionable Empty State & Pinned Micro Footer** — Recessed `#0d0d0d` command composer with terracotta focus ring, inline `[Auto ▾]` and provider-tinted `[Claude ▾]` pills, high-contrast `Dispatch ⌘↵` button, clickable recent project chips in the empty `Tasks` state, thin 4pt quota bars in `Pool`, editorial `Activity` timeline, and a pinned `26pt` status footer.
+- **Headless 2× Retina Visual Verification (`--render-snapshots <dir>`)** — Renders all 6 primary screens at `800×1040px` via SwiftUI `ImageRenderer` without opening a window or stealing focus.
+
 ## 0.3.1
 
 - **Live Observability & Flight Recorder** — Added Linux-compatible `FlightRecorder`, `FlightLevel`, `FlightEvent`, and `DiagnosticsSnapshot` in `VaporMacCore`. `VaporApp` now records structured telemetry to `~/Library/Logs/vapor-mac.jsonl` (2 MB auto-truncation cap, `VAPOR_MAC_LOG_PATH` override), dumps an atomic `vapor-mac-state.json` snapshot on `SIGUSR1`, and includes a **Copy Diagnostics** button in Settings.

@@ -4,24 +4,71 @@ import Sparkle
 import SwiftUI
 import VaporMacCore
 
+/// Borderless Raycast/Linear-style floating panel anchored below the menu bar status item.
+final class FloatingPanel: NSPanel {
+    init(contentRect: NSRect) {
+        super.init(
+            contentRect: contentRect,
+            styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        isReleasedWhenClosed = false
+        isMovableByWindowBackground = false
+        hidesOnDeactivate = false
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
 @main
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     private let store = PoolStore()
     private var statusItem: NSStatusItem?
-    private var popover: NSPopover?
+    private var panel: FloatingPanel?
     private var dogfoodWindow: NSWindow?
     private var sigusr1Source: DispatchSourceSignal?
     private var updaterController: SPUStandardUpdaterController?
     private var globalHotkey: GlobalHotkey?
     private var escapeKeyMonitor: Any?
+    private var clickOutsideMonitor: Any?
 
     private static var isWindowMode: Bool {
         ProcessInfo.processInfo.environment["VAPOR_MAC_WINDOW_MODE"] == "1"
     }
 
+    private static func snapshotOutputDirectory(from arguments: [String]) -> String? {
+        guard let idx = arguments.firstIndex(of: "--render-snapshots"),
+              arguments.indices.contains(idx + 1) else {
+            return nil
+        }
+        return arguments[idx + 1]
+    }
+
     static func main() {
         let app = NSApplication.shared
+
+        if let outputDir = snapshotOutputDirectory(from: CommandLine.arguments) {
+            app.setActivationPolicy(.prohibited)
+            do {
+                let paths = try SnapshotRenderer.renderAll(to: outputDir)
+                for path in paths {
+                    print(path)
+                }
+                Foundation.exit(0)
+            } catch {
+                fputs("error: \(error.localizedDescription)\n", stderr)
+                Foundation.exit(1)
+            }
+        }
+
         app.setActivationPolicy(isWindowMode ? .regular : .accessory)
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -41,35 +88,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         NotificationManager.shared.onNotificationClick = { [weak self] in
-            self?.showPopover()
+            self?.showPanel(focusPrompt: false)
         }
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
             button.target = self
-            button.action = #selector(togglePopover(_:))
+            button.action = #selector(togglePanel(_:))
         }
         statusItem = item
         updateStatusIcon(for: store.state.statusBadge)
 
-        let pop = NSPopover()
-        pop.contentSize = NSSize(width: 370, height: 480)
-        pop.behavior = .transient
-        pop.delegate = self
-        pop.contentViewController = NSHostingController(
-            rootView: PopoverRootView(
-                store: store,
-                canCheckForUpdates: updaterController != nil,
-                onCheckForUpdates: { [weak self] in
-                    NSApplication.shared.activate(ignoringOtherApps: true)
-                    self?.updaterController?.checkForUpdates(nil)
-                },
-                onQuit: {
-                    NSApplication.shared.terminate(nil)
-                }
-            )
-        )
-        popover = pop
+        let panelRect = NSRect(x: 0, y: 0, width: VaporTheme.panelWidth, height: VaporTheme.panelHeight)
+        let floatingPanel = FloatingPanel(contentRect: panelRect)
+        let hostingView = NSHostingView(rootView: makeRootView())
+        hostingView.frame = panelRect
+        floatingPanel.contentView = hostingView
+        panel = floatingPanel
 
         store.onBadgeChange = { [weak self] badge in
             self?.updateStatusIcon(for: badge)
@@ -87,12 +122,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         escapeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self,
-                  event.keyCode == 53,
-                  let popover = self.popover,
-                  popover.isShown,
-                  let popoverWindow = popover.contentViewController?.view.window,
-                  event.window === popoverWindow else {
+            guard let self, event.keyCode == 53 else {
+                return event
+            }
+            let isPanelEvent = self.panel?.isVisible == true && event.window === self.panel
+            let isDogfoodEvent = self.dogfoodWindow?.isVisible == true && event.window === self.dogfoodWindow
+            guard isPanelEvent || isDogfoodEvent else {
                 return event
             }
             if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true {
@@ -100,8 +135,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
             if self.store.page != .pool {
                 self.store.page = .pool
-            } else {
-                popover.performClose(nil)
+            } else if isPanelEvent {
+                self.closePanel()
             }
             return nil
         }
@@ -112,10 +147,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         sigusr1Source = nil
         globalHotkey?.unregister()
         globalHotkey = nil
+        removeClickOutsideMonitor()
         if let escapeKeyMonitor {
             NSEvent.removeMonitor(escapeKeyMonitor)
             self.escapeKeyMonitor = nil
         }
+    }
+
+    private func makeRootView() -> some View {
+        RootPopoverView(
+            store: store,
+            canCheckForUpdates: updaterController != nil,
+            onCheckForUpdates: { [weak self] in
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                self?.updaterController?.checkForUpdates(nil)
+            },
+            onQuit: {
+                NSApplication.shared.terminate(nil)
+            }
+        )
     }
 
     private func installDiagnosticsSignalHandler() {
@@ -131,27 +181,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func openDogfoodWindow() {
-        let rootView = PopoverRootView(
-            store: store,
-            canCheckForUpdates: updaterController != nil,
-            onCheckForUpdates: { [weak self] in
-                NSApplication.shared.activate(ignoringOtherApps: true)
-                self?.updaterController?.checkForUpdates(nil)
-            },
-            onQuit: {
-                NSApplication.shared.terminate(nil)
-            }
-        )
-        let hostingController = NSHostingController(rootView: rootView)
+        let hostingController = NSHostingController(rootView: makeRootView())
+        let size = NSSize(width: VaporTheme.panelWidth, height: VaporTheme.panelHeight)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 370, height: 520),
+            contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
         window.title = "Vapor Dogfood"
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = NSColor(red: 0.071, green: 0.071, blue: 0.071, alpha: 1.0)
         window.contentViewController = hostingController
-        window.setContentSize(NSSize(width: 370, height: 520))
+        window.setContentSize(size)
         window.center()
         window.makeKeyAndOrderFront(nil)
         dogfoodWindow = window
@@ -160,33 +202,89 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func handleGlobalHotkey() {
-        guard let popover else { return }
-        if popover.isShown && NSApplication.shared.isActive {
-            popover.performClose(nil)
+        guard let panel else { return }
+        if panel.isVisible && NSApplication.shared.isActive {
+            closePanel()
             return
         }
         store.page = .pool
-        showPopover(focusPrompt: true)
+        showPanel(focusPrompt: true)
     }
 
-    @objc private func togglePopover(_ sender: AnyObject?) {
-        guard let popover else { return }
-        if popover.isShown {
-            popover.performClose(sender)
+    @objc private func togglePanel(_ sender: AnyObject?) {
+        guard let panel else { return }
+        if panel.isVisible {
+            closePanel()
         } else {
-            showPopover(focusPrompt: false)
+            showPanel(focusPrompt: false)
         }
     }
 
-    private func showPopover(focusPrompt: Bool = false) {
-        guard let popover, let button = statusItem?.button else { return }
+    private func showPanel(focusPrompt: Bool = false) {
+        guard let panel else { return }
+        positionPanel(panel)
         NSApplication.shared.activate(ignoringOtherApps: true)
-        if !popover.isShown {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        }
-        popover.contentViewController?.view.window?.makeKeyAndOrderFront(nil)
+        panel.makeKeyAndOrderFront(nil)
+        store.setPopoverOpen(true)
+        installClickOutsideMonitor()
         if focusPrompt {
             store.shouldFocusPrompt = true
+        }
+    }
+
+    private func closePanel() {
+        panel?.orderOut(nil)
+        removeClickOutsideMonitor()
+        store.setPopoverOpen(false)
+    }
+
+    private func positionPanel(_ panel: FloatingPanel) {
+        let panelWidth = VaporTheme.panelWidth
+        let panelHeight = VaporTheme.panelHeight
+        let screenMargin: CGFloat = 10
+        let menuBarGap: CGFloat = 6
+
+        if let button = statusItem?.button,
+           let buttonWindow = button.window {
+            let buttonRectInWindow = button.convert(button.bounds, to: nil)
+            let buttonScreenRect = buttonWindow.convertToScreen(buttonRectInWindow)
+            let targetScreen = buttonWindow.screen ?? NSScreen.main
+            let visible = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+            var originX = buttonScreenRect.midX - (panelWidth / 2.0)
+            originX = min(originX, visible.maxX - panelWidth - screenMargin)
+            originX = max(originX, visible.minX + screenMargin)
+
+            var originY = buttonScreenRect.minY - menuBarGap - panelHeight
+            originY = max(originY, visible.minY + screenMargin)
+
+            panel.setFrame(
+                NSRect(x: originX.rounded(), y: originY.rounded(), width: panelWidth, height: panelHeight),
+                display: true
+            )
+        } else if let visible = NSScreen.main?.visibleFrame {
+            let originX = visible.midX - (panelWidth / 2.0)
+            let originY = visible.maxY - panelHeight - 40
+            panel.setFrame(
+                NSRect(x: originX.rounded(), y: originY.rounded(), width: panelWidth, height: panelHeight),
+                display: true
+            )
+        }
+    }
+
+    private func installClickOutsideMonitor() {
+        removeClickOutsideMonitor()
+        clickOutsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor in
+                self?.closePanel()
+            }
+        }
+    }
+
+    private func removeClickOutsideMonitor() {
+        if let clickOutsideMonitor {
+            NSEvent.removeMonitor(clickOutsideMonitor)
+            self.clickOutsideMonitor = nil
         }
     }
 
@@ -264,29 +362,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         button.appearsDisabled = (badge == .offline)
         button.toolTip = description
     }
-
-    func popoverWillShow(_ notification: Notification) {
-        store.isPopoverOpen = true
-    }
-
-    func popoverDidClose(_ notification: Notification) {
-        store.isPopoverOpen = false
-    }
 }
 
-private struct PopoverRootView: View {
+struct RootPopoverView: View {
     let store: PoolStore
     let canCheckForUpdates: Bool
+    var addAccountInitialLabel: String = ""
     let onCheckForUpdates: () -> Void
     let onQuit: () -> Void
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: VaporTheme.panelCornerRadius, style: .continuous)
+
         Group {
             switch store.page {
             case .pool:
                 PoolView(store: store)
             case .addAccount:
-                AddAccountView(store: store)
+                AddAccountView(store: store, initialLabel: addAccountInitialLabel)
             case .settings:
                 SettingsView(
                     store: store,
@@ -296,7 +389,14 @@ private struct PopoverRootView: View {
                 )
             }
         }
-        .frame(width: 370)
-        .frame(maxHeight: 520)
+        .frame(width: VaporTheme.panelWidth, height: VaporTheme.panelHeight, alignment: .top)
+        .background(VaporTheme.canvas)
+        .clipShape(shape)
+        .overlay(
+            shape
+                .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
+                .allowsHitTesting(false)
+        )
+        .preferredColorScheme(.dark)
     }
 }

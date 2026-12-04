@@ -33,6 +33,7 @@ final class PoolStore {
     var errorMessage: String?
     var lastImportedCount: Int?
     var localDaemonPath: String?
+    var daemonVersion: String?
     var browserStatus: BrowserStatus = .notInstalled
     var activityFilter: ActivityCategory = .all
 
@@ -344,7 +345,8 @@ final class PoolStore {
             guard let self else { return }
             async let tasksResult: Data? = try? self.sendRequest(method: "GET", path: "/v1/tasks")
             async let projectsResult: Data? = try? self.sendRequest(method: "GET", path: "/v1/projects")
-            let (taskData, projectData) = await (tasksResult, projectsResult)
+            async let healthResult: Data? = try? self.sendRequest(method: "GET", path: "/v1/health")
+            let (taskData, projectData, healthData) = await (tasksResult, projectsResult, healthResult)
             guard !Task.isCancelled else { return }
 
             let decoder = JSONDecoder()
@@ -356,6 +358,10 @@ final class PoolStore {
             if let projectData,
                let projects = try? decoder.decode([ProjectInfo].self, from: projectData) {
                 PoolReducer.setProjects(state: &self.state, projects: projects)
+            }
+            if let healthData,
+               let health = try? decoder.decode(HealthResponse.self, from: healthData) {
+                self.daemonVersion = health.version
             }
         }
     }
