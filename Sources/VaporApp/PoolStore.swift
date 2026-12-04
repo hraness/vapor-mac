@@ -72,6 +72,7 @@ final class PoolStore {
     private var tickTask: Task<Void, Never>?
     private var refreshTasksTask: Task<Void, Never>?
     private var refreshBrowserTask: Task<Void, Never>?
+    private var browserRefreshGeneration: UInt64 = 0
     private var taskMutationGeneration: UInt64 = 0
     private var lastReportedBadge: PoolBadgeState = .offline
     private var inFlightCount = 0
@@ -444,20 +445,32 @@ final class PoolStore {
 
     // MARK: - Vapor Browser Companion (127.0.0.1:7846)
 
+    private struct BrowserRPCStatus: Decodable {
+        let ok: Bool
+        let error: String?
+    }
+
     func refreshBrowserStatus() {
         refreshBrowserTask?.cancel()
         refreshBrowserTask = Task { [weak self] in
-            await self?.performBrowserStatusRefresh()
+            await self?.performBrowserStatusRefresh(cancelExistingTask: false)
         }
     }
 
-    private func performBrowserStatusRefresh() async {
+    private func performBrowserStatusRefresh(cancelExistingTask: Bool = true) async {
+        if cancelExistingTask {
+            refreshBrowserTask?.cancel()
+            refreshBrowserTask = nil
+        }
+        browserRefreshGeneration &+= 1
+        let generation = browserRefreshGeneration
+
         let baseURL = LocalBrowserDiscovery.defaultBaseURL
         let decoder = JSONDecoder()
 
         guard let healthData = try? await sendBrowserRequest(method: "GET", path: "/health", baseURL: baseURL),
               let health = try? decoder.decode(BrowserHealthResponse.self, from: healthData) else {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, browserRefreshGeneration == generation else { return }
             if let binaryPath = LocalBrowserDiscovery.findExecutable(homeDir: NSHomeDirectory()) {
                 browserStatus = .stopped(binaryPath: binaryPath)
             } else {
@@ -479,7 +492,7 @@ final class PoolStore {
             baseURL: baseURL
         )
         let (tabsData, profilesData) = await (tabsDataResult, profilesDataResult)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, browserRefreshGeneration == generation else { return }
 
         let tabs: [BrowserTab] = {
             guard let tabsData,
@@ -506,15 +519,22 @@ final class PoolStore {
 
     func closeBrowserTab(tabId: String) async {
         await performBusyAction {
-            let payload: [String: [String: String]] = ["close": ["tabId": tabId]]
+            let payload: [String: [String: String]] = ["closeTab": ["tabId": tabId]]
             let body = try JSONSerialization.data(withJSONObject: payload)
-            _ = try await self.sendBrowserRequest(
+            let data = try await self.sendBrowserRequest(
                 method: "POST",
                 path: "/rpc",
                 body: body,
                 baseURL: LocalBrowserDiscovery.defaultBaseURL
             )
+            var rpcError: String?
+            if let status = try? JSONDecoder().decode(BrowserRPCStatus.self, from: data), !status.ok {
+                rpcError = status.error ?? "Failed to close browser tab."
+            }
             await self.performBrowserStatusRefresh()
+            if let rpcError {
+                self.errorMessage = rpcError
+            }
         }
     }
 
@@ -523,7 +543,7 @@ final class PoolStore {
         await performBusyAction {
             let baseURL = LocalBrowserDiscovery.defaultBaseURL
             for tab in tabs {
-                let payload: [String: [String: String]] = ["close": ["tabId": tab.tabId]]
+                let payload: [String: [String: String]] = ["closeTab": ["tabId": tab.tabId]]
                 let body = try JSONSerialization.data(withJSONObject: payload)
                 _ = try? await self.sendBrowserRequest(
                     method: "POST",
@@ -552,17 +572,19 @@ final class PoolStore {
         defer { endBusy() }
 
         let launched: Bool = await Task.detached(priority: .userInitiated) {
-            if Self.runProcess(executable: binaryPath, arguments: ["service", "start"]) == 0 {
-                return true
-            }
-            return Self.runProcess(executable: binaryPath, arguments: ["service", "install"]) == 0
+            Self.runProcess(executable: binaryPath, arguments: ["service", "install"]) == 0
         }.value
 
         if !launched {
             errorMessage = "Could not start Vapor Browser daemon."
         }
-        try? await Task.sleep(for: .milliseconds(500))
-        await performBrowserStatusRefresh()
+        for _ in 0..<4 {
+            try? await Task.sleep(for: .milliseconds(400))
+            await performBrowserStatusRefresh()
+            if case .running = browserStatus {
+                break
+            }
+        }
     }
 
     func installVaporBrowser() {

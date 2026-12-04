@@ -280,6 +280,7 @@ public struct PoolState: Equatable, Sendable {
     public var metadata: [String: String]
     public var lastSnapshotAtSecs: UInt64?
     public var recentActivity: [ActivityEntry]
+    public var nextActivitySeq: UInt64
     public var notificationPolicy: NotificationPolicy
 
     public init(
@@ -291,6 +292,7 @@ public struct PoolState: Equatable, Sendable {
         metadata: [String: String] = [:],
         lastSnapshotAtSecs: UInt64? = nil,
         recentActivity: [ActivityEntry] = [],
+        nextActivitySeq: UInt64 = 1,
         notificationPolicy: NotificationPolicy = NotificationPolicy()
     ) {
         self.connection = connection
@@ -301,6 +303,7 @@ public struct PoolState: Equatable, Sendable {
         self.metadata = metadata
         self.lastSnapshotAtSecs = lastSnapshotAtSecs
         self.recentActivity = recentActivity
+        self.nextActivitySeq = nextActivitySeq
         self.notificationPolicy = notificationPolicy
     }
 
@@ -638,7 +641,17 @@ public enum PoolReducer {
     }
 
     private static func appendActivity(to state: inout PoolState, entry: ActivityEntry) {
-        state.recentActivity.insert(entry, at: 0)
+        let seq = state.nextActivitySeq
+        state.nextActivitySeq &+= 1
+        let sequenced = ActivityEntry(
+            id: "\(entry.id)#\(seq)",
+            timestampSecs: entry.timestampSecs,
+            kind: entry.kind,
+            category: entry.category,
+            summary: entry.summary,
+            detail: entry.detail
+        )
+        state.recentActivity.insert(sequenced, at: 0)
         if state.recentActivity.count > PoolState.maxActivityEntries {
             state.recentActivity.removeLast(state.recentActivity.count - PoolState.maxActivityEntries)
         }

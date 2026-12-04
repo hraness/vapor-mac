@@ -9,18 +9,21 @@ struct ActivityView: View {
     }
 
     var body: some View {
+        let filtered = entries
+        let lastId = filtered.last?.id
+
         VStack(spacing: 0) {
             filterBar
             Divider()
 
-            if entries.isEmpty {
+            if filtered.isEmpty {
                 emptyState
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(entries) { entry in
+                        ForEach(filtered) { entry in
                             activityRow(entry)
-                            if entry.id != entries.last?.id {
+                            if entry.id != lastId {
                                 Divider()
                                     .padding(.leading, 26)
                             }
@@ -78,6 +81,7 @@ struct ActivityView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .layoutPriority(1)
 
             Spacer(minLength: 4)
 
@@ -86,9 +90,11 @@ struct ActivityView: View {
                     .font(.caption2.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
                     .background(.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                    .frame(maxWidth: 110, alignment: .trailing)
             }
 
             Text(DurationFormatter.formatElapsed(since: entry.timestampSecs, nowSecs: store.nowSecs))

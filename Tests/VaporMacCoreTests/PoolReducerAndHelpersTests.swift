@@ -598,4 +598,25 @@ final class PoolReducerAndHelpersTests: XCTestCase {
         PoolReducer.clearActivity(state: &state)
         XCTAssertTrue(state.recentActivity.isEmpty)
     }
+
+    func testActivityLogGeneratesUniqueIDsForSameSecondEvents() {
+        var state = PoolState()
+        let sameSecond: UInt64 = 5_000
+
+        _ = PoolReducer.reduce(
+            state: &state,
+            event: .limitHit(sessionId: "s1", accountId: "claude:work", provider: .claude, reason: "5h"),
+            nowSecs: sameSecond
+        )
+        _ = PoolReducer.reduce(
+            state: &state,
+            event: .limitHit(sessionId: "s1", accountId: "claude:work", provider: .claude, reason: "5h"),
+            nowSecs: sameSecond
+        )
+
+        XCTAssertEqual(state.recentActivity.count, 2)
+        XCTAssertNotEqual(state.recentActivity[0].id, state.recentActivity[1].id)
+        XCTAssertTrue(state.recentActivity[1].id.hasSuffix("#1"))
+        XCTAssertTrue(state.recentActivity[0].id.hasSuffix("#2"))
+    }
 }
