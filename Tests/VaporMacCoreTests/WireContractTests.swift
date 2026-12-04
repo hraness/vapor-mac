@@ -7,8 +7,8 @@ final class WireContractTests: XCTestCase {
     private let encoder = JSONEncoder()
 
     func testVaporMacVersionConstants() {
-        XCTAssertEqual(VaporMacVersion.current, "0.2.1")
-        XCTAssertEqual(VaporMacVersion.buildNumber, "3")
+        XCTAssertEqual(VaporMacVersion.current, "0.3.0")
+        XCTAssertEqual(VaporMacVersion.buildNumber, "4")
         XCTAssertEqual(
             VaporMacVersion.sparklePublicKey,
             "q3Sn8WkrC5wZWxnaTYiCt/EMw2ioJXjHJ+vm21jgf2Q="
@@ -688,5 +688,103 @@ final class WireContractTests: XCTestCase {
             fixture.poolEvents["usage_observed"],
             .usageObserved(accountId: "claude:work", provider: .claude, usage: workUsage)
         )
+    }
+
+    // MARK: - Vapor Browser Wire Models
+
+    func testBrowserHealthTabsProfilesAndRPCEnvelopeDecoding() throws {
+        let healthJson = """
+        {
+          "status": "ok",
+          "version": "0.1.0"
+        }
+        """
+        let health = try decoder.decode(BrowserHealthResponse.self, from: Data(healthJson.utf8))
+        XCTAssertEqual(health, BrowserHealthResponse(status: "ok", version: "0.1.0"))
+
+        let tabsEnvelopeJson = """
+        {
+          "ok": true,
+          "data": [
+            {
+              "tabId": "tab-1",
+              "profile": "default",
+              "url": "https://www.github.com/hraness/vapor-mac",
+              "title": "hraness/vapor-mac",
+              "epoch": 3
+            },
+            {
+              "tabId": "tab-2",
+              "profile": "work",
+              "url": "https://docs.vapor.town/guide",
+              "title": "",
+              "epoch": 1
+            },
+            {
+              "tabId": "tab-3",
+              "profile": "ephemeral",
+              "url": "",
+              "title": "",
+              "epoch": 0
+            }
+          ]
+        }
+        """
+        let tabsEnvelope = try decoder.decode(
+            BrowserRPCEnvelope<[BrowserTab]>.self,
+            from: Data(tabsEnvelopeJson.utf8)
+        )
+        XCTAssertTrue(tabsEnvelope.ok)
+        XCTAssertNil(tabsEnvelope.error)
+        XCTAssertEqual(tabsEnvelope.data?.count, 3)
+        XCTAssertEqual(tabsEnvelope.data?[0].id, "tab-1")
+        XCTAssertEqual(tabsEnvelope.data?[0].displayHost, "github.com")
+        XCTAssertEqual(tabsEnvelope.data?[1].displayHost, "docs.vapor.town")
+        XCTAssertEqual(tabsEnvelope.data?[2].displayHost, "about:blank")
+
+        let profilesEnvelopeJson = """
+        {
+          "ok": true,
+          "data": {
+            "persistedStoreCount": 2,
+            "profiles": [
+              {
+                "profile": "default",
+                "storeId": "11111111-1111-1111-1111-111111111111",
+                "openTabs": 1,
+                "persisted": true
+              },
+              {
+                "profile": "work",
+                "storeId": "22222222-2222-2222-2222-222222222222",
+                "openTabs": 2,
+                "persisted": true
+              }
+            ]
+          }
+        }
+        """
+        let profilesEnvelope = try decoder.decode(
+            BrowserRPCEnvelope<BrowserProfilesPayload>.self,
+            from: Data(profilesEnvelopeJson.utf8)
+        )
+        XCTAssertTrue(profilesEnvelope.ok)
+        XCTAssertEqual(profilesEnvelope.data?.persistedStoreCount, 2)
+        XCTAssertEqual(profilesEnvelope.data?.profiles.map(\.id), ["default", "work"])
+        XCTAssertEqual(profilesEnvelope.data?.profiles.first?.openTabs, 1)
+
+        let errorEnvelopeJson = """
+        {
+          "ok": false,
+          "error": "Tab not found"
+        }
+        """
+        let errorEnvelope = try decoder.decode(
+            BrowserRPCEnvelope<[BrowserTab]>.self,
+            from: Data(errorEnvelopeJson.utf8)
+        )
+        XCTAssertFalse(errorEnvelope.ok)
+        XCTAssertNil(errorEnvelope.data)
+        XCTAssertEqual(errorEnvelope.error, "Tab not found")
     }
 }

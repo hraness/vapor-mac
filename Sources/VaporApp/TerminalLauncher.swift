@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import VaporMacCore
 
-/// Launches isolated provider login flows in Terminal.app via self-deleting `.command` files.
+/// Launches one-shot flows in Terminal.app via self-deleting `.command` files.
 /// Uses zero AppleScript and triggers zero Automation/TCC prompts.
 enum TerminalLauncher {
     static func launch(plan: ProfileLoginPlan) throws {
@@ -15,9 +15,14 @@ enum TerminalLauncher {
         )
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: plan.profileDir)
 
-        let scriptName = "vapor-login-\(plan.provider.rawValue)-\(plan.slug)-\(UUID().uuidString.prefix(8)).command"
+        try launchScript(plan.scriptContents, prefix: "vapor-login-\(plan.provider.rawValue)-\(plan.slug)")
+    }
+
+    static func launchScript(_ script: String, prefix: String) throws {
+        let fm = FileManager.default
+        let scriptName = "\(prefix)-\(UUID().uuidString.prefix(8)).command"
         let scriptURL = fm.temporaryDirectory.appendingPathComponent(scriptName)
-        guard let data = plan.scriptContents.data(using: .utf8) else {
+        guard let data = script.data(using: .utf8) else {
             throw CocoaError(.fileWriteInapplicableStringEncoding)
         }
         try data.write(to: scriptURL, options: .atomic)
@@ -28,7 +33,7 @@ enum TerminalLauncher {
                 domain: "TerminalLauncher",
                 code: 1,
                 userInfo: [
-                    NSLocalizedDescriptionKey: "Failed to open login script in Terminal (\(scriptURL.lastPathComponent))."
+                    NSLocalizedDescriptionKey: "Failed to open script in Terminal (\(scriptURL.lastPathComponent))."
                 ]
             )
         }

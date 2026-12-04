@@ -490,4 +490,112 @@ final class PoolReducerAndHelpersTests: XCTestCase {
             #"tell application "Rex" to show "abcd""#
         )
     }
+
+    // MARK: - LocalBrowserDiscovery
+
+    func testLocalBrowserDiscoveryPathsAndInstallScript() {
+        let appPaths = LocalBrowserDiscovery.candidateAppPaths(homeDir: "/Users/dev/")
+        XCTAssertEqual(appPaths, [
+            "/Users/dev/Applications/VaporBrowser.app",
+            "/Applications/VaporBrowser.app",
+        ])
+
+        let binaryPaths = LocalBrowserDiscovery.candidateBinaryPaths(homeDir: "/Users/dev")
+        XCTAssertEqual(binaryPaths, [
+            "/Users/dev/Applications/VaporBrowser.app/Contents/MacOS/vapor-browser",
+            "/Applications/VaporBrowser.app/Contents/MacOS/vapor-browser",
+            "/Users/dev/.local/bin/vapor-browser",
+            "/opt/homebrew/bin/vapor-browser",
+        ])
+
+        let found = LocalBrowserDiscovery.findExecutable(homeDir: "/Users/dev") { path in
+            path == "/Users/dev/.local/bin/vapor-browser"
+        }
+        XCTAssertEqual(found, "/Users/dev/.local/bin/vapor-browser")
+
+        let notFound = LocalBrowserDiscovery.findExecutable(homeDir: "/Users/dev") { _ in false }
+        XCTAssertNil(notFound)
+
+        let script = LocalBrowserDiscovery.installScript()
+        XCTAssertTrue(script.hasPrefix("#!/bin/zsh -l\n"))
+        XCTAssertTrue(script.contains("trap 'rm -f \"$0\"' EXIT"))
+        XCTAssertTrue(script.contains(LocalBrowserDiscovery.installCommand))
+    }
+
+    // MARK: - Activity Log Transition Deduplication & Filtering
+
+    func testActivityTaskTransitionDeduplicationFilteringAndClear() {
+        var state = PoolState()
+        let acc = AccountRecord(id: "claude:work", label: "work", provider: .claude, readiness: .ready)
+        _ = PoolReducer.reduce(
+            state: &state,
+            event: .snapshot(PoolSnapshot(generatedAtSecs: 1_000, accounts: [acc])),
+            nowSecs: 1_000
+        )
+        XCTAssertTrue(state.recentActivity.isEmpty)
+
+        // New task launched -> 1 tasks entry
+        let t1Launch = makeTask(id: "t1", state: .launching, updatedAt: 1_001)
+        _ = PoolReducer.reduce(state: &state, event: .taskUpdated(t1Launch), nowSecs: 1_001)
+        XCTAssertEqual(state.recentActivity.count, 1)
+        XCTAssertEqual(state.recentActivity[0].category, .tasks)
+        XCTAssertEqual(state.recentActivity[0].detail, "vapor")
+
+        // Repeated identical state update must NOT spam activity
+        let t1LaunchAgain = makeTask(id: "t1", state: .launching, updatedAt: 1_002)
+        _ = PoolReducer.reduce(state: &state, event: .taskUpdated(t1LaunchAgain), nowSecs: 1_002)
+        XCTAssertEqual(state.recentActivity.count, 1)
+
+        // Transition to .working -> appends entry
+        let t1Working = makeTask(id: "t1", state: .working, updatedAt: 1_003)
+        _ = PoolReducer.reduce(state: &state, event: .taskUpdated(t1Working), nowSecs: 1_003)
+        XCTAssertEqual(state.recentActivity.count, 2)
+        XCTAssertEqual(state.recentActivity[0].kind, "task_working")
+
+        // Repeated .working updates with newer timestamps must NOT spam activity
+        let t1Working2 = makeTask(id: "t1", state: .working, updatedAt: 1_004)
+        let t1Working3 = makeTask(id: "t1", state: .working, updatedAt: 1_005)
+        _ = PoolReducer.reduce(state: &state, event: .taskUpdated(t1Working2), nowSecs: 1_004)
+        _ = PoolReducer.reduce(state: &state, event: .taskUpdated(t1Working3), nowSecs: 1_005)
+        XCTAssertEqual(state.recentActivity.count, 2)
+
+        // Transition to .waiting and .exited -> appends entries
+        _ = PoolReducer.reduce(state: &state, event: .taskUpdated(makeTask(id: "t1", state: .waiting, updatedAt: 1_006)), nowSecs: 1_006)
+        _ = PoolReducer.reduce(state: &state, event: .taskUpdated(makeTask(id: "t1", state: .exited, updatedAt: 1_007)), nowSecs: 1_007)
+        XCTAssertEqual(state.recentActivity.count, 4)
+
+        // Pool event -> .pool category
+        _ = PoolReducer.reduce(
+            state: &state,
+            event: .limitHit(sessionId: "s1", accountId: "claude:work", provider: .claude, reason: "5h"),
+            nowSecs: 1_010
+        )
+        XCTAssertEqual(state.recentActivity.count, 5)
+        XCTAssertEqual(state.recentActivity[0].category, .pool)
+
+        // Filtering by category
+        XCTAssertEqual(PoolReducer.filteredActivity(state: state, category: .all).count, 5)
+        XCTAssertEqual(PoolReducer.filteredActivity(state: state, category: .tasks).count, 4)
+        XCTAssertEqual(PoolReducer.filteredActivity(state: state, category: .pool).count, 1)
+
+        // Task removal logs once; removing missing task is a no-op
+        _ = PoolReducer.reduce(state: &state, event: .taskRemoved(taskId: "t1"), nowSecs: 1_012)
+        _ = PoolReducer.reduce(state: &state, event: .taskRemoved(taskId: "t1"), nowSecs: 1_013)
+        XCTAssertEqual(PoolReducer.filteredActivity(state: state, category: .tasks).count, 5)
+
+        // Cap at maxActivityEntries (100)
+        for i in 0..<120 {
+            _ = PoolReducer.reduce(
+                state: &state,
+                event: .resetEligible(accountId: "claude:work", provider: .claude, claimUrl: nil),
+                nowSecs: UInt64(2_000 + i)
+            )
+        }
+        XCTAssertEqual(state.recentActivity.count, PoolState.maxActivityEntries)
+        XCTAssertEqual(PoolState.maxActivityEntries, 100)
+
+        // Clear activity
+        PoolReducer.clearActivity(state: &state)
+        XCTAssertTrue(state.recentActivity.isEmpty)
+    }
 }

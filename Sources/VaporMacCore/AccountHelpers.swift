@@ -206,6 +206,55 @@ public enum LocalDaemonDiscovery {
     }
 }
 
+/// Fixed-path local `vapor-browser` discovery and 1-click Terminal installer script.
+public enum LocalBrowserDiscovery {
+    public static let defaultBaseURL = URL(string: "http://127.0.0.1:7846")!
+
+    public static let installCommand = "curl -fsSL https://raw.githubusercontent.com/hraness/vapor-browser/main/scripts/install.sh | sh -s -- --from-release --vapor-plugin && ~/.local/bin/vapor-browser service install"
+
+    /// Ordered fixed candidate `.app` bundle paths for `VaporBrowser.app`.
+    public static func candidateAppPaths(homeDir: String) -> [String] {
+        let normalizedHome = normalizeHome(homeDir)
+        return [
+            "\(normalizedHome)/Applications/VaporBrowser.app",
+            "/Applications/VaporBrowser.app",
+        ]
+    }
+
+    /// Ordered fixed candidate executable paths for `vapor-browser`.
+    public static func candidateBinaryPaths(homeDir: String) -> [String] {
+        let normalizedHome = normalizeHome(homeDir)
+        return [
+            "\(normalizedHome)/Applications/VaporBrowser.app/Contents/MacOS/vapor-browser",
+            "/Applications/VaporBrowser.app/Contents/MacOS/vapor-browser",
+            "\(normalizedHome)/.local/bin/vapor-browser",
+            "/opt/homebrew/bin/vapor-browser",
+        ]
+    }
+
+    /// Returns the first executable `vapor-browser` binary path, or `nil` if not installed.
+    public static func findExecutable(
+        homeDir: String,
+        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    ) -> String? {
+        candidateBinaryPaths(homeDir: homeDir).first(where: isExecutable)
+    }
+
+    /// Self-deleting zsh script launched in Terminal.app via `TerminalLauncher` to install Vapor Browser.
+    public static func installScript() -> String {
+        """
+        #!/bin/zsh -l
+        trap 'rm -f "$0"' EXIT
+        echo "Installing Vapor Browser..."
+        \(installCommand)
+        """ + "\n"
+    }
+
+    private static func normalizeHome(_ homeDir: String) -> String {
+        homeDir.hasSuffix("/") ? String(homeDir.dropLast()) : homeDir
+    }
+}
+
 /// Human-readable reset countdown formatting.
 public enum DurationFormatter {
     /// Formats the remaining time until `resetsAtSecs` relative to `nowSecs`.

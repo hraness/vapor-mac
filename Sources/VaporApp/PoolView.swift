@@ -7,6 +7,7 @@ struct PoolView: View {
     @FocusState private var isPromptFocused: Bool
     @State private var pendingForceRemove: (id: String, activeSessions: UInt32)?
     @State private var copiedInstall = false
+    @State private var copiedBrowserInstall = false
 
     private static let installCommand = "curl -fsSL https://raw.githubusercontent.com/hraness/vapor/main/scripts/install.sh | sh"
 
@@ -216,6 +217,7 @@ struct PoolView: View {
         return Picker("", selection: $store.selectedTab) {
             Text(tasksTitle).tag(MainTab.tasks)
             Text("Pool").tag(MainTab.pool)
+            Text("Activity").tag(MainTab.activity)
         }
         .pickerStyle(.segmented)
         .labelsHidden()
@@ -252,24 +254,187 @@ struct PoolView: View {
                 TasksView(store: store)
             case .pool:
                 poolContent
+            case .activity:
+                ActivityView(store: store)
             }
         }
     }
 
     @ViewBuilder
     private var poolContent: some View {
-        if store.state.accounts.isEmpty {
-            emptyPoolCard
-        } else {
-            ScrollView {
-                LazyVStack(spacing: 8) {
+        ScrollView {
+            LazyVStack(spacing: 8) {
+                if store.state.accounts.isEmpty {
+                    emptyPoolCard
+                } else {
                     ForEach(store.state.accounts) { account in
                         accountRow(account)
                     }
                 }
-                .padding(12)
+
+                browserCompanionCard
+            }
+            .padding(12)
+        }
+    }
+
+    private var browserCompanionCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch store.browserStatus {
+            case .notInstalled:
+                HStack(spacing: 6) {
+                    Image(systemName: "globe")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("Vapor Browser")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                }
+                Text("Shared headless WebKit browser for agents")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Button("Install Vapor Browser") {
+                        store.installVaporBrowser()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(LocalBrowserDiscovery.installCommand, forType: .string)
+                        copiedBrowserInstall = true
+                    } label: {
+                        Image(systemName: copiedBrowserInstall ? "checkmark" : "doc.on.doc")
+                            .font(.caption2)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Copy install command")
+
+                    Spacer()
+
+                    Button {
+                        store.refreshBrowserStatus()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.caption2)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Recheck Vapor Browser")
+                }
+
+            case .stopped:
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(Color.orange)
+                        .frame(width: 7, height: 7)
+                    Text("Vapor Browser")
+                        .font(.caption.weight(.semibold))
+                    Text("Stopped")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                HStack(spacing: 6) {
+                    Button("Start Daemon") {
+                        Task { await store.startBrowserDaemon() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(store.isBusy)
+
+                    Button("Refresh") {
+                        store.refreshBrowserStatus()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+            case .running(let version, let tabs, let profiles):
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(Color.green)
+                        .frame(width: 7, height: 7)
+                    Text("Vapor Browser v\(version)")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    Text("\(tabs.count) \(tabs.count == 1 ? "tab" : "tabs") · \(profiles.count) \(profiles.count == 1 ? "profile" : "profiles")")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+
+                if !tabs.isEmpty {
+                    VStack(spacing: 4) {
+                        ForEach(tabs.prefix(5)) { tab in
+                            browserTabRow(tab)
+                        }
+                    }
+
+                    HStack {
+                        if tabs.count > 5 {
+                            Text("+\(tabs.count - 5) more")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        Spacer()
+                        if tabs.count > 1 {
+                            Button("Close All") {
+                                Task { await store.closeAllBrowserTabs() }
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .disabled(store.isBusy)
+                        }
+                    }
+                }
             }
         }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func browserTabRow(_ tab: BrowserTab) -> some View {
+        let label = tab.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? tab.displayHost
+            : tab.title
+
+        return HStack(spacing: 6) {
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 4)
+
+            if !tab.profile.isEmpty {
+                Text(tab.profile)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+            }
+
+            Button {
+                Task { await store.closeBrowserTab(tabId: tab.tabId) }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 16)
+            }
+            .buttonStyle(.borderless)
+            .help("Close tab")
+            .disabled(store.isBusy)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
     }
 
     private var disconnectedCard: some View {

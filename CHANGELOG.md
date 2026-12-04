@@ -2,6 +2,12 @@
 
 All notable changes to Vapor for macOS will be documented in this file.
 
+## 0.3.0
+
+- **Vapor Browser Companion Card & 1-Click Install** — Sleek companion card in the `Pool` tab connecting to local `vapor-browser` (`http://127.0.0.1:7846`) on popover open: shows version, tab & profile counts, up to 5 open tabs with host/title, profile pills, sibling `×` close buttons, and `Close All`, plus **Start Daemon** when stopped or **Install Vapor Browser** (via zero-TCC self-deleting `.command` script) + copy-command button when not installed.
+- **Editorial Activity Log (`Tasks | Pool | Activity`)** — Dedicated `Activity` tab with compact `All / Tasks / Pool` filter pills, subtle `Clear` action, colored event dots, monospace detail tags, and relative timestamps. `PoolReducer` caps history at 100 entries and deduplicates repeated `.taskUpdated` events with identical states.
+- **`VaporMacCore` v0.3 Additions** — Added pure Foundation browser wire models (`BrowserHealthResponse`, `BrowserTab`, `BrowserProfileSummary`, `BrowserProfilesPayload`, `BrowserRPCEnvelope`, `BrowserStatus`), `LocalBrowserDiscovery`, `ActivityCategory`, `PoolReducer.clearActivity`, and `PoolReducer.filteredActivity`.
+
 ## 0.2.1
 
 - **Fix signed `.app` bundle launch crash** — Load `MenuBarIcon` safely from `Bundle.main` and `Contents/Resources/VaporMac_VaporApp.bundle` without calling SwiftPM's fatal-erroring `Bundle.module` accessor.

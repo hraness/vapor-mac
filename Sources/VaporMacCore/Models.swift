@@ -2,8 +2,8 @@ import Foundation
 
 /// Build and distribution metadata for Vapor for macOS.
 public enum VaporMacVersion {
-    public static let current = "0.2.1"
-    public static let buildNumber = "3"
+    public static let current = "0.3.0"
+    public static let buildNumber = "4"
     public static let sparklePublicKey = "q3Sn8WkrC5wZWxnaTYiCt/EMw2ioJXjHJ+vm21jgf2Q="
 }
 
@@ -991,4 +991,142 @@ extension PoolEvent: Codable {
             break
         }
     }
+}
+
+// MARK: - Activity Log Models
+
+/// Filter category for the editorial Activity timeline.
+public enum ActivityCategory: String, Codable, Equatable, Hashable, Sendable, CaseIterable {
+    case all
+    case tasks
+    case pool
+
+    public var displayName: String {
+        switch self {
+        case .all: return "All"
+        case .tasks: return "Tasks"
+        case .pool: return "Pool"
+        }
+    }
+}
+
+/// Compact activity entry kept in `PoolState.recentActivity` for UI display.
+public struct ActivityEntry: Identifiable, Equatable, Hashable, Sendable {
+    public let id: String
+    public let timestampSecs: UInt64
+    public let kind: String
+    public let category: ActivityCategory
+    public let summary: String
+    public let detail: String?
+
+    public init(
+        id: String,
+        timestampSecs: UInt64,
+        kind: String,
+        category: ActivityCategory = .pool,
+        summary: String,
+        detail: String? = nil
+    ) {
+        self.id = id
+        self.timestampSecs = timestampSecs
+        self.kind = kind
+        self.category = category
+        self.summary = summary
+        self.detail = detail
+    }
+}
+
+// MARK: - Vapor Browser Wire Models (127.0.0.1:7846)
+
+/// Response payload for `GET /health` on `vapor-browser`.
+public struct BrowserHealthResponse: Codable, Equatable, Hashable, Sendable {
+    public let status: String
+    public let version: String
+
+    public init(status: String, version: String) {
+        self.status = status
+        self.version = version
+    }
+}
+
+/// Open browser tab returned by `POST /rpc` (`{"listTabs":{}}`).
+public struct BrowserTab: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public let tabId: String
+    public let profile: String
+    public let url: String
+    public let title: String
+    public let epoch: Int
+
+    public var id: String { tabId }
+
+    /// Extracts a clean display host from `url` (stripping a leading `www.`), falling back to `url`.
+    public var displayHost: String {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "about:blank" }
+        if let host = URL(string: trimmed)?.host, !host.isEmpty {
+            if host.lowercased().hasPrefix("www.") {
+                return String(host.dropFirst(4))
+            }
+            return host
+        }
+        return trimmed
+    }
+
+    public init(tabId: String, profile: String, url: String, title: String, epoch: Int) {
+        self.tabId = tabId
+        self.profile = profile
+        self.url = url
+        self.title = title
+        self.epoch = epoch
+    }
+}
+
+/// Summary of a persisted or active browser profile returned by `GET /profiles`.
+public struct BrowserProfileSummary: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public let profile: String
+    public let storeId: String
+    public let openTabs: Int
+    public let persisted: Bool
+
+    public var id: String { profile }
+
+    public init(profile: String, storeId: String, openTabs: Int, persisted: Bool) {
+        self.profile = profile
+        self.storeId = storeId
+        self.openTabs = openTabs
+        self.persisted = persisted
+    }
+}
+
+/// Payload inside `GET /profiles` envelope from `vapor-browser`.
+public struct BrowserProfilesPayload: Codable, Equatable, Hashable, Sendable {
+    public let persistedStoreCount: Int
+    public let profiles: [BrowserProfileSummary]
+
+    public init(persistedStoreCount: Int, profiles: [BrowserProfileSummary]) {
+        self.persistedStoreCount = persistedStoreCount
+        self.profiles = profiles
+    }
+}
+
+/// Standard JSON envelope returned by `vapor-browser` `/rpc` and `/profiles` endpoints.
+public struct BrowserRPCEnvelope<T: Decodable & Sendable>: Decodable, Sendable {
+    public let ok: Bool
+    public let data: T?
+    public let error: String?
+
+    public init(ok: Bool, data: T? = nil, error: String? = nil) {
+        self.ok = ok
+        self.data = data
+        self.error = error
+    }
+}
+
+extension BrowserRPCEnvelope: Equatable where T: Equatable {}
+
+/// Live local state of the companion `vapor-browser` daemon.
+public enum BrowserStatus: Equatable, Sendable {
+    case notInstalled
+    case stopped(binaryPath: String)
+    case running(version: String, tabs: [BrowserTab], profiles: [BrowserProfileSummary])
 }
