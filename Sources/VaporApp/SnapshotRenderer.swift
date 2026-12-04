@@ -214,10 +214,10 @@ enum SnapshotRenderer {
 
     private static func sampleProjects() -> [ProjectInfo] {
         [
-            ProjectInfo(name: "vapor", path: "/Users/bg/src/vapor", activeRexSession: true),
-            ProjectInfo(name: "vapor-mac", path: "/Users/bg/src/vapor-mac", activeRexSession: true),
-            ProjectInfo(name: "vapor-browser", path: "/Users/bg/src/vapor-browser", activeRexSession: false),
-            ProjectInfo(name: "rex", path: "/Users/bg/src/rex", activeRexSession: true),
+            ProjectInfo(name: "vapor", path: "/home/dev/src/vapor", activeRexSession: true),
+            ProjectInfo(name: "vapor-mac", path: "/home/dev/src/vapor-mac", activeRexSession: true),
+            ProjectInfo(name: "vapor-browser", path: "/home/dev/src/vapor-browser", activeRexSession: false),
+            ProjectInfo(name: "rex", path: "/home/dev/src/rex", activeRexSession: true),
         ]
     }
 
@@ -227,7 +227,7 @@ enum SnapshotRenderer {
                 id: "claude:work",
                 label: "work@vapor.town",
                 provider: .claude,
-                configDir: "/Users/bg/.config/vapor/profiles/claude/work",
+                configDir: "/home/dev/.config/vapor/profiles/claude/work",
                 readiness: .ready,
                 usage: UsageSnapshot(
                     observedAtSecs: nowSecs - 15,
@@ -242,7 +242,7 @@ enum SnapshotRenderer {
                 id: "codex:team",
                 label: "team@vapor.town",
                 provider: .codex,
-                configDir: "/Users/bg/.config/vapor/profiles/codex/team",
+                configDir: "/home/dev/.config/vapor/profiles/codex/team",
                 readiness: .limited(resetsAtSecs: nowSecs + 2_640, reason: "5h rate limit reached"),
                 usage: UsageSnapshot(
                     observedAtSecs: nowSecs - 42,
@@ -258,7 +258,7 @@ enum SnapshotRenderer {
                 label: "Antigravity (local)",
                 provider: .antigravity,
                 pinnedHost: "HRANESS1",
-                configDir: "/Users/bg/.gemini/antigravity-cli",
+                configDir: "/home/dev/.gemini/antigravity-cli",
                 readiness: .ready,
                 usage: UsageSnapshot(
                     observedAtSecs: nowSecs - 60,
@@ -279,7 +279,7 @@ enum SnapshotRenderer {
                 prompt: "Overhaul Vapor.app with Swiss-grid obsidian tokens",
                 title: "obsidian-panel-overhaul",
                 provider: .claude,
-                cwd: "/Users/bg/src/vapor-mac",
+                cwd: "/home/dev/src/vapor-mac",
                 project: "vapor-mac",
                 rexSession: "vapor-mac",
                 rexWindow: "ui",
@@ -297,7 +297,7 @@ enum SnapshotRenderer {
                 prompt: "Verify WebSocket reconnect backoff under packet loss",
                 title: "ws-reconnect-fuzz",
                 provider: .codex,
-                cwd: "/Users/bg/src/vapor",
+                cwd: "/home/dev/src/vapor",
                 project: "vapor",
                 rexSession: "vapor",
                 rexWindow: "daemon",
@@ -315,7 +315,7 @@ enum SnapshotRenderer {
                 prompt: "Add tab-group snapshot endpoint to vapor-browser",
                 title: "browser-tab-groups",
                 provider: .antigravity,
-                cwd: "/Users/bg/src/vapor-browser",
+                cwd: "/home/dev/src/vapor-browser",
                 project: "vapor-browser",
                 rexSession: "vapor-browser",
                 rexWindow: "rpc",
@@ -333,7 +333,7 @@ enum SnapshotRenderer {
                 prompt: "Run Swift 6 strict concurrency audit on VaporMacCore",
                 title: "swift6-concurrency-audit",
                 provider: .claude,
-                cwd: "/Users/bg/src/vapor-mac",
+                cwd: "/home/dev/src/vapor-mac",
                 project: "vapor-mac",
                 rexSession: "vapor-mac",
                 rexWindow: "tests",
