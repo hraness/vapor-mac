@@ -23,6 +23,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify repo hygiene & VaporMacCore purity
+        run: bash scripts/verify-repo.sh
+
       - name: Test VaporMacCore (warnings-as-errors) & enforce budgets
         run: bash scripts/check-budgets.sh
 

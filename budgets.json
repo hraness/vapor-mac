@@ -3,16 +3,16 @@
   "ratchetHeadroomRatio": 0.2,
   "budgets": {
     "core_test_ms": {
-      "max": 12000,
+      "max": 3500,
       "unit": "ms",
-      "goal": 3000,
-      "note": "Warm swift test --filter VaporMacCoreTests wall-clock duration on Linux."
+      "goal": 1500,
+      "note": "Warm swift test --skip-build --filter VaporMacCoreTests wall-clock duration on Linux (ratcheted 12000 -> 3500 ms; measured 1.69s)."
     },
     "reducer_event_us_p99": {
-      "max": 50,
+      "max": 35,
       "unit": "us",
-      "goal": 25,
-      "note": "p99 PoolReducer.reduce() latency across 1,000 mixed snapshot/limitHit/resetEligible events (ratcheted 250 -> 50 us; measured ~10 us)."
+      "goal": 20,
+      "note": "p99 PoolReducer.reduce() latency across 1,000 mixed snapshot/limitHit/resetEligible events (ratcheted 250 -> 50 -> 35 us; measured 7.29 us)."
     }
   }
 }
