@@ -19,12 +19,15 @@ jobs:
     container: swift:6.0-jammy
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
 
-      - name: Test VaporMacCore
-        run: swift test --filter VaporMacCoreTests
+      - name: Test VaporMacCore (warnings-as-errors)
+        run: swift test -Xswiftc -warnings-as-errors --filter VaporMacCoreTests
+
+      - name: Enforce core test-time budget
+        run: bash scripts/check-budgets.sh
 
   detect-mac-changes:
     name: Detect macOS surface changes
@@ -33,7 +36,7 @@ jobs:
     outputs:
       run_mac: ${{ steps.check.outputs.run_mac }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -62,28 +65,28 @@ jobs:
     runs-on: macos-15 # cost-lint: native-surface
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
 
       - name: Restore SwiftPM build cache
         id: cache-restore
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: .build
           key: macos-15-spm-${{ hashFiles('Package.swift', 'Package.resolved') }}
           restore-keys: |
             macos-15-spm-
 
-      - name: Build Vapor
-        run: swift build
+      - name: Build Vapor (warnings-as-errors)
+        run: swift build -Xswiftc -warnings-as-errors
 
-      - name: Run tests
-        run: swift test
+      - name: Run tests (warnings-as-errors)
+        run: swift test -Xswiftc -warnings-as-errors
 
       - name: Save SwiftPM build cache
         if: github.ref == 'refs/heads/main' && steps.cache-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: .build
           key: macos-15-spm-${{ hashFiles('Package.swift', 'Package.resolved') }}
