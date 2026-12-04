@@ -6,8 +6,11 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOG_FILE="$(mktemp)"
 trap 'rm -f "$LOG_FILE"' EXIT
 
+# Pre-build tests with warnings-as-errors so core_test_ms measures warm test execution, not compilation.
+swift build --package-path "$ROOT_DIR" --build-tests -Xswiftc -warnings-as-errors
+
 START_MS="$(python3 -c 'import time; print(int(time.time()*1000))')"
-swift test --package-path "$ROOT_DIR" --filter VaporMacCoreTests 2>&1 | tee "$LOG_FILE"
+swift test --package-path "$ROOT_DIR" --skip-build --filter VaporMacCoreTests 2>&1 | tee "$LOG_FILE"
 END_MS="$(python3 -c 'import time; print(int(time.time()*1000))')"
 ELAPSED_MS=$((END_MS - START_MS))
 

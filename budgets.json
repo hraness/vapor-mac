@@ -9,10 +9,10 @@
       "note": "Warm swift test --filter VaporMacCoreTests wall-clock duration on Linux."
     },
     "reducer_event_us_p99": {
-      "max": 250,
+      "max": 50,
       "unit": "us",
-      "goal": 50,
-      "note": "p99 PoolReducer.reduce() latency across 1,000 mixed snapshot/limitHit/resetEligible events."
+      "goal": 25,
+      "note": "p99 PoolReducer.reduce() latency across 1,000 mixed snapshot/limitHit/resetEligible events (ratcheted 250 -> 50 us; measured ~10 us)."
     }
   }
 }
