@@ -136,14 +136,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func loadMenuBarIcon(attention: Bool) -> NSImage? {
         let baseImage: NSImage? = {
-            if let url = Bundle.module.url(forResource: "MenuBarIcon@2x", withExtension: "png")
-                ?? Bundle.module.url(forResource: "MenuBarIcon", withExtension: "png")
-                ?? Bundle.main.url(forResource: "MenuBarIcon@2x", withExtension: "png")
-                ?? Bundle.main.url(forResource: "MenuBarIcon", withExtension: "png"),
-               let img = NSImage(contentsOf: url)
-            {
-                img.size = NSSize(width: 18, height: 18)
-                return img
+            let candidateBundles: [Bundle] = {
+                var bundles: [Bundle] = [Bundle.main]
+                if let resURL = Bundle.main.resourceURL?.appendingPathComponent("VaporMac_VaporApp.bundle"),
+                   let resBundle = Bundle(url: resURL)
+                {
+                    bundles.append(resBundle)
+                }
+                if let execDir = Bundle.main.executableURL?.deletingLastPathComponent(),
+                   let devBundle = Bundle(url: execDir.appendingPathComponent("VaporMac_VaporApp.bundle"))
+                {
+                    bundles.append(devBundle)
+                }
+                return bundles
+            }()
+            for bundle in candidateBundles {
+                if let url = bundle.url(forResource: "MenuBarIcon@2x", withExtension: "png")
+                    ?? bundle.url(forResource: "MenuBarIcon", withExtension: "png"),
+                   let img = NSImage(contentsOf: url)
+                {
+                    img.size = NSSize(width: 18, height: 18)
+                    return img
+                }
             }
             return nil
         }()

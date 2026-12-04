@@ -2,6 +2,10 @@
 
 All notable changes to Vapor for macOS will be documented in this file.
 
+## 0.2.1
+
+- **Fix signed `.app` bundle launch crash** — Load `MenuBarIcon` safely from `Bundle.main` and `Contents/Resources/VaporMac_VaporApp.bundle` without calling SwiftPM's fatal-erroring `Bundle.module` accessor.
+
 ## 0.2.0
 
 - **Self-Organizing Rex Task Dispatch** — Pinned Quick Dispatch bar at the top of the popover (`⌘↵` to send) with `[Auto / Project ▾]` (discovered from `vapord`'s `/v1/projects`) and `[Claude / Codex ▾]` inline pills.
