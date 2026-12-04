@@ -448,30 +448,27 @@ struct PoolView: View {
                 }
             }
 
-            let showFooterRow = account.activeSessions > 0 || account.usage?.earnedResetAvailable == true
-            if showFooterRow {
-                HStack(spacing: 8) {
-                    VaporMonoChip(
-                        text: providerShortName(account.provider).lowercased(),
-                        tint: providerColor
-                    )
+            HStack(spacing: 8) {
+                VaporMonoChip(
+                    text: providerShortName(account.provider).lowercased(),
+                    tint: providerColor
+                )
 
-                    if account.activeSessions > 0 {
-                        Text("\(account.activeSessions) active")
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                            .monospacedDigit()
-                            .foregroundStyle(VaporTheme.inkMuted)
+                if account.activeSessions > 0 {
+                    Text("\(account.activeSessions) active")
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(VaporTheme.inkMuted)
+                }
+
+                Spacer()
+
+                if account.usage?.earnedResetAvailable == true {
+                    Button("Claim Reset") {
+                        Task { await store.claimReset(accountId: account.id) }
                     }
-
-                    Spacer()
-
-                    if account.usage?.earnedResetAvailable == true {
-                        Button("Claim Reset") {
-                            Task { await store.claimReset(accountId: account.id) }
-                        }
-                        .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
-                        .disabled(store.isBusy)
-                    }
+                    .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
+                    .disabled(store.isBusy)
                 }
             }
 

@@ -422,6 +422,7 @@ struct VaporMiniSegmented<ID: Hashable>: View {
             Capsule()
                 .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
         )
+        .fixedSize()
     }
 
     private struct SegmentPill: View {
