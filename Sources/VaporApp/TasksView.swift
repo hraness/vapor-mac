@@ -95,6 +95,7 @@ private struct TaskRowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("vapor.task.\(task.id)")
 
             if isHovering {
                 Button {

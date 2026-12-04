@@ -80,6 +80,7 @@ struct PoolView: View {
             .buttonStyle(.borderless)
             .help("Probe account usage now")
             .disabled(!isConnected || store.isBusy)
+            .accessibilityIdentifier("vapor.header.probe")
 
             Button {
                 store.page = .addAccount
@@ -89,6 +90,7 @@ struct PoolView: View {
             .buttonStyle(.borderless)
             .help("Add account")
             .disabled(!isConnected)
+            .accessibilityIdentifier("vapor.header.addAccount")
 
             Button {
                 store.page = .settings
@@ -97,6 +99,7 @@ struct PoolView: View {
             }
             .buttonStyle(.borderless)
             .help("Settings")
+            .accessibilityIdentifier("vapor.header.settings")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -123,6 +126,7 @@ struct PoolView: View {
                 }
                 return .ignored
             }
+            .accessibilityIdentifier("vapor.dispatch.input")
 
             HStack(spacing: 6) {
                 Menu {
@@ -165,6 +169,7 @@ struct PoolView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+                .accessibilityIdentifier("vapor.dispatch.project")
 
                 Menu {
                     ForEach([ProviderKind.claude, .codex], id: \.rawValue) { provider in
@@ -189,6 +194,7 @@ struct PoolView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+                .accessibilityIdentifier("vapor.dispatch.provider")
 
                 Spacer()
 
@@ -204,6 +210,7 @@ struct PoolView: View {
                 .disabled(!canDispatch)
                 .keyboardShortcut(.return, modifiers: .command)
                 .help("Dispatch task (⌘↵)")
+                .accessibilityIdentifier("vapor.dispatch.send")
             }
         }
         .padding(.horizontal, 12)
@@ -215,9 +222,15 @@ struct PoolView: View {
         let tasksTitle = activeCount > 0 ? "Tasks (\(activeCount))" : "Tasks"
 
         return Picker("", selection: $store.selectedTab) {
-            Text(tasksTitle).tag(MainTab.tasks)
-            Text("Pool").tag(MainTab.pool)
-            Text("Activity").tag(MainTab.activity)
+            Text(tasksTitle)
+                .tag(MainTab.tasks)
+                .accessibilityIdentifier("vapor.tab.tasks")
+            Text("Pool")
+                .tag(MainTab.pool)
+                .accessibilityIdentifier("vapor.tab.pool")
+            Text("Activity")
+                .tag(MainTab.activity)
+                .accessibilityIdentifier("vapor.tab.activity")
         }
         .pickerStyle(.segmented)
         .labelsHidden()
@@ -299,6 +312,7 @@ struct PoolView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
+                    .accessibilityIdentifier("vapor.browser.install")
 
                     Button {
                         NSPasteboard.general.clearContents()
@@ -343,6 +357,7 @@ struct PoolView: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                     .disabled(store.isBusy)
+                    .accessibilityIdentifier("vapor.browser.start")
 
                     Button("Refresh") {
                         store.refreshBrowserStatus()
@@ -386,6 +401,7 @@ struct PoolView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .disabled(store.isBusy)
+                            .accessibilityIdentifier("vapor.browser.closeAll")
                         }
                     }
                 }
@@ -394,6 +410,7 @@ struct PoolView: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityIdentifier("vapor.browser.card")
     }
 
     private func browserTabRow(_ tab: BrowserTab) -> some View {
@@ -431,6 +448,7 @@ struct PoolView: View {
             .buttonStyle(.borderless)
             .help("Close tab")
             .disabled(store.isBusy)
+            .accessibilityIdentifier("vapor.browser.closeTab.\(tab.tabId)")
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)

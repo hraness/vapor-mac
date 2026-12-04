@@ -35,6 +35,7 @@ struct AddAccountView: View {
                     Label("Back", systemImage: "chevron.left")
                 }
                 .buttonStyle(.borderless)
+                .accessibilityIdentifier("vapor.addAccount.back")
                 Spacer()
                 Text("Add Account")
                     .font(.headline)

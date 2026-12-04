@@ -2,6 +2,11 @@
 
 All notable changes to Vapor for macOS will be documented in this file.
 
+## 0.3.1
+
+- **Live Observability & Flight Recorder** — Added Linux-compatible `FlightRecorder`, `FlightLevel`, `FlightEvent`, and `DiagnosticsSnapshot` in `VaporMacCore`. `VaporApp` now records structured telemetry to `~/Library/Logs/vapor-mac.jsonl` (2 MB auto-truncation cap, `VAPOR_MAC_LOG_PATH` override), dumps an atomic `vapor-mac-state.json` snapshot on `SIGUSR1`, and includes a **Copy Diagnostics** button in Settings.
+- **Deterministic Scenario Driver & `agent-desktop` Dogfood Harness** — Added `VAPOR_DAEMON_URL` / `VAPOR_BROWSER_URL` in-memory overrides, `VAPOR_MAC_WINDOW_MODE=1` (`370×520` titled dogfood window), crisp `.accessibilityIdentifier(...)` tags across all primary interactive views, zero-dependency `scripts/scenario-server.py` (HTTP + RFC 6455 WebSocket + mock `vapor-browser`), and `scripts/dogfood-ui.sh` with `AGENTS.md` runbook.
+
 ## 0.3.0
 
 - **Vapor Browser Companion Card & 1-Click Install** — Sleek companion card in the `Pool` tab connecting to local `vapor-browser` (`http://127.0.0.1:7846`) on popover open: shows version, tab & profile counts, up to 5 open tabs with host/title, profile pills, sibling `×` close buttons, and `Close All`, plus **Start Daemon** when stopped or **Install Vapor Browser** (via zero-TCC self-deleting `.command` script) + copy-command button when not installed.

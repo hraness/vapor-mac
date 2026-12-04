@@ -1,0 +1,36 @@
+# Vapor for macOS (`vapor-mac`) — Agent Instructions
+
+## Architecture & Linux-First CI
+
+- **`VaporMacCore`** (`Sources/VaporMacCore/`) is 100% Foundation-only and Linux-compatible. All wire models, reducers, formatters, discovery helpers, and `FlightRecorder` live here and are tested on Linux CI (`swift test --filter VaporMacCoreTests`) alongside `budgets.json` latency/duration gates.
+- **`VaporApp`** (`Sources/VaporApp/`) is the thin macOS 14+ SwiftUI + AppKit menu bar shell (`#if os(macOS)`). Always verify macOS builds with:
+  ```bash
+  swift build --disable-sandbox -Xswiftc -warnings-as-errors
+  ```
+- Run `ci-cost-lint` before opening a PR on public repositories:
+  ```bash
+  uv run --offline --with pyyaml python3 /Users/bg/src/hraness-github/scripts/ci-cost-lint.py /Users/bg/src/vapor-mac --visibility public
+  ```
+
+## Live Observability & Diagnostics
+
+- **CLI health check**: Run `vapor doctor --json` to inspect `vapord`, `vapor-browser`, and local profile health.
+- **Flight Recorder JSONL**: `VaporApp` appends structured `FlightEvent` records (`ts`, `level`, `event`, `detail`, `ms`) to `~/Library/Logs/vapor-mac.jsonl` (auto-truncated at 2 MB). Override the path with `VAPOR_MAC_LOG_PATH`.
+- **On-demand `SIGUSR1` state dump**: Send `kill -USR1 <vapor-pid>` to atomically write a `DiagnosticsSnapshot` to `~/Library/Logs/vapor-mac-state.json` (or `VAPOR_MAC_STATE_PATH`). Users can also click **Copy Diagnostics** in Settings (`vapor.settings.copyDiagnostics`).
+- **In-memory endpoint overrides**: Set `VAPOR_DAEMON_URL` and `VAPOR_BROWSER_URL` to point `Vapor` at a mock or staging server without mutating `UserDefaults`.
+
+## Automated UI Dogfooding (`agent-desktop`)
+
+Never run macOS UI tests directly on the owner's active workstation screen. Run the deterministic scenario-server + `agent-desktop` dogfood harness through `host-run`:
+
+```bash
+host-run --lane=mac-ui --label=vapor-mac-dogfood --artifacts=dist/dogfood -- bash scripts/dogfood-ui.sh
+```
+
+The harness starts `scripts/scenario-server.py` (zero-dependency mock `vapord` + `vapor-browser` with scenarios `active-workspace`, `offline`, `empty-pool`, `limit-storm`, `browser-missing`), launches `Vapor` with `VAPOR_MAC_WINDOW_MODE=1` into a `370×520` titled window, drives Tasks/Dispatch/Pool/Browser/Activity/Add Account/Settings via `.accessibilityIdentifier(...)`, verifies `SIGUSR1` state capture, and saves screenshots + logs to `dist/dogfood`.
+
+To smoke-test the scenario server standalone (headless, no UI):
+
+```bash
+python3 scripts/scenario-server.py --self-test
+```

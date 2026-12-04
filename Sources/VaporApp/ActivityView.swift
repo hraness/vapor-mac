@@ -53,6 +53,7 @@ struct ActivityView: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("vapor.activity.filter.\(category.rawValue)")
             }
 
             Spacer()
@@ -64,6 +65,7 @@ struct ActivityView: View {
                 .buttonStyle(.borderless)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+                .accessibilityIdentifier("vapor.activity.clear")
             }
         }
         .padding(.horizontal, 12)

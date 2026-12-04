@@ -54,7 +54,9 @@ final class PoolStore {
 
     var daemonURLString: String {
         didSet {
-            UserDefaults.standard.set(daemonURLString, forKey: Self.daemonURLKey)
+            if !hasDaemonURLEnvOverride {
+                UserDefaults.standard.set(daemonURLString, forKey: Self.daemonURLKey)
+            }
         }
     }
 
@@ -63,6 +65,11 @@ final class PoolStore {
             UserDefaults.standard.set(notificationsEnabled, forKey: Self.notificationsKey)
         }
     }
+
+    let recorder: FlightRecorder
+    let browserBaseURL: URL
+    private let hasDaemonURLEnvOverride: Bool
+    private let stateFileURL: URL
 
     var onBadgeChange: (@MainActor (PoolBadgeState) -> Void)?
 
@@ -82,15 +89,118 @@ final class PoolStore {
     }
 
     init() {
+        let env = ProcessInfo.processInfo.environment
         let defaults = UserDefaults.standard
-        self.daemonURLString = defaults.string(forKey: Self.daemonURLKey)
-            ?? DaemonEndpoint.defaultLocal.rawString
+        let homeDir = NSHomeDirectory()
+
+        if let envDaemonURL = env["VAPOR_DAEMON_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !envDaemonURL.isEmpty {
+            self.daemonURLString = envDaemonURL
+            self.hasDaemonURLEnvOverride = true
+        } else {
+            self.daemonURLString = defaults.string(forKey: Self.daemonURLKey)
+                ?? DaemonEndpoint.defaultLocal.rawString
+            self.hasDaemonURLEnvOverride = false
+        }
+
+        if let envBrowserURL = env["VAPOR_BROWSER_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !envBrowserURL.isEmpty,
+           let parsedBrowserURL = URL(string: envBrowserURL) {
+            self.browserBaseURL = parsedBrowserURL
+        } else {
+            self.browserBaseURL = LocalBrowserDiscovery.defaultBaseURL
+        }
+
+        let logURL: URL
+        if let envLogPath = env["VAPOR_MAC_LOG_PATH"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !envLogPath.isEmpty {
+            logURL = URL(fileURLWithPath: envLogPath)
+        } else {
+            logURL = FlightRecorder.defaultLogFileURL(homeDirectory: homeDir)
+        }
+        self.recorder = FlightRecorder(logFileURL: logURL)
+
+        if let envStatePath = env["VAPOR_MAC_STATE_PATH"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !envStatePath.isEmpty {
+            self.stateFileURL = URL(fileURLWithPath: envStatePath)
+        } else {
+            self.stateFileURL = FlightRecorder.defaultStateFileURL(homeDirectory: homeDir)
+        }
+
         self.notificationsEnabled = defaults.bool(forKey: Self.notificationsKey)
         let config = URLSessionConfiguration.default
         config.waitsForConnectivity = false
         config.timeoutIntervalForRequest = 15
         self.session = URLSession(configuration: config)
-        self.localDaemonPath = LocalDaemonDiscovery.findExecutable(homeDirectory: NSHomeDirectory())
+        self.localDaemonPath = LocalDaemonDiscovery.findExecutable(homeDirectory: homeDir)
+
+        self.recorder.record(
+            level: .info,
+            event: "app_initialized",
+            detail: "daemon=\(self.daemonURLString) browser=\(self.browserBaseURL.absoluteString)"
+        )
+    }
+
+    func setPopoverOpen(_ open: Bool) {
+        isPopoverOpen = open
+    }
+
+    func makeDiagnosticsSnapshot() -> DiagnosticsSnapshot {
+        let connectionSummary: String
+        switch state.connection {
+        case .disconnected:
+            connectionSummary = "disconnected"
+        case .connecting:
+            connectionSummary = "connecting"
+        case .connected(let hasInitialSnapshot):
+            connectionSummary = hasInitialSnapshot ? "connected" : "connected_awaiting_snapshot"
+        case .reconnecting(let attempt, _):
+            connectionSummary = "reconnecting(attempt: \(attempt))"
+        }
+
+        let browserSummary: String
+        switch browserStatus {
+        case .notInstalled:
+            browserSummary = "not_installed"
+        case .stopped(let path):
+            browserSummary = "stopped (\(path))"
+        case .running(let version, let tabs, let profiles):
+            browserSummary = "running v\(version) (\(tabs.count) tabs, \(profiles.count) profiles)"
+        }
+
+        return DiagnosticsSnapshot(
+            capturedAtSecs: UInt64(Date().timeIntervalSince1970),
+            daemonURL: daemonURLString,
+            browserURL: browserBaseURL.absoluteString,
+            connectionState: connectionSummary,
+            accountCount: state.accounts.count,
+            readyAccountCount: state.accounts.filter { $0.readiness.isReady }.count,
+            activeTaskCount: state.tasks.filter { $0.state.isActive }.count,
+            totalTaskCount: state.tasks.count,
+            browserSummary: browserSummary,
+            errorMessage: errorMessage,
+            recentEvents: recorder.recent(limit: FlightRecorder.defaultMaxEvents)
+        )
+    }
+
+    @discardableResult
+    func writeDiagnosticsSnapshot(to targetURL: URL? = nil) -> URL? {
+        let destination = targetURL ?? stateFileURL
+        let snapshot = makeDiagnosticsSnapshot()
+        do {
+            let data = try snapshot.prettyJSONData()
+            let fm = FileManager.default
+            let dir = destination.deletingLastPathComponent()
+            if !fm.fileExists(atPath: dir.path) {
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            }
+            try data.write(to: destination, options: .atomic)
+            recorder.record(level: .info, event: "diagnostics_snapshot_written", detail: destination.path)
+            return destination
+        } catch {
+            recorder.record(level: .error, event: "diagnostics_snapshot_failed", detail: error.localizedDescription)
+            return nil
+        }
     }
 
     func start() {
@@ -142,6 +252,8 @@ final class PoolStore {
 
             let socket = session.webSocketTask(with: wsURL)
             activeSocket = socket
+            let connectStart = Date()
+            var loggedConnect = false
             socket.resume()
 
             do {
@@ -149,6 +261,11 @@ final class PoolStore {
                     let message = try await socket.receive()
                     attempt = 0
                     errorMessage = nil
+                    if !loggedConnect {
+                        loggedConnect = true
+                        let elapsedMs = Int(Date().timeIntervalSince(connectStart) * 1000)
+                        recorder.record(level: .info, event: "ws_connected", detail: wsURL.absoluteString, ms: elapsedMs)
+                    }
                     let data: Data
                     switch message {
                     case .string(let text):
@@ -159,7 +276,8 @@ final class PoolStore {
                         continue
                     }
 
-                    if let event = try? decoder.decode(PoolEvent.self, from: data) {
+                    do {
+                        let event = try decoder.decode(PoolEvent.self, from: data)
                         var shouldFetchTasksAndProjects = false
                         if case .snapshot = event {
                             // PoolReducer.reduce transitions to .connected(hasInitialSnapshot: true)
@@ -186,12 +304,15 @@ final class PoolStore {
                                 NotificationManager.shared.post(intent)
                             }
                         }
-                    } else if case .connected = state.connection {
-                        // Already connected
-                    } else {
-                        PoolReducer.markConnected(state: &state)
-                        notifyBadgeIfNeeded()
-                        refreshTasksAndProjects()
+                    } catch {
+                        recorder.record(level: .warn, event: "ws_decode_error", detail: error.localizedDescription)
+                        if case .connected = state.connection {
+                            // Already connected
+                        } else {
+                            PoolReducer.markConnected(state: &state)
+                            notifyBadgeIfNeeded()
+                            refreshTasksAndProjects()
+                        }
                     }
                 }
             } catch {
@@ -201,6 +322,11 @@ final class PoolStore {
                     activeSocket = nil
                 }
                 attempt += 1
+                recorder.record(
+                    level: .warn,
+                    event: "ws_disconnected",
+                    detail: "attempt=\(attempt) error=\(error.localizedDescription)"
+                )
                 let delay = PoolReducer.markReconnecting(state: &state, attempt: attempt)
                 notifyBadgeIfNeeded()
                 refreshLocalDaemonPath()
@@ -238,7 +364,8 @@ final class PoolStore {
         let trimmed = dispatchPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        await performBusyAction {
+        let start = Date()
+        await performBusyAction(eventName: "dispatch_task") {
             let req = DispatchRequest(
                 prompt: trimmed,
                 project: self.selectedProject,
@@ -247,11 +374,20 @@ final class PoolStore {
             )
             let body = try JSONEncoder().encode(req)
             let data = try await self.sendRequest(method: "POST", path: "/v1/dispatch", body: body)
+            var taskId = "unknown"
             if let resp = try? JSONDecoder().decode(DispatchResponse.self, from: data) {
+                taskId = resp.task.id
                 self.taskMutationGeneration &+= 1
                 let now = UInt64(Date().timeIntervalSince1970)
                 _ = PoolReducer.reduce(state: &self.state, event: .taskUpdated(resp.task), nowSecs: now)
             }
+            let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
+            self.recorder.record(
+                level: .info,
+                event: "dispatch_task",
+                detail: "id=\(taskId) provider=\(self.selectedProvider.rawValue)",
+                ms: elapsedMs
+            )
             self.dispatchPrompt = ""
             self.selectedTab = .tasks
             self.refreshTasksAndProjects()
@@ -259,10 +395,18 @@ final class PoolStore {
     }
 
     func focusTask(_ task: TaskRecord) async {
-        await performBusyAction {
+        let start = Date()
+        await performBusyAction(eventName: "focus_task") {
             let encoded = Self.encodePathSegment(task.id)
             let data = try await self.sendRequest(method: "POST", path: "/v1/tasks/\(encoded)/focus")
             let resp = try JSONDecoder().decode(FocusTaskResponse.self, from: data)
+            let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
+            self.recorder.record(
+                level: .info,
+                event: "focus_task",
+                detail: "id=\(task.id) session=\(resp.rexSession)",
+                ms: elapsedMs
+            )
             if resp.needsAppActivate {
                 Self.activateRex(sessionLabel: resp.rexSession)
             }
@@ -310,35 +454,57 @@ final class PoolStore {
     // MARK: - HTTP Actions
 
     func probeNow() async {
-        await performBusyAction {
+        let start = Date()
+        await performBusyAction(eventName: "probe_now") {
             _ = try await self.sendRequest(method: "POST", path: "/v1/probe")
+            let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
+            self.recorder.record(level: .info, event: "probe_now", detail: "ok", ms: elapsedMs)
         }
     }
 
     func claimReset(accountId: String) async {
-        await performBusyAction {
+        let start = Date()
+        await performBusyAction(eventName: "claim_reset") {
             let encoded = Self.encodePathSegment(accountId)
             let data = try await self.sendRequest(method: "POST", path: "/v1/accounts/\(encoded)/claim-reset")
-            if let resp = try? JSONDecoder().decode(ClaimResetResponse.self, from: data),
-               !["restored", "submitted"].contains(resp.status) {
-                if let rawUrl = resp.claimUrl,
-                   let url = URL(string: rawUrl),
-                   let scheme = url.scheme?.lowercased(),
-                   ["http", "https"].contains(scheme) {
-                    NSWorkspace.shared.open(url)
+            let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
+            if let resp = try? JSONDecoder().decode(ClaimResetResponse.self, from: data) {
+                self.recorder.record(
+                    level: .info,
+                    event: "claim_reset",
+                    detail: "account=\(accountId) status=\(resp.status)",
+                    ms: elapsedMs
+                )
+                if !["restored", "submitted"].contains(resp.status) {
+                    if let rawUrl = resp.claimUrl,
+                       let url = URL(string: rawUrl),
+                       let scheme = url.scheme?.lowercased(),
+                       ["http", "https"].contains(scheme) {
+                        NSWorkspace.shared.open(url)
+                    }
+                    if let reason = resp.reason, !reason.isEmpty {
+                        self.errorMessage = reason
+                    }
                 }
-                if let reason = resp.reason, !reason.isEmpty {
-                    self.errorMessage = reason
-                }
+            } else {
+                self.recorder.record(level: .info, event: "claim_reset", detail: "account=\(accountId)", ms: elapsedMs)
             }
         }
     }
 
     func importLocalAccounts() async {
-        await performBusyAction {
+        let start = Date()
+        await performBusyAction(eventName: "import_local_accounts") {
             let data = try await self.sendRequest(method: "POST", path: "/v1/accounts/import")
             let resp = try JSONDecoder().decode(ImportAccountsResponse.self, from: data)
             self.lastImportedCount = resp.imported.count
+            let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
+            self.recorder.record(
+                level: .info,
+                event: "import_local_accounts",
+                detail: "imported=\(resp.imported.count) skipped=\(resp.skipped.count)",
+                ms: elapsedMs
+            )
         }
     }
 
@@ -465,7 +631,7 @@ final class PoolStore {
         browserRefreshGeneration &+= 1
         let generation = browserRefreshGeneration
 
-        let baseURL = LocalBrowserDiscovery.defaultBaseURL
+        let baseURL = browserBaseURL
         let decoder = JSONDecoder()
 
         guard let healthData = try? await sendBrowserRequest(method: "GET", path: "/health", baseURL: baseURL),
@@ -518,19 +684,27 @@ final class PoolStore {
     }
 
     func closeBrowserTab(tabId: String) async {
-        await performBusyAction {
+        let start = Date()
+        await performBusyAction(eventName: "close_browser_tab") {
             let payload: [String: [String: String]] = ["closeTab": ["tabId": tabId]]
             let body = try JSONSerialization.data(withJSONObject: payload)
             let data = try await self.sendBrowserRequest(
                 method: "POST",
                 path: "/rpc",
                 body: body,
-                baseURL: LocalBrowserDiscovery.defaultBaseURL
+                baseURL: self.browserBaseURL
             )
             var rpcError: String?
             if let status = try? JSONDecoder().decode(BrowserRPCStatus.self, from: data), !status.ok {
                 rpcError = status.error ?? "Failed to close browser tab."
             }
+            let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
+            self.recorder.record(
+                level: rpcError == nil ? .info : .warn,
+                event: "close_browser_tab",
+                detail: rpcError == nil ? "tabId=\(tabId)" : "tabId=\(tabId) error=\(rpcError!)",
+                ms: elapsedMs
+            )
             await self.performBrowserStatusRefresh()
             if let rpcError {
                 self.errorMessage = rpcError
@@ -540,8 +714,8 @@ final class PoolStore {
 
     func closeAllBrowserTabs() async {
         guard case .running(_, let tabs, _) = browserStatus, !tabs.isEmpty else { return }
-        await performBusyAction {
-            let baseURL = LocalBrowserDiscovery.defaultBaseURL
+        await performBusyAction(eventName: "close_all_browser_tabs") {
+            let baseURL = self.browserBaseURL
             for tab in tabs {
                 let payload: [String: [String: String]] = ["closeTab": ["tabId": tab.tabId]]
                 let body = try JSONSerialization.data(withJSONObject: payload)
@@ -557,6 +731,7 @@ final class PoolStore {
     }
 
     func startBrowserDaemon() async {
+        let start = Date()
         let binaryPath: String?
         if case .stopped(let path) = browserStatus {
             binaryPath = path
@@ -565,6 +740,7 @@ final class PoolStore {
         }
         guard let binaryPath else {
             errorMessage = "Vapor Browser binary not found."
+            recorder.record(level: .error, event: "start_browser_daemon", detail: "binary_not_found")
             return
         }
 
@@ -575,8 +751,12 @@ final class PoolStore {
             Self.runProcess(executable: binaryPath, arguments: ["service", "install"]) == 0
         }.value
 
+        let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
         if !launched {
             errorMessage = "Could not start Vapor Browser daemon."
+            recorder.record(level: .error, event: "start_browser_daemon", detail: "launch_failed", ms: elapsedMs)
+        } else {
+            recorder.record(level: .info, event: "start_browser_daemon", detail: "launched", ms: elapsedMs)
         }
         for _ in 0..<4 {
             try? await Task.sleep(for: .milliseconds(400))
@@ -593,8 +773,10 @@ final class PoolStore {
                 LocalBrowserDiscovery.installScript(),
                 prefix: "vapor-browser-install"
             )
+            recorder.record(level: .info, event: "install_vapor_browser", detail: "launched_terminal_script")
         } catch {
             errorMessage = error.localizedDescription
+            recorder.record(level: .error, event: "install_vapor_browser", detail: error.localizedDescription)
         }
     }
 
@@ -639,13 +821,19 @@ final class PoolStore {
         isBusy = inFlightCount > 0
     }
 
-    private func performBusyAction(_ work: @escaping () async throws -> Void) async {
+    private func performBusyAction(
+        eventName: String? = nil,
+        _ work: @escaping () async throws -> Void
+    ) async {
         beginBusy()
         defer { endBusy() }
         do {
             try await work()
         } catch {
             errorMessage = error.localizedDescription
+            if let eventName {
+                recorder.record(level: .error, event: "\(eventName)_failed", detail: error.localizedDescription)
+            }
         }
     }
 

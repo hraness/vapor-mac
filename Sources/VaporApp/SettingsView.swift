@@ -1,3 +1,4 @@
+import AppKit
 import ServiceManagement
 import SwiftUI
 import VaporMacCore
@@ -41,6 +42,7 @@ struct SettingsView: View {
                     Label("Back", systemImage: "chevron.left")
                 }
                 .buttonStyle(.borderless)
+                .accessibilityIdentifier("vapor.settings.back")
                 Spacer()
                 Text("Settings")
                     .font(.headline)
@@ -114,6 +116,17 @@ struct SettingsView: View {
                     .disabled(store.isBusy)
                 }
 
+                HStack {
+                    Button("Copy Diagnostics") {
+                        copyDiagnostics()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("vapor.settings.copyDiagnostics")
+
+                    Spacer()
+                }
+
                 if let statusNote {
                     Text(statusNote)
                         .font(.caption2)
@@ -135,6 +148,23 @@ struct SettingsView: View {
                 }
             }
             .padding(14)
+        }
+    }
+
+    private func copyDiagnostics() {
+        let writtenURL = store.writeDiagnosticsSnapshot(to: nil)
+        let snapshot = store.makeDiagnosticsSnapshot()
+        if let data = try? snapshot.prettyJSONData(),
+           let json = String(data: data, encoding: .utf8) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(json, forType: .string)
+            if let path = writtenURL?.path {
+                statusNote = "Diagnostics copied & saved to \(path)."
+            } else {
+                statusNote = "Diagnostics copied to clipboard."
+            }
+        } else {
+            statusNote = "Failed to encode diagnostics snapshot."
         }
     }
 

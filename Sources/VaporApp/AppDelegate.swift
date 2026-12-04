@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Sparkle
 import SwiftUI
 import VaporMacCore
@@ -9,13 +10,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let store = PoolStore()
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
+    private var dogfoodWindow: NSWindow?
+    private var sigusr1Source: DispatchSourceSignal?
     private var updaterController: SPUStandardUpdaterController?
     private var globalHotkey: GlobalHotkey?
     private var escapeKeyMonitor: Any?
 
+    private static var isWindowMode: Bool {
+        ProcessInfo.processInfo.environment["VAPOR_MAC_WINDOW_MODE"] == "1"
+    }
+
     static func main() {
         let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(isWindowMode ? .regular : .accessory)
         let delegate = AppDelegate()
         app.delegate = delegate
         withExtendedLifetime(delegate) {
@@ -69,6 +76,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         store.start()
 
+        installDiagnosticsSignalHandler()
+
+        if Self.isWindowMode {
+            openDogfoodWindow()
+        }
+
         globalHotkey = GlobalHotkey { [weak self] in
             self?.handleGlobalHotkey()
         }
@@ -95,12 +108,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        sigusr1Source?.cancel()
+        sigusr1Source = nil
         globalHotkey?.unregister()
         globalHotkey = nil
         if let escapeKeyMonitor {
             NSEvent.removeMonitor(escapeKeyMonitor)
             self.escapeKeyMonitor = nil
         }
+    }
+
+    private func installDiagnosticsSignalHandler() {
+        signal(SIGUSR1, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+        source.setEventHandler { [weak self] in
+            Task { @MainActor in
+                self?.store.writeDiagnosticsSnapshot(to: nil)
+            }
+        }
+        source.resume()
+        sigusr1Source = source
+    }
+
+    private func openDogfoodWindow() {
+        let rootView = PopoverRootView(
+            store: store,
+            canCheckForUpdates: updaterController != nil,
+            onCheckForUpdates: { [weak self] in
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                self?.updaterController?.checkForUpdates(nil)
+            },
+            onQuit: {
+                NSApplication.shared.terminate(nil)
+            }
+        )
+        let hostingController = NSHostingController(rootView: rootView)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 370, height: 520),
+            styleMask: [.titled, .closable, .miniaturizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "Vapor Dogfood"
+        window.contentViewController = hostingController
+        window.setContentSize(NSSize(width: 370, height: 520))
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        dogfoodWindow = window
+        store.setPopoverOpen(true)
+        NSApplication.shared.activate(ignoringOtherApps: true)
     }
 
     private func handleGlobalHotkey() {
