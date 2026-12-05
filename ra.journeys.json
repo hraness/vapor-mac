@@ -255,12 +255,12 @@
       "steps": [
         {
           "action": "Open the Vapor menu with existing browser tabs.",
-          "expect": "Open VaporBrowser is visible in the fixed footer, and each tab title is a show action separate from its close button.",
+          "expect": "The globe button in the fixed footer opens VaporBrowser, beside Open Vapor, and each tab title is a show action separate from its close button.",
           "image": "12-browser-existing-tabs.png"
         },
         {
           "action": "Close the last browser tab.",
-          "expect": "The empty-browser state keeps Open VaporBrowser available; using it creates and shows https://vapor.town.",
+          "expect": "The empty-browser state keeps the footer's browser button available; using it creates and shows https://vapor.town.",
           "image": "13-browser-empty.png"
         },
         {
@@ -280,7 +280,7 @@
         },
         {
           "action": "Open Vapor while the separate vapord account daemon is unavailable.",
-          "expect": "Open VaporBrowser remains enabled beside the disabled account navigation.",
+          "expect": "The footer's browser button and Open Vapor remain enabled beside the disabled account navigation.",
           "image": "07-home-offline.png"
         }
       ],
@@ -293,6 +293,88 @@
         "Sources/VaporApp/PoolStore.swift",
         "Sources/VaporApp/SnapshotRenderer.swift",
         "Tests/VaporAppTests/BrowserOpenTests.swift"
+      ]
+    },
+    "main-window-sessions": {
+      "title": "Read, find, rename and open sessions in the main window",
+      "start": "macOS 14+, full Xcode and the host-run mac-ui lane. The real main window views render offscreen with synthetic sessions; nothing is ordered on screen and no daemon is contacted. SessionBrowserTests and MainWindowKeysTests cover filtering, selection and the keyboard; clicks, typing and the hand-off to Rex need the scenario harness or a live run.",
+      "steps": [
+        {
+          "action": "Open the main window from the panel's Open Vapor button (or Command-O, an Option-click on the menu bar icon, or opening the app again) while two sessions wait on the person.",
+          "expect": "Sessions fill the left column in Needs you, Working, Ready and Recent order. The oldest waiting session is selected; the right side shows its request in an amber card with Answer in Rex, then where it runs. The panel footer that leads here shows Open Vapor beside the browser button.",
+          "image": "30-main-needs-you.png"
+        },
+        {
+          "action": "Select a running session with a long prompt and a name the person chose.",
+          "expect": "The strip that shares the title bar shows the name with a pin, Open in Rex as the primary action and a menu. Status, the whole prompt with Copy, and a table of project, folder, client, account and times follow. The footer lists the keys for this pane.",
+          "image": "31-main-working-session.png"
+        },
+        {
+          "action": "Type mac into the filter.",
+          "expect": "Only sessions whose name, prompt, project, folder or last report contain the word remain, still grouped, and the selection moves to the first match.",
+          "image": "32-main-filter.png"
+        },
+        {
+          "action": "Open the session's menu.",
+          "expect": "Open in Rex, Rename, Use Automatic Name (only for a name the person chose), Copy Prompt, Show in Finder and Hide from List, in a custom menu that stays inside the window.",
+          "image": "40-main-session-menu.png"
+        },
+        {
+          "action": "Press Command-R on the selected session.",
+          "expect": "The name becomes a focused field holding the current name; Return keeps the new name and Escape leaves it as it was.",
+          "image": "41-main-rename.png"
+        },
+        {
+          "action": "Press Command-N.",
+          "expect": "The right side becomes New session: the prompt with project and client pickers, attach and send, and the projects as chips with open Rex sessions first. The session list stays where it was.",
+          "image": "33-main-new-session.png"
+        },
+        {
+          "action": "Open the window with no sessions at all.",
+          "expect": "The list explains how sessions get there and the right side offers the prompt, so the first useful action is one keystroke away.",
+          "image": "34-main-empty.png"
+        },
+        {
+          "action": "Open Settings from the cog or the status line in the sidebar footer.",
+          "expect": "Accounts with their usage meters, Claim Reset and Add account are the first tab; Browser, Extensions, Activity and General follow. The app version is in the title strip.",
+          "image": "35-main-settings-accounts.png"
+        },
+        {
+          "action": "Choose Extensions.",
+          "expect": "Each loaded extension shows what it handles; a built-in one is marked, a failing one shows its last error in red, and Open Folder and Reload are at the top.",
+          "image": "36-main-settings-extensions.png"
+        },
+        {
+          "action": "Lose the daemon while the window is open.",
+          "expect": "The list says sessions return once connected and the right side offers the same start and install recovery as the panel.",
+          "image": "38-main-offline.png"
+        },
+        {
+          "action": "Shrink the window to its minimum size.",
+          "expect": "Nothing is clipped: the name truncates, Open in Rex stays, and the key hints drop from the end instead of widening the window.",
+          "image": "39-main-narrow.png"
+        },
+        {
+          "action": "Draw the real window with its title bar.",
+          "expect": "The window buttons sit centred in the title strip and clear of New session; the text file beside the image records the measured title bar height and that clicks in the strip reach the app's own controls, with the empty part moving the window.",
+          "image": "42-main-window-chrome.png"
+        }
+      ],
+      "run": [
+        "bash",
+        "scripts/replay-home.sh"
+      ],
+      "sources": [
+        "Sources/VaporApp/MainWindow/MainWindowController.swift",
+        "Sources/VaporApp/MainWindow/MainWindowView.swift",
+        "Sources/VaporApp/MainWindow/MainSidebarView.swift",
+        "Sources/VaporApp/MainWindow/SessionDetailView.swift",
+        "Sources/VaporApp/MainWindow/MainSettingsView.swift",
+        "Sources/VaporMacCore/SessionBrowser.swift",
+        "Sources/VaporMacCore/MainWindowKeys.swift",
+        "Sources/VaporApp/SnapshotRenderer.swift",
+        "Tests/VaporMacCoreTests/SessionBrowserTests.swift",
+        "Tests/VaporMacCoreTests/MainWindowKeysTests.swift"
       ]
     },
     "ios-cloud-state-recovery": {

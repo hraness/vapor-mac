@@ -9,6 +9,9 @@ struct SettingsView: View {
     let canCheckForUpdates: Bool
     let onCheckForUpdates: () -> Void
     let onQuit: () -> Void
+    /// Inside the main window the page has no header or back bar of its own, and actions
+    /// that used to return to the panel's Home stay where they are.
+    var embedded = false
 
     @State private var urlDraft: String
     @State private var launchAtLogin: Bool
@@ -24,12 +27,14 @@ struct SettingsView: View {
         store: PoolStore,
         canCheckForUpdates: Bool,
         onCheckForUpdates: @escaping () -> Void,
-        onQuit: @escaping () -> Void
+        onQuit: @escaping () -> Void,
+        embedded: Bool = false
     ) {
         self.store = store
         self.canCheckForUpdates = canCheckForUpdates
         self.onCheckForUpdates = onCheckForUpdates
         self.onQuit = onQuit
+        self.embedded = embedded
         _urlDraft = State(initialValue: store.daemonURLString)
         _launchAtLogin = State(initialValue: SMAppService.mainApp.status == .enabled)
         _notificationsToggle = State(initialValue: store.notificationsEnabled)
@@ -37,7 +42,9 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            subpageHeader
+            if !embedded {
+                subpageHeader
+            }
 
             VaporSmoothScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -141,7 +148,9 @@ struct SettingsView: View {
                             Button("Import Local Accounts") {
                                 Task {
                                     await store.importLocalAccounts()
-                                    store.page = .pool
+                                    if !embedded {
+                                        store.page = .pool
+                                    }
                                 }
                             }
                             .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
@@ -202,10 +211,12 @@ struct SettingsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-            VaporSubpageBottomBar(
-                leftLabel: "Vapor v\(VaporMacVersion.current) (\(VaporMacVersion.buildNumber))"
-            ) {
-                store.page = .pool
+            if !embedded {
+                VaporSubpageBottomBar(
+                    leftLabel: "Vapor v\(VaporMacVersion.current) (\(VaporMacVersion.buildNumber))"
+                ) {
+                    store.page = .pool
+                }
             }
         }
         .background(VaporTheme.panelBg)

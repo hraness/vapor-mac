@@ -456,7 +456,256 @@ enum SnapshotRenderer {
             try renderPNG(view: spec.makeView(), to: fileURL)
             writtenPaths.append(fileURL.path)
         }
+        for spec in mainWindowSpecs(baseNow: baseNow) {
+            let fileURL = dirURL.appendingPathComponent(spec.filename)
+            try renderPNG(view: spec.makeView(), to: fileURL, size: spec.size)
+            writtenPaths.append(fileURL.path)
+        }
+        writtenPaths.append(contentsOf: try renderMainWindowChrome(to: dirURL, baseNow: baseNow))
         return writtenPaths
+    }
+
+    /// Draws the real main window, title bar and window buttons included, without ever
+    /// putting it on screen, and writes down what the title bar measured and which view
+    /// a click in it would reach. The strips under the bar depend on both.
+    private static func renderMainWindowChrome(to dirURL: URL, baseNow: UInt64) throws -> [String] {
+        let size = MainWindowMetrics.defaultSize
+        let store = makeStore(
+            nowSecs: baseNow, page: .pool, tab: .home,
+            tasks: mainWindowTasks(nowSecs: baseNow), selectedProject: "vapor"
+        )
+        let model = MainWindowModel()
+        model.syncSelection(store)
+        model.select("task-long")
+
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        MainWindowController.configureChrome(window)
+        let hosting = NSHostingView(
+            rootView: MainWindowView(
+                store: store,
+                model: model,
+                overlayCoordinator: VaporOverlayCoordinator(),
+                canCheckForUpdates: true,
+                onCheckForUpdates: {},
+                onQuit: {}
+            )
+        )
+        hosting.wantsLayer = true
+        window.contentView = hosting
+        window.setContentSize(size)
+        MainWindowController.measureChrome(window, into: model)
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        hosting.layoutSubtreeIfNeeded()
+
+        guard let frameView = window.contentView?.superview else {
+            throw NSError(domain: "VaporSnapshotRenderer", code: 4,
+                userInfo: [NSLocalizedDescriptionKey: "The main window has no frame view."])
+        }
+        let bounds = frameView.bounds
+        guard let rep = frameView.bitmapImageRepForCachingDisplay(in: bounds) else {
+            throw NSError(domain: "VaporSnapshotRenderer", code: 5,
+                userInfo: [NSLocalizedDescriptionKey: "Could not allocate the main window bitmap."])
+        }
+        frameView.cacheDisplay(in: bounds, to: rep)
+        let pngURL = dirURL.appendingPathComponent("42-main-window-chrome.png")
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            throw NSError(domain: "VaporSnapshotRenderer", code: 6,
+                userInfo: [NSLocalizedDescriptionKey: "Could not encode the main window bitmap."])
+        }
+        try png.write(to: pngURL, options: .atomic)
+
+        // Which view takes a click at a point in the strip, measured from the top left.
+        func hit(_ x: CGFloat, fromTop y: CGFloat) -> String {
+            let point = NSPoint(x: x, y: bounds.height - y)
+            guard let view = frameView.hitTest(point) else { return "nothing" }
+            var inContent = false
+            var cursor: NSView? = view
+            while let current = cursor {
+                if current === hosting { inContent = true; break }
+                cursor = current.superview
+            }
+            return "\(inContent ? "content" : "chrome"):\(type(of: view))"
+        }
+        let mid = model.titlebarHeight / 2
+        let lines = [
+            "titlebar_height=\(model.titlebarHeight)",
+            "window_buttons_inset=\(model.windowButtonsInset)",
+            "frame=\(Int(bounds.width))x\(Int(bounds.height))",
+            "hit_new_session=\(hit(MainWindowMetrics.sidebarWidth - 60, fromTop: mid))",
+            "hit_open_in_rex=\(hit(size.width - 90, fromTop: mid))",
+            "hit_title=\(hit(MainWindowMetrics.sidebarWidth + 80, fromTop: mid))",
+            "hit_empty_strip=\(hit(MainWindowMetrics.sidebarWidth + 420, fromTop: mid))",
+            "hit_filter=\(hit(120, fromTop: model.titlebarHeight + 14))",
+        ]
+        let textURL = dirURL.appendingPathComponent("42-main-window-chrome.txt")
+        try lines.joined(separator: "\n").appending("\n").write(to: textURL, atomically: true, encoding: .utf8)
+        return [pngURL.path, textURL.path]
+    }
+
+    // MARK: - Main window
+
+    private typealias WindowSpec = (filename: String, size: CGSize, makeView: () -> AnyView)
+
+    private static func makeMainWindow(
+        store: PoolStore,
+        configure: (MainWindowModel, VaporOverlayCoordinator) -> Void = { _, _ in }
+    ) -> AnyView {
+        let model = MainWindowModel()
+        let coordinator = VaporOverlayCoordinator()
+        model.syncSelection(store)
+        configure(model, coordinator)
+        return AnyView(
+            MainWindowView(
+                store: store,
+                model: model,
+                overlayCoordinator: coordinator,
+                canCheckForUpdates: true,
+                onCheckForUpdates: {},
+                onQuit: {}
+            )
+        )
+    }
+
+    /// A day's worth of sessions in every state, for the main window.
+    private static func mainWindowTasks(nowSecs: UInt64) -> [TaskRecord] {
+        sampleNeedsYouTasks(nowSecs: nowSecs) + [
+            TaskRecord(
+                id: "task-long",
+                prompt: """
+                The session list reorders while I am reading it. Keep a row where it is for a few \
+                seconds after its state changes, then move it.
+
+                - Needs you still jumps to the top at once.
+                - Do not animate the move; fade the old row out and the new one in.
+                - Add a test that feeds the reducer three updates inside the settle window.
+                """,
+                title: "settle-session-rows",
+                provider: .claude,
+                cwd: "/home/dev/src/vapor-mac",
+                project: "vapor-mac",
+                rexSession: "sess-vapor-mac",
+                rexWindow: "win-2",
+                rexBlock: "blk-31",
+                accountId: "claude:work",
+                state: .working,
+                headline: "Editing Sources/VaporMacCore/PoolReducer.swift",
+                createdAtSecs: nowSecs - 1_260,
+                updatedAtSecs: nowSecs - 14,
+                tier: .frontier,
+                model: "claude-opus-4-6",
+                titlePinned: true
+            ),
+        ]
+    }
+
+    private static func mainWindowSpecs(baseNow: UInt64) -> [WindowSpec] {
+        let size = MainWindowMetrics.defaultSize
+        func store(_ tasks: [TaskRecord]) -> PoolStore {
+            makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: tasks, selectedProject: "vapor")
+        }
+        return [
+            ("30-main-needs-you.png", size, {
+                makeMainWindow(store: store(mainWindowTasks(nowSecs: baseNow)))
+            }),
+            ("31-main-working-session.png", size, {
+                makeMainWindow(store: store(mainWindowTasks(nowSecs: baseNow))) { model, _ in
+                    model.select("task-long")
+                }
+            }),
+            ("32-main-filter.png", size, {
+                let s = store(mainWindowTasks(nowSecs: baseNow))
+                return makeMainWindow(store: s) { model, _ in
+                    model.filter = "mac"
+                    model.syncSelection(s)
+                }
+            }),
+            ("33-main-new-session.png", size, {
+                let s = store(mainWindowTasks(nowSecs: baseNow))
+                s.dispatchPrompt = "Fix the flaky reconnect test @vapor"
+                return makeMainWindow(store: s) { model, _ in
+                    model.pane = .newSession
+                }
+            }),
+            ("34-main-empty.png", size, {
+                makeMainWindow(store: store([]))
+            }),
+            ("35-main-settings-accounts.png", size, {
+                makeMainWindow(store: store(mainWindowTasks(nowSecs: baseNow))) { model, _ in
+                    model.showSettings(.accounts)
+                }
+            }),
+            ("36-main-settings-extensions.png", size, {
+                let s = store(mainWindowTasks(nowSecs: baseNow))
+                s.plugins = [
+                    PluginInfo(
+                        name: "session-namer",
+                        mode: "hook",
+                        capabilities: ["name_task"],
+                        manifestPath: "builtin:session-namer",
+                        builtin: true
+                    ),
+                    PluginInfo(
+                        name: "claude-reset",
+                        mode: "worker",
+                        capabilities: ["claim_reset:claude"],
+                        manifestPath: "/home/dev/.config/vapor/plugins/claude-reset/plugin.toml"
+                    ),
+                    PluginInfo(
+                        name: "notify-slack",
+                        mode: "hook",
+                        events: ["task_lifecycle"],
+                        manifestPath: "/home/dev/.config/vapor/plugins/notify-slack/plugin.toml",
+                        lastError: "exit 1: SLACK_WEBHOOK is not set"
+                    ),
+                ]
+                return makeMainWindow(store: s) { model, _ in
+                    model.showSettings(.extensions)
+                }
+            }),
+            ("37-main-settings-general.png", size, {
+                makeMainWindow(store: store(mainWindowTasks(nowSecs: baseNow))) { model, _ in
+                    model.showSettings(.general)
+                }
+            }),
+            ("38-main-offline.png", size, {
+                let s = store([])
+                s.state.connection = .disconnected
+                return makeMainWindow(store: s)
+            }),
+            ("39-main-narrow.png", MainWindowMetrics.minimumSize, {
+                makeMainWindow(store: store(mainWindowTasks(nowSecs: baseNow)))
+            }),
+            ("40-main-session-menu.png", size, {
+                let s = store(mainWindowTasks(nowSecs: baseNow))
+                return makeMainWindow(store: s) { model, coordinator in
+                    model.select("task-long")
+                    if let task = s.state.tasks.first(where: { $0.id == "task-long" }) {
+                        coordinator.open(
+                            id: "main.detail.more",
+                            anchorRect: CGRect(x: size.width - 40, y: 7, width: 28, height: 24),
+                            minWidth: 190,
+                            maxWidth: 240,
+                            alignment: .trailing,
+                            items: SessionActions.menuItems(task: task, store: s, model: model)
+                        )
+                    }
+                }
+            }),
+            ("41-main-rename.png", size, {
+                let s = store(mainWindowTasks(nowSecs: baseNow))
+                return makeMainWindow(store: s) { model, _ in
+                    if let task = s.state.tasks.first(where: { $0.id == "task-long" }) {
+                        model.beginRename(task)
+                    }
+                }
+            }),
+        ]
     }
 
     static func makeRoot(
@@ -475,9 +724,13 @@ enum SnapshotRenderer {
         )
     }
 
-    static func renderPNG<V: View>(view: V, to url: URL) throws {
-        let width = VaporTheme.panelWidth
-        let height = VaporTheme.panelHeight
+    static func renderPNG<V: View>(
+        view: V,
+        to url: URL,
+        size: CGSize = CGSize(width: VaporTheme.panelWidth, height: VaporTheme.panelHeight)
+    ) throws {
+        let width = size.width
+        let height = size.height
         let frame = NSRect(x: 0, y: 0, width: width, height: height)
 
         let hostingView = NSHostingView(rootView: view)

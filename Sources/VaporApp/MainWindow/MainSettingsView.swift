@@ -1,0 +1,241 @@
+import AppKit
+import SwiftUI
+import VaporMacCore
+import VaporUI
+
+/// Settings inside the main window. Accounts and their usage live here, with the browser,
+/// extensions, the activity log and the app's own preferences.
+struct MainSettingsView: View {
+    @Bindable var store: PoolStore
+    @Bindable var model: MainWindowModel
+    let overlayCoordinator: VaporOverlayCoordinator
+    let canCheckForUpdates: Bool
+    let onCheckForUpdates: () -> Void
+    let onQuit: () -> Void
+
+    private var options: [VaporMiniSegmentedOption<MainSettingsSection>] {
+        MainSettingsSection.allCases.map {
+            VaporMiniSegmentedOption(id: $0, label: $0.title, accessibilityId: "vapor.main.settings.\($0.rawValue)")
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VaporMiniSegmented(selection: $model.settingsSection, options: options)
+                .fixedSize()
+                .padding(.horizontal, MainWindowMetrics.detailPadding)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
+
+            VaporHairline(subtle: true)
+
+            section
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// The panel's sections are built to its width; here they sit in a column of the same
+    /// measure so rows and meters keep their proportions.
+    private static let columnWidth: CGFloat = 480
+    private var columnInset: CGFloat { MainWindowMetrics.detailPadding - VaporTheme.horizontalMargin }
+
+    @ViewBuilder
+    private var section: some View {
+        switch model.settingsSection {
+        case .accounts:
+            if store.isConnected {
+                scrolling {
+                    AccountsSection(store: store, overlayCoordinator: overlayCoordinator)
+                }
+            } else {
+                DaemonRecoveryView(store: store)
+                    .frame(maxWidth: Self.columnWidth, alignment: .leading)
+                    .padding(.horizontal, columnInset)
+            }
+        case .browser:
+            scrolling {
+                BrowserSection(store: store)
+                HStack(spacing: 8) {
+                    Button(store.isOpeningBrowser ? "Opening…" : "Open VaporBrowser") {
+                        Task { await store.openVaporBrowser() }
+                    }
+                    .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
+                    .disabled(store.isOpeningBrowser)
+                    VaporKeycapGroup(tokens: [.command, .shift, .text("B")])
+                        .fixedSize()
+                }
+                .padding(.horizontal, VaporTheme.horizontalMargin)
+                .padding(.top, 12)
+            }
+        case .extensions:
+            scrolling {
+                ExtensionsSection(store: store)
+                    .padding(.horizontal, VaporTheme.horizontalMargin)
+            }
+        case .activity:
+            ActivityView(store: store)
+                .frame(maxWidth: Self.columnWidth + 160, alignment: .leading)
+                .padding(.horizontal, columnInset)
+        case .general:
+            SettingsView(
+                store: store,
+                canCheckForUpdates: canCheckForUpdates,
+                onCheckForUpdates: onCheckForUpdates,
+                onQuit: onQuit,
+                embedded: true
+            )
+            .frame(maxWidth: Self.columnWidth, alignment: .leading)
+            .padding(.horizontal, columnInset - 2)
+        }
+    }
+
+    private func scrolling<Content: View>(@ViewBuilder _ content: @escaping () -> Content) -> some View {
+        VaporSmoothScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                content()
+            }
+            .frame(maxWidth: Self.columnWidth, alignment: .leading)
+            .padding(.horizontal, columnInset)
+            .padding(.top, 4)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// The small programs the daemon runs on session events: which are loaded, what each one
+/// handles, and whether its last run failed.
+struct ExtensionsSection: View {
+    @Bindable var store: PoolStore
+    @State private var copiedPath = false
+
+    private var folder: String {
+        "\(NSHomeDirectory())/.config/vapor/plugins"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VaporSectionHeader("Extensions") {
+                HStack(spacing: 8) {
+                    if store.connectionMode.isLocalLoopback {
+                        Button("Open Folder") {
+                            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+                            NSWorkspace.shared.open(URL(fileURLWithPath: folder, isDirectory: true))
+                        }
+                        .buttonStyle(.plain)
+                        .font(VaporFont.regular(10.5))
+                        .foregroundStyle(VaporTheme.inkSubtle)
+                        .accessibilityIdentifier("vapor.main.extensions.folder")
+                    }
+                    Button(store.isLoadingPlugins ? "Reloading…" : "Reload") {
+                        Task { await store.refreshPlugins(reload: true) }
+                    }
+                    .buttonStyle(.plain)
+                    .font(VaporFont.regular(10.5))
+                    .foregroundStyle(VaporTheme.inkSubtle)
+                    .disabled(store.isLoadingPlugins || !store.isConnected)
+                    .help("Read the extensions folder again")
+                    .accessibilityIdentifier("vapor.main.extensions.reload")
+                }
+            }
+
+            Text("An extension is a folder with a plugin.toml and a script. vapord runs it when a session starts, changes state, needs you or ends, and can ask it to name a session or pick an account. Copy a built-in one into the folder to change how it behaves.")
+                .font(VaporFont.regular(11.5))
+                .foregroundStyle(VaporTheme.inkMuted)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 10)
+
+            if let error = store.pluginsError {
+                Text(error)
+                    .font(VaporFont.regular(11.5))
+                    .foregroundStyle(VaporTheme.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 8)
+            }
+
+            if !store.isConnected {
+                note("Extensions are listed once vapord is running.")
+            } else if let plugins = store.plugins {
+                if plugins.isEmpty {
+                    note("No extensions are loaded.")
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(plugins) { plugin in
+                            row(plugin)
+                            if plugin.id != plugins.last?.id {
+                                VaporHairline(subtle: true)
+                            }
+                        }
+                    }
+                }
+            } else {
+                note("Loading…")
+            }
+        }
+        .task(id: store.isConnected) {
+            if store.isConnected {
+                await store.refreshPlugins()
+            }
+        }
+        .accessibilityIdentifier("vapor.main.extensions")
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(VaporFont.regular(12))
+            .foregroundStyle(VaporTheme.inkSubtle)
+            .padding(.vertical, 6)
+    }
+
+    private func row(_ plugin: PluginInfo) -> some View {
+        let handles = (plugin.capabilities + plugin.events).joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(plugin.lastError != nil ? VaporTheme.err : (plugin.enabled ? VaporTheme.ok : VaporTheme.inkSubtle))
+                    .frame(width: 5.5, height: 5.5)
+                Text(plugin.name)
+                    .font(VaporFont.regular(12))
+                    .foregroundStyle(plugin.enabled ? VaporTheme.ink : VaporTheme.inkMuted)
+                    .lineLimit(1)
+                if plugin.isBuiltin {
+                    VaporMonoChip(text: "built in")
+                }
+                if !plugin.enabled {
+                    VaporMonoChip(text: "off")
+                }
+                Spacer(minLength: 4)
+                if !plugin.manifestPath.isEmpty, !plugin.isBuiltin, store.connectionMode.isLocalLoopback {
+                    Button("Show") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: plugin.manifestPath)])
+                    }
+                    .buttonStyle(.plain)
+                    .font(VaporFont.regular(10.5))
+                    .foregroundStyle(VaporTheme.inkSubtle)
+                    .help(plugin.manifestPath)
+                }
+            }
+            if !handles.isEmpty {
+                Text(handles)
+                    .font(VaporFont.regular(10.5))
+                    .foregroundStyle(VaporTheme.inkSubtle)
+                    .lineLimit(2)
+                    .padding(.leading, 11.5)
+            }
+            if let error = plugin.lastError, !error.isEmpty {
+                Text(error)
+                    .font(VaporFont.regular(10.5))
+                    .foregroundStyle(VaporTheme.err)
+                    .lineLimit(3)
+                    .textSelection(.enabled)
+                    .padding(.leading, 11.5)
+            }
+        }
+        .padding(.vertical, 7)
+        .accessibilityElement(children: .combine)
+    }
+}

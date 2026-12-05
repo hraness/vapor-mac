@@ -1,0 +1,529 @@
+import AppKit
+import SwiftUI
+import VaporMacCore
+import VaporUI
+
+/// The left column of the main window: start a session, find one, and see every session
+/// grouped by what it needs.
+struct MainSidebarView: View {
+    @Bindable var store: PoolStore
+    @Bindable var model: MainWindowModel
+    let overlayCoordinator: VaporOverlayCoordinator
+
+    @State private var scrollController = VaporScrollController()
+    @FocusState private var filterFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            titleStrip
+            filterField
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
+            VaporHairline(subtle: true)
+
+            if store.isConnected {
+                sessionList
+            } else {
+                offlineNote
+            }
+
+            footer
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(VaporTheme.footerBg)
+    }
+
+    // MARK: - Title strip (shares the title bar with the window buttons)
+
+    private var titleStrip: some View {
+        HStack(spacing: 6) {
+            Spacer(minLength: model.windowButtonsInset)
+
+            Button {
+                model.showNewSession(store: store)
+            } label: {
+                HStack(spacing: 5) {
+                    VaporGlyphIcon(glyph: .add, size: 12)
+                    Text("New session")
+                        .font(VaporFont.regular(11.5))
+                }
+                .foregroundStyle(model.pane == .newSession ? VaporTheme.ink : VaporTheme.ink.opacity(0.88))
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(model.pane == .newSession ? VaporTheme.tabActiveBg : VaporTheme.fieldBg)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(VaporTheme.ruleSubtle, lineWidth: 0.5)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .help("New session (⌘N)")
+            .accessibilityIdentifier("vapor.main.new")
+        }
+        .padding(.trailing, 10)
+        .frame(height: model.titlebarHeight)
+        .background(WindowDragArea())
+    }
+
+    // MARK: - Filter
+
+    private var filterField: some View {
+        HStack(spacing: 6) {
+            VaporGlyphIcon(glyph: .search, size: 12)
+                .foregroundStyle(filterFocused ? VaporTheme.ink : VaporTheme.inkSubtle)
+
+            TextField("Filter sessions", text: $model.filter)
+                .textFieldStyle(.plain)
+                .font(VaporFont.regular(12))
+                .foregroundStyle(VaporTheme.ink)
+                .focused($filterFocused)
+                .accessibilityIdentifier("vapor.main.filter")
+
+            if !model.filter.isEmpty {
+                Button {
+                    model.filter = ""
+                } label: {
+                    VaporGlyphIcon(glyph: .close, size: 11)
+                        .foregroundStyle(VaporTheme.inkMuted)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Clear filter (Esc)")
+                .accessibilityLabel("Clear filter")
+            } else if !filterFocused {
+                VaporKeycapGroup(tokens: [.command, .text("K")])
+                    .fixedSize()
+                    .opacity(0.7)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background(
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                .fill(VaporTheme.fieldBg)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                .strokeBorder(filterFocused ? VaporTheme.focusRing : VaporTheme.ruleSubtle, lineWidth: filterFocused ? 1 : 0.5)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+        .onTapGesture { filterFocused = true }
+        .onChange(of: model.filterFocusRequest) { _, _ in
+            filterFocused = true
+        }
+        .onChange(of: filterFocused) { _, focused in
+            model.isFilterFocused = focused
+        }
+    }
+
+    // MARK: - Sessions
+
+    private var showHostBadges: Bool {
+        store.state.hosts.count > 1 && store.state.selectedHostId == nil
+    }
+
+    @ViewBuilder
+    private var sessionList: some View {
+        let groups = model.visibleGroups(store)
+        let total = store.state.filteredTasks.count
+        let shownCount = SessionBrowser.ordered(groups).count
+
+        if shownCount == 0 {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(total == 0 ? "No sessions yet" : "No sessions match “\(model.filter)”")
+                    .font(VaporFont.regular(12))
+                    .foregroundStyle(VaporTheme.inkMuted)
+                    .lineLimit(2)
+                Text(
+                    total == 0
+                        ? "Start one with New session, or run vapor claude or vapor codex in any terminal."
+                        : "The filter looks at names, prompts, projects, folders and what a session last said."
+                )
+                .font(VaporFont.regular(11))
+                .foregroundStyle(VaporTheme.inkSubtle)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .accessibilityIdentifier("vapor.main.sessions.empty")
+        } else {
+            VaporSmoothScrollView(controller: scrollController) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(TaskSection.allCases, id: \.self) { section in
+                        let tasks = groups.tasks(in: section)
+                        if !tasks.isEmpty {
+                            sectionView(section, tasks: tasks)
+                        }
+                    }
+                }
+                .padding(.bottom, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .coordinateSpace(name: "vaporMainSessionList")
+                .onPreferenceChange(SelectedSessionFrameKey.self) { rect in
+                    // Keeps the selected row in view as the keyboard moves through the list.
+                    // Only after a keyboard move: a list that reorders on its own must not
+                    // pull the view away from where the person scrolled.
+                    guard rect != .zero, model.revealsSelection else { return }
+                    model.revealsSelection = false
+                    scrollController.reveal(top: rect.minY - 6, bottom: rect.maxY + 6)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    @ViewBuilder
+    private func sectionView(_ section: TaskSection, tasks: [TaskRecord]) -> some View {
+        // A filter shows every match; only the unfiltered Recent list folds.
+        let folds = section == .done && model.filter.isEmpty && tasks.count > TaskPresentation.recentLimit
+        let shown = folds && !model.showsAllRecent ? Array(tasks.prefix(TaskPresentation.recentLimit)) : tasks
+
+        VaporSectionHeader(
+            TaskPresentation.header(for: section, count: tasks.count),
+            dotColor: section == .needsYou ? VaporTheme.warn : nil
+        ) {
+            if folds {
+                Button(model.showsAllRecent ? "Show fewer" : "Show all") {
+                    model.showsAllRecent.toggle()
+                }
+                .buttonStyle(.plain)
+                .font(VaporFont.regular(10.5))
+                .foregroundStyle(VaporTheme.inkSubtle)
+                .accessibilityIdentifier("vapor.main.recent.toggle")
+            }
+        }
+        .padding(.horizontal, 14)
+        .accessibilityIdentifier("vapor.main.section.\(section.rawValue)")
+
+        VStack(spacing: 1) {
+            ForEach(shown) { task in
+                MainSessionRow(
+                    task: task,
+                    store: store,
+                    model: model,
+                    overlayCoordinator: overlayCoordinator,
+                    isSelected: model.pane == .sessions && model.selection == task.id,
+                    showHostBadge: showHostBadges
+                )
+            }
+        }
+        .padding(.horizontal, 6)
+    }
+
+    private var offlineNote: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(store.connectionSubtitle)
+                .font(VaporFont.regular(12))
+                .foregroundStyle(VaporTheme.inkMuted)
+            Text("Sessions appear here once Vapor is connected.")
+                .font(VaporFont.regular(11))
+                .foregroundStyle(VaporTheme.inkSubtle)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    // MARK: - Footer
+
+    private var footer: some View {
+        VStack(spacing: 0) {
+            VaporHairline(subtle: true)
+
+            HStack(spacing: 2) {
+                Button {
+                    model.showSettings(.accounts)
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(store.statusDotColor)
+                            .frame(width: 6, height: 6)
+                        Text(footerStatus)
+                            .font(VaporFont.regular(11))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(height: 26)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Accounts and usage")
+                .accessibilityIdentifier("vapor.main.status")
+
+                Spacer(minLength: 4)
+
+                Button {
+                    Task { await store.openVaporBrowser() }
+                } label: {
+                    VaporGlyphIcon(glyph: .globe, size: 14)
+                }
+                .buttonStyle(VaporToolButtonStyle())
+                .disabled(store.isOpeningBrowser)
+                .help("Open VaporBrowser (⌘⇧B)")
+                .accessibilityLabel("Open VaporBrowser")
+                .accessibilityIdentifier("vapor.main.browser")
+
+                Button {
+                    if model.pane == .settings {
+                        model.pane = .sessions
+                    } else {
+                        model.showSettings()
+                    }
+                } label: {
+                    VaporGlyphIcon(glyph: .gear, size: 14.5)
+                        .foregroundStyle(model.pane == .settings ? VaporTheme.ink : VaporTheme.inkMuted)
+                }
+                .buttonStyle(VaporToolButtonStyle())
+                .help("Settings (⌘,)")
+                .accessibilityLabel("Settings")
+                .accessibilityIdentifier("vapor.main.settings")
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 6)
+            .frame(height: 38)
+        }
+    }
+
+    /// Accounts in one line while connected; otherwise what the connection is doing.
+    private var footerStatus: String {
+        guard store.isConnected else { return store.connectionSubtitle }
+        return AccountsSummary.line(accounts: store.state.filteredAccounts, mentionsReset: false)
+    }
+}
+
+/// The selected row's frame inside the session list, so the list can keep it in view.
+private struct SelectedSessionFrameKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next != .zero {
+            value = next
+        }
+    }
+}
+
+// MARK: - Row
+
+/// One session in the sidebar: a state mark and name, then where it runs and what it last
+/// said. A click selects it; a double click opens its pane in Rex.
+private struct MainSessionRow: View {
+    let task: TaskRecord
+    let store: PoolStore
+    let model: MainWindowModel
+    let overlayCoordinator: VaporOverlayCoordinator
+    let isSelected: Bool
+    let showHostBadge: Bool
+    @State private var isHovering = false
+
+    private var mark: TaskMark { TaskPresentation.mark(for: task) }
+
+    var body: some View {
+        let resolved = TaskModelResolver.resolve(
+            task: task,
+            leases: store.state.leases,
+            accounts: store.state.accounts
+        )
+        let hostName = showHostBadge ? store.state.hostName(for: task.hostId) : nil
+        // A waiting session's line is its request: that is what the person came to read.
+        let request = task.needsYou ? TaskPresentation.statusText(task) : nil
+        let meta = [hostName, request ?? TaskPresentation.metaLine(task: task, modelLabel: resolved.shortLabel)]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+        let since = (task.needsYou ? task.attention?.sinceSecs : nil) ?? task.updatedAtSecs
+
+        Button {
+            model.select(task.id)
+        } label: {
+            HStack(alignment: .top, spacing: 8) {
+                SessionMarkView(mark: mark)
+                    .frame(width: 14, height: 15, alignment: .center)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(TaskPresentation.title(task))
+                            .font(VaporFont.regular(12))
+                            .foregroundStyle(VaporTheme.ink)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Text(VaporTheme.relativeTime(since: since, nowSecs: store.nowSecs))
+                            .font(VaporFont.regular(10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(mark == .needsYou ? VaporTheme.warn : VaporTheme.inkSubtle)
+                    }
+
+                    HStack(spacing: 5) {
+                        VaporProviderIcon(
+                            provider: task.provider,
+                            size: 10,
+                            tint: VaporTheme.providerColor(task.provider)
+                        )
+                        Text(meta)
+                            .font(VaporFont.regular(10.5))
+                            .foregroundStyle(mark == .needsYou ? VaporTheme.ink.opacity(0.86) : VaporTheme.inkMuted)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .simultaneousGesture(
+            TapGesture(count: 2).onEnded {
+                guard SessionActions.canOpenInRex(task) else { return }
+                Task { await store.focusTask(task) }
+            }
+        )
+        .background(rowBackground)
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: SelectedSessionFrameKey.self,
+                    value: isSelected ? geo.frame(in: .named("vaporMainSessionList")) : .zero
+                )
+            }
+        )
+        .onHover { isHovering = $0 }
+        .help(SessionActions.canOpenInRex(task) ? "Double-click to open in Rex" : "Running in a terminal outside Rex")
+        .accessibilityIdentifier("vapor.main.session.\(task.id)")
+        .accessibilityLabel("\(TaskPresentation.title(task)), \(SessionMarkView.spokenState(mark)), \(meta)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .vaporContextMenu(id: "main.session.\(task.id)", coordinator: overlayCoordinator) {
+            SessionActions.menuItems(task: task, store: store, model: model)
+        }
+    }
+
+    @ViewBuilder
+    private var rowBackground: some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        if mark == .needsYou {
+            shape
+                .fill(VaporTheme.warn.opacity(isSelected ? 0.22 : (isHovering ? 0.15 : 0.10)))
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(VaporTheme.warn).frame(width: 2)
+                }
+                .clipShape(shape)
+        } else {
+            shape.fill(isSelected ? VaporTheme.tabActiveBg : (isHovering ? VaporTheme.rowHover : Color.clear))
+        }
+    }
+}
+
+/// The state mark shared by the list and the detail header.
+struct SessionMarkView: View {
+    let mark: TaskMark
+    var scale: CGFloat = 1
+
+    var body: some View {
+        switch mark {
+        case .needsYou:
+            VaporGlyphIcon(glyph: .warning, size: 13 * scale).foregroundStyle(VaporTheme.warn)
+        case .launching:
+            VaporGlyphIcon(glyph: .stateLaunching, size: 11 * scale).foregroundStyle(VaporTheme.inkMuted)
+        case .working:
+            VaporGlyphIcon(glyph: .stateWorking, size: 11 * scale).foregroundStyle(VaporTheme.rexBlue)
+        case .ready:
+            VaporGlyphIcon(glyph: .stateReady, size: 11 * scale).foregroundStyle(VaporTheme.ok)
+        case .done:
+            VaporGlyphIcon(glyph: .check, size: 12 * scale).foregroundStyle(VaporTheme.inkSubtle)
+        case .failed:
+            VaporGlyphIcon(glyph: .error, size: 12 * scale).foregroundStyle(VaporTheme.err)
+        }
+    }
+
+    static func spokenState(_ mark: TaskMark) -> String {
+        switch mark {
+        case .needsYou: return "Needs you"
+        case .launching: return "Launching"
+        case .working: return "Working"
+        case .ready: return "Ready"
+        case .done: return "Finished"
+        case .failed: return "Failed"
+        }
+    }
+}
+
+/// What can be done to a session, in one place so the row menu, the header menu and the
+/// keyboard all offer the same things.
+@MainActor
+enum SessionActions {
+    /// A session started outside Rex has no pane the daemon can bring forward.
+    static func canOpenInRex(_ task: TaskRecord) -> Bool {
+        !task.rexSession.isEmpty || !(task.rexBlock ?? "").isEmpty
+    }
+
+    static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    static func menuItems(task: TaskRecord, store: PoolStore, model: MainWindowModel) -> [VaporMenuItem] {
+        var items: [VaporMenuItem] = []
+        if canOpenInRex(task) {
+            items.append(VaporMenuItem(
+                id: "open.\(task.id)",
+                title: "Open in Rex",
+                detail: "↩",
+                glyph: .external,
+                action: { Task { await store.focusTask(task) } }
+            ))
+        }
+        items.append(VaporMenuItem(
+            id: "rename.\(task.id)",
+            title: "Rename…",
+            detail: "⌘R",
+            glyph: .edit,
+            action: { model.beginRename(task) }
+        ))
+        if task.hasPinnedTitle {
+            items.append(VaporMenuItem(
+                id: "autoname.\(task.id)",
+                title: "Use Automatic Name",
+                glyph: .refresh,
+                action: { Task { await store.renameTask(task, to: nil) } }
+            ))
+        }
+        if !task.prompt.isEmpty {
+            items.append(VaporMenuItem(
+                id: "copy.\(task.id)",
+                title: "Copy Prompt",
+                glyph: .copy,
+                isDividerBefore: true,
+                action: { copy(task.prompt) }
+            ))
+        }
+        items.append(VaporMenuItem(
+            id: "folder.\(task.id)",
+            title: "Show in Finder",
+            glyph: .folder,
+            isDividerBefore: task.prompt.isEmpty,
+            action: { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: task.cwd) }
+        ))
+        items.append(VaporMenuItem(
+            id: "dismiss.\(task.id)",
+            title: task.state.isActive ? "Hide from List" : "Remove from Recent",
+            glyph: .close,
+            isDestructive: true,
+            isDividerBefore: true,
+            action: { Task { await store.dismissTask(id: task.id) } }
+        ))
+        return items
+    }
+}

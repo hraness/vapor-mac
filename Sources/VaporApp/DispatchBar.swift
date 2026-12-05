@@ -9,6 +9,8 @@ struct DispatchBar: View {
     @Bindable var store: PoolStore
     let overlayCoordinator: VaporOverlayCoordinator
     var placeholder: String = "Dispatch a task to Rex..."
+    /// The rule under the bar that separates it from a list below.
+    var showsRule = true
     @State private var isPromptFocused = false
 
     var body: some View {
@@ -224,7 +226,9 @@ struct DispatchBar: View {
             .padding(.top, 10)
             .padding(.bottom, 8)
 
-            VaporHairline()
+            if showsRule {
+                VaporHairline()
+            }
         }
     }
 

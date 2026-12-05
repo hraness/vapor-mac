@@ -6,11 +6,8 @@ import VaporUI
 struct PoolView: View {
     @Bindable var store: PoolStore
     let overlayCoordinator: VaporOverlayCoordinator
-    @State private var copiedInstall = false
     @State private var homeScrollReset = 0
     @State private var homeScrollController = VaporScrollController()
-
-    private static let installCommand = "curl -fsSL https://raw.githubusercontent.com/hraness/vapor/main/scripts/install.sh | sh"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -108,18 +105,40 @@ struct PoolView: View {
 
                 Spacer(minLength: 4)
 
+                // The way into the main window: every session with room to read it.
+                Button {
+                    store.openMainWindow()
+                } label: {
+                    HStack(spacing: 4.5) {
+                        VaporGlyphIcon(glyph: .window, size: 12)
+                        Text("Open Vapor")
+                            .font(VaporFont.regular(11))
+                    }
+                    .foregroundStyle(VaporTheme.ink)
+                    .padding(.horizontal, 7)
+                    .frame(height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                            .fill(VaporTheme.fieldBg)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                            .strokeBorder(VaporTheme.ruleSubtle, lineWidth: 0.5)
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                    .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("Open the Vapor window (⌘O)")
+                .accessibilityLabel("Open Vapor window")
+                .accessibilityIdentifier("vapor.main.open")
+
                 Button {
                     Task { await store.openVaporBrowser() }
                 } label: {
-                    Text(store.isOpeningBrowser ? "Opening…" : "Open VaporBrowser")
-                        .font(VaporFont.regular(11))
-                        .foregroundStyle(VaporTheme.ink)
-                        .padding(.horizontal, 2)
-                        .padding(.vertical, 6)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .contentShape(Rectangle())
+                    VaporGlyphIcon(glyph: .globe, size: 14)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(VaporToolButtonStyle())
                 .disabled(store.isOpeningBrowser)
                 .keyboardShortcut("b", modifiers: [.command, .shift])
                 .help("Open VaporBrowser (⌘⇧B)")
@@ -226,7 +245,7 @@ struct PoolView: View {
     @ViewBuilder
     private var content: some View {
         if !isConnected {
-            disconnectedView
+            DaemonRecoveryView(store: store)
         } else {
             switch store.selectedTab {
             case .home:
@@ -316,117 +335,6 @@ struct PoolView: View {
                 .foregroundStyle(VaporTheme.inkMuted)
         }
         .padding(.horizontal, VaporTheme.horizontalMargin)
-    }
-
-    // MARK: - Disconnected & Empty Pool States
-
-    private var disconnectedView: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VaporSectionHeader(store.connectionMode.isCloudRelay ? "Cloud Relay" : "vapord offline", dotColor: VaporTheme.err)
-
-            VStack(alignment: .leading, spacing: 10) {
-                if store.connectionMode.isCloudRelay {
-                    Text(store.state.subscriptionRequired
-                         ? "Upgrade to Vapor Pro, then check your subscription to reconnect your Macs."
-                         : "Reconnect to vapor.town to see your Macs, tasks and accounts.")
-                        .font(VaporFont.regular(12.5))
-                        .foregroundStyle(VaporTheme.inkMuted)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 8) {
-                        if store.isSignedInToCloud {
-                            Button(store.state.subscriptionRequired ? "Check Subscription" : "Retry Cloud Relay") {
-                                Task { await store.retryCloudConnection() }
-                            }
-                            .buttonStyle(VaporActionButtonStyle(variant: .inverted))
-                            .disabled(store.isBusy)
-                            .accessibilityIdentifier("vapor.cloud.retry")
-                        }
-                        Button(store.isSignedInToCloud ? "Sign In Again" : "Sign In") {
-                            store.page = .settings
-                            Task { await store.startCloudSignIn() }
-                        }
-                        .buttonStyle(VaporActionButtonStyle(variant: .secondary))
-                        .disabled(store.isSigningInToCloud)
-                        .accessibilityIdentifier("vapor.cloud.recoverySignIn")
-                    }
-                } else if store.connectionMode.isLocalLoopback {
-                    if store.localDaemonPath != nil {
-                        Text("Local vapord is installed but not responding at \(store.endpoint.rawString).")
-                            .font(VaporFont.regular(12.5))
-                            .foregroundStyle(VaporTheme.inkMuted)
-                            .fixedSize(horizontal: false, vertical: true)
-                        HStack(spacing: 8) {
-                            Button("Start Daemon") {
-                                Task { await store.startLocalDaemon() }
-                            }
-                            .buttonStyle(VaporActionButtonStyle(variant: .inverted))
-                            .disabled(store.isBusy)
-
-                            Button("Retry") {
-                                store.reconnect()
-                            }
-                            .buttonStyle(VaporActionButtonStyle(variant: .secondary))
-                        }
-                    } else {
-                        Text("Install vapor & vapord locally to manage your account pool.")
-                            .font(VaporFont.regular(12.5))
-                            .foregroundStyle(VaporTheme.inkMuted)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(Self.installCommand)
-                            .font(VaporFont.regular(11.5))
-                            .foregroundStyle(VaporTheme.inkMuted)
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(VaporTheme.calloutBg)
-                            )
-                        HStack(spacing: 8) {
-                            Button("Install in Terminal") {
-                                store.installLocalDaemon()
-                            }
-                            .buttonStyle(VaporActionButtonStyle(variant: .inverted))
-
-                            Button(copiedInstall ? "Copied" : "Copy") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(Self.installCommand, forType: .string)
-                                copiedInstall = true
-                            }
-                            .buttonStyle(VaporActionButtonStyle(variant: .secondary))
-
-                            Button("Recheck") {
-                                store.reconnect()
-                            }
-                            .buttonStyle(VaporActionButtonStyle(variant: .secondary))
-                        }
-                    }
-                } else {
-                    Text("Remote daemon: \(store.connectionMode.displayURLString)")
-                        .font(VaporFont.regular(12))
-                        .foregroundStyle(VaporTheme.inkMuted)
-                    HStack(spacing: 8) {
-                        Button("Reconnect") {
-                            store.reconnect()
-                        }
-                        .buttonStyle(VaporActionButtonStyle(variant: .inverted))
-
-                        Button("Settings") {
-                            store.page = .settings
-                        }
-                        .buttonStyle(VaporActionButtonStyle(variant: .secondary))
-
-                        Button("Use Local") {
-                            store.daemonURLString = DaemonEndpoint.defaultLocal.rawString
-                            store.reconnect()
-                        }
-                        .buttonStyle(VaporActionButtonStyle(variant: .secondary))
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, VaporTheme.horizontalMargin)
-        .padding(.top, 4)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private func glyphForNotice(_ tone: VaporNoticeTone) -> VaporGlyph {

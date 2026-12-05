@@ -1,0 +1,126 @@
+import AppKit
+import SwiftUI
+import VaporMacCore
+import VaporUI
+
+/// What to do when the daemon or the relay cannot be reached: start it, install it, sign
+/// in again or upgrade. Shown in place of the lists on every surface.
+struct DaemonRecoveryView: View {
+    @Bindable var store: PoolStore
+    @State private var copiedInstall = false
+
+    private static let installCommand = "curl -fsSL https://raw.githubusercontent.com/hraness/vapor/main/scripts/install.sh | sh"
+
+    var body: some View {
+        disconnectedView
+    }
+
+    private var disconnectedView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VaporSectionHeader(store.connectionMode.isCloudRelay ? "Cloud Relay" : "vapord offline", dotColor: VaporTheme.err)
+
+            VStack(alignment: .leading, spacing: 10) {
+                if store.connectionMode.isCloudRelay {
+                    Text(store.state.subscriptionRequired
+                         ? "Upgrade to Vapor Pro, then check your subscription to reconnect your Macs."
+                         : "Reconnect to vapor.town to see your Macs, tasks and accounts.")
+                        .font(VaporFont.regular(12.5))
+                        .foregroundStyle(VaporTheme.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        if store.isSignedInToCloud {
+                            Button(store.state.subscriptionRequired ? "Check Subscription" : "Retry Cloud Relay") {
+                                Task { await store.retryCloudConnection() }
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .inverted))
+                            .disabled(store.isBusy)
+                            .accessibilityIdentifier("vapor.cloud.retry")
+                        }
+                        Button(store.isSignedInToCloud ? "Sign In Again" : "Sign In") {
+                            store.page = .settings
+                            Task { await store.startCloudSignIn() }
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .secondary))
+                        .disabled(store.isSigningInToCloud)
+                        .accessibilityIdentifier("vapor.cloud.recoverySignIn")
+                    }
+                } else if store.connectionMode.isLocalLoopback {
+                    if store.localDaemonPath != nil {
+                        Text("Local vapord is installed but not responding at \(store.endpoint.rawString).")
+                            .font(VaporFont.regular(12.5))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            Button("Start Daemon") {
+                                Task { await store.startLocalDaemon() }
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .inverted))
+                            .disabled(store.isBusy)
+
+                            Button("Retry") {
+                                store.reconnect()
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .secondary))
+                        }
+                    } else {
+                        Text("Install vapor & vapord locally to manage your account pool.")
+                            .font(VaporFont.regular(12.5))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(Self.installCommand)
+                            .font(VaporFont.regular(11.5))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(VaporTheme.calloutBg)
+                            )
+                        HStack(spacing: 8) {
+                            Button("Install in Terminal") {
+                                store.installLocalDaemon()
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .inverted))
+
+                            Button(copiedInstall ? "Copied" : "Copy") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(Self.installCommand, forType: .string)
+                                copiedInstall = true
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .secondary))
+
+                            Button("Recheck") {
+                                store.reconnect()
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .secondary))
+                        }
+                    }
+                } else {
+                    Text("Remote daemon: \(store.connectionMode.displayURLString)")
+                        .font(VaporFont.regular(12))
+                        .foregroundStyle(VaporTheme.inkMuted)
+                    HStack(spacing: 8) {
+                        Button("Reconnect") {
+                            store.reconnect()
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .inverted))
+
+                        Button("Settings") {
+                            store.page = .settings
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .secondary))
+
+                        Button("Use Local") {
+                            store.daemonURLString = DaemonEndpoint.defaultLocal.rawString
+                            store.reconnect()
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .secondary))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, VaporTheme.horizontalMargin)
+        .padding(.top, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}

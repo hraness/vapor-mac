@@ -2,6 +2,15 @@
 
 All notable changes to Vapor for macOS will be documented in this file.
 
+## 0.10.0
+
+- **A main window.** Vapor is now also an app with a window: every session down the left in Needs you, Working, Ready and Recent order, and the selected one on the right with its request, its whole prompt, where it runs and one button into its pane in Rex. Open it with **Open Vapor** in the panel footer, Command-O in the panel, an Option-click on the menu bar icon, or by opening Vapor again from Finder, Spotlight or the Dock. While the window is open Vapor has a Dock icon and a menu bar; close it and Vapor is a menu bar app again.
+- **Keyboard first.** Arrow keys or J and K browse, Return opens the session in Rex, Command-K (or /) filters by name, prompt, project, folder or last report, Command-N starts a session, Command-R renames, Command-Delete hides, Command-comma opens Settings and Escape backs out. The keys for the current pane are listed along the bottom.
+- **Rename a session.** Click the name or press Command-R. A name you choose is kept until you pick Use Automatic Name. Needs `vapord` 0.5 or newer; with an older daemon Vapor says so instead of failing quietly.
+- **Settings in the window.** Accounts and usage, the browser, extensions, the activity log and general preferences are tabs. Extensions lists what the daemon has loaded, what each one handles and its last error, with Open Folder and Reload.
+- **VaporBrowser from anywhere.** A browser button sits in the window's sidebar and in the panel footer, and Command-Shift-B works in both.
+- The panel's session rows gain **Show Details**, which opens the window on that session.
+
 ## 0.9.2
 
 - **The panel stays open.** Clicking the menu bar icon opened the panel and then closed it again. On current macOS the icon is drawn by a system process, so the release of that same click was read as a click somewhere else. The panel now closes only for a click that both starts and ends outside it, or a click on the icon. Dragging a file onto the panel still works. Copy Diagnostics now records why the panel opened or closed.

@@ -120,17 +120,38 @@ final class PoolStore {
     var isPopoverOpen = false {
         didSet {
             NotificationManager.shared.isPopoverOpen = isPopoverOpen
-            if isPopoverOpen {
-                nowSecs = UInt64(Date().timeIntervalSince1970)
-                startTickTimer()
-                if case .connected = state.connection {
-                    refreshTasksAndProjects()
-                    maybeAutoSyncUsage(maxAgeSecs: 45)
-                }
-                refreshBrowserStatus()
-            } else {
-                stopTickTimer()
+            surfaceVisibilityChanged(opened: isPopoverOpen)
+        }
+    }
+
+    /// The main window is on screen. Like the open panel it keeps the clock and the lists
+    /// fresh, but it does not silence notifications: the window may be behind other apps.
+    var isMainWindowOpen = false {
+        didSet {
+            guard isMainWindowOpen != oldValue else { return }
+            surfaceVisibilityChanged(opened: isMainWindowOpen)
+        }
+    }
+
+    /// The session the last successful dispatch started, so a surface can show it.
+    var lastDispatchedTaskId: String?
+
+    /// Extensions the daemon has loaded, for Settings. `nil` until first asked for.
+    var plugins: [PluginInfo]?
+    var pluginsError: String?
+    var isLoadingPlugins = false
+
+    private func surfaceVisibilityChanged(opened: Bool) {
+        if opened {
+            nowSecs = UInt64(Date().timeIntervalSince1970)
+            startTickTimer()
+            if case .connected = state.connection {
+                refreshTasksAndProjects()
+                maybeAutoSyncUsage(maxAgeSecs: 45)
             }
+            refreshBrowserStatus()
+        } else if !isPopoverOpen && !isMainWindowOpen {
+            stopTickTimer()
         }
     }
 
@@ -154,6 +175,12 @@ final class PoolStore {
     private let stateFileURL: URL
 
     var onBadgeChange: (@MainActor (PoolBadgeState) -> Void)?
+    /// Opens the main window, optionally on a pane or on one session. Set by the app.
+    @ObservationIgnored var onOpenMainWindow: (@MainActor (MainPane?, String?) -> Void)?
+
+    func openMainWindow(pane: MainPane? = nil, selecting taskId: String? = nil) {
+        onOpenMainWindow?(pane, taskId)
+    }
 
     private let session: URLSession
     private let openVerificationURL: (URL) -> Void
@@ -899,6 +926,7 @@ final class PoolStore {
             self.dispatchPrompt = ""
             self.composerAttachments = []
             self.selectedTab = .home
+            self.lastDispatchedTaskId = taskId
             self.refreshTasksAndProjects()
         }
     }
@@ -930,6 +958,55 @@ final class PoolStore {
                 _ = PoolReducer.reduce(state: &self.state, event: .taskRemoved(taskId: id), nowSecs: now)
                 self.notifyBadgeIfNeeded()
             }
+        }
+    }
+
+    /// Names a session, or with `nil` hands the name back to the automatic namer.
+    /// Returns true when the daemon took the change.
+    @discardableResult
+    func renameTask(_ task: TaskRecord, to title: String?) async -> Bool {
+        guard allowConnections else { return false }
+        let wanted = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let wanted, wanted.isEmpty { return false }
+        var renamed = false
+        beginBusy()
+        defer { endBusy() }
+        do {
+            let updated = try await client.renameTask(id: task.id, title: wanted, hostId: task.hostId)
+            taskMutationGeneration &+= 1
+            let now = UInt64(Date().timeIntervalSince1970)
+            _ = PoolReducer.reduce(state: &state, event: .taskUpdated(updated), nowSecs: now)
+            recorder.record(level: .info, event: "rename_task", detail: "id=\(task.id) pinned=\(wanted != nil)")
+            renamed = true
+        } catch VaporClientError.httpError(let statusCode, _) where statusCode == 404 || statusCode == 405 {
+            // The session is known (it is on screen), so a missing route means an older daemon.
+            showNotice(VaporNotice(
+                tone: .warning,
+                message: "Renaming sessions needs vapord 0.5 or newer. Update with the install command, then try again."
+            ))
+            recorder.record(level: .warn, event: "rename_task_unsupported", detail: "status=\(statusCode)")
+        } catch {
+            errorMessage = error.localizedDescription
+            recorder.record(level: .error, event: "rename_task_failed", detail: error.localizedDescription)
+        }
+        return renamed
+    }
+
+    /// Loads the daemon's extensions for Settings. `reload` first asks the daemon to read
+    /// its extensions folder again.
+    func refreshPlugins(reload: Bool = false) async {
+        // A replay or a preview must never talk to a real daemon.
+        guard allowConnections, !isLoadingPlugins else { return }
+        isLoadingPlugins = true
+        defer { isLoadingPlugins = false }
+        do {
+            plugins = reload ? try await client.reloadPlugins() : try await client.fetchPlugins()
+            pluginsError = nil
+        } catch VaporClientError.httpError(let statusCode, _) where reload && (statusCode == 404 || statusCode == 405) {
+            pluginsError = "Reloading extensions needs vapord 0.5 or newer. Restart the daemon to pick up changes."
+            plugins = try? await client.fetchPlugins()
+        } catch {
+            pluginsError = error.localizedDescription
         }
     }
 
@@ -1769,7 +1846,7 @@ final class PoolStore {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled else { return }
                 self.nowSecs = UInt64(Date().timeIntervalSince1970)
-                if self.isPopoverOpen {
+                if self.isPopoverOpen || self.isMainWindowOpen {
                     self.maybeAutoSyncUsage(maxAgeSecs: 90, minAttemptGapSecs: 60)
                 }
             }
