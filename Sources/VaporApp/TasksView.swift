@@ -1,68 +1,90 @@
 import SwiftUI
 import VaporMacCore
+import VaporUI
 
 struct TasksView: View {
     let store: PoolStore
 
+    private var visibleTasks: [TaskRecord] {
+        store.state.filteredTasks
+    }
+
     private var blockedTasks: [TaskRecord] {
-        store.state.tasks.filter { $0.state == .waiting || $0.state == .failed }
+        visibleTasks.filter { $0.state == .waiting || $0.state == .failed }
     }
 
     private var workingTasks: [TaskRecord] {
-        store.state.tasks.filter { $0.state == .working || $0.state == .launching }
+        visibleTasks.filter { $0.state == .working || $0.state == .launching }
     }
 
     private var doneTasks: [TaskRecord] {
-        store.state.tasks.filter {
+        visibleTasks.filter {
             $0.state != .waiting && $0.state != .failed && $0.state != .working && $0.state != .launching
         }
     }
 
+    private var showHostBadges: Bool {
+        store.state.hosts.count > 1 || visibleTasks.contains(where: { $0.hostId != nil })
+    }
+
     var body: some View {
-        if store.state.tasks.isEmpty {
-            emptyState
-        } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    if !blockedTasks.isEmpty {
-                        VaporSectionHeader("Blocked", dotColor: VaporTheme.err)
-                        ForEach(blockedTasks) { task in
-                            TaskRowView(task: task, store: store)
-                        }
-                    }
-
-                    if !workingTasks.isEmpty {
-                        VaporSectionHeader("Working")
-                        ForEach(workingTasks) { task in
-                            TaskRowView(task: task, store: store)
-                        }
-                    }
-
-                    if !doneTasks.isEmpty {
-                        VaporSectionHeader("Done")
-                        ForEach(doneTasks) { task in
-                            TaskRowView(task: task, store: store)
-                        }
-                    }
+        VStack(spacing: 0) {
+            if store.state.hosts.count > 1 {
+                VaporHostFilterBar(
+                    hosts: store.state.hosts,
+                    selectedHostId: store.state.selectedHostId
+                ) { hostId in
+                    store.selectHost(hostId)
                 }
-                .padding(.horizontal, 8)
-                .padding(.top, 2)
-                .padding(.bottom, 10)
+                VaporHairline(subtle: true)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+            if visibleTasks.isEmpty {
+                emptyState
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        if !blockedTasks.isEmpty {
+                            VaporSectionHeader("Blocked", dotColor: VaporTheme.err)
+                            ForEach(blockedTasks) { task in
+                                TaskRowView(task: task, store: store, showHostBadge: showHostBadges)
+                            }
+                        }
+
+                        if !workingTasks.isEmpty {
+                            VaporSectionHeader("Working")
+                            ForEach(workingTasks) { task in
+                                TaskRowView(task: task, store: store, showHostBadge: showHostBadges)
+                            }
+                        }
+
+                        if !doneTasks.isEmpty {
+                            VaporSectionHeader("Done")
+                            ForEach(doneTasks) { task in
+                                TaskRowView(task: task, store: store, showHostBadge: showHostBadges)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.top, 2)
+                    .padding(.bottom, 10)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
         }
     }
 
     // MARK: - Calm Flat Projects Empty State
 
     private var emptyState: some View {
-        ScrollView {
+        let visibleProjects = store.state.filteredProjects
+        return ScrollView {
             VStack(alignment: .leading, spacing: 4) {
-                if !store.state.projects.isEmpty {
+                if !visibleProjects.isEmpty {
                     VaporSectionHeader("Projects")
 
                     VStack(spacing: 2) {
-                        ForEach(store.state.projects.prefix(10)) { project in
+                        ForEach(visibleProjects.prefix(10)) { project in
                             ProjectRowButton(
                                 project: project,
                                 isSelected: store.selectedProject == project.name
@@ -145,6 +167,7 @@ private struct ProjectRowButton: View {
 private struct TaskRowView: View {
     let task: TaskRecord
     let store: PoolStore
+    let showHostBadge: Bool
     @State private var isHovering = false
 
     var body: some View {
@@ -152,52 +175,12 @@ private struct TaskRowView: View {
             Button {
                 Task { await store.focusTask(task) }
             } label: {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .center, spacing: 10) {
-                        VaporProviderBadge(provider: task.provider)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(task.title)
-                                .font(VaporFont.bold(13.5))
-                                .foregroundStyle(VaporTheme.ink)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-
-                            Text(rexLocationSubtitle)
-                                .font(VaporFont.regular(12))
-                                .foregroundStyle(VaporTheme.inkMuted)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Text(VaporTheme.relativeTime(since: task.updatedAtSecs, nowSecs: store.nowSecs))
-                            .font(VaporFont.regular(12))
-                            .monospacedDigit()
-                            .foregroundStyle(VaporTheme.inkMuted)
-                            .opacity(isHovering ? 0 : 1)
-                    }
-
-                    if shouldShowCallout {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(calloutStatusLabel)
-                                .font(VaporFont.bold(12))
-                                .foregroundStyle(calloutStatusColor)
-
-                            Text(calloutBodyText)
-                                .font(VaporFont.regular(12))
-                                .foregroundStyle(VaporTheme.ink.opacity(0.88))
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(VaporTheme.calloutBg)
-                        )
-                    }
-                }
+                VaporTaskRowContent(
+                    task: task,
+                    nowSecs: store.nowSecs,
+                    hostName: showHostBadge ? store.state.hostName(for: task.hostId) : nil,
+                    hideTimestamp: isHovering
+                )
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -243,50 +226,5 @@ private struct TaskRowView: View {
                 Task { await store.dismissTask(id: task.id) }
             }
         }
-    }
-
-    private var rexLocationSubtitle: String {
-        if let window = task.rexWindow, !window.isEmpty {
-            return "\(task.rexSession) / \(window)"
-        }
-        return task.rexSession
-    }
-
-    private var trimmedHeadline: String {
-        task.headline.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var shouldShowCallout: Bool {
-        switch task.state {
-        case .waiting, .failed:
-            return true
-        case .working, .launching:
-            return !trimmedHeadline.isEmpty
-        case .idle, .exited, .unknown:
-            return false
-        }
-    }
-
-    private var calloutStatusLabel: String {
-        switch task.state {
-        case .waiting: return "Waiting for input"
-        case .failed: return "Task failed"
-        case .working: return "Working"
-        case .launching: return "Launching"
-        case .idle, .exited, .unknown: return "Status"
-        }
-    }
-
-    private var calloutStatusColor: Color {
-        switch task.state {
-        case .waiting: return VaporTheme.warn
-        case .failed: return VaporTheme.err
-        case .working, .launching: return VaporTheme.rexBlue
-        case .idle, .exited, .unknown: return VaporTheme.inkMuted
-        }
-    }
-
-    private var calloutBodyText: String {
-        trimmedHeadline.isEmpty ? task.prompt : trimmedHeadline
     }
 }

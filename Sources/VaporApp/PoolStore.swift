@@ -20,6 +20,8 @@ enum MainTab: String, CaseIterable, Equatable {
 final class PoolStore {
     private static let daemonURLKey = "vapor.daemonURL"
     private static let notificationsKey = "vapor.notificationsEnabled"
+    private static let useCloudRelayKey = "vapor.useCloudRelay"
+    private static let cloudRelayURLKey = "vapor.cloudRelayURL"
 
     var state = PoolState()
     var page: PopoverPage = .pool
@@ -36,6 +38,29 @@ final class PoolStore {
     var daemonVersion: String?
     var browserStatus: BrowserStatus = .notInstalled
     var activityFilter: ActivityCategory = .all
+
+    // MARK: - Vapor Cloud Relay (`vapor.town`) State
+    var useCloudRelay: Bool {
+        didSet {
+            if !hasDaemonURLEnvOverride {
+                UserDefaults.standard.set(useCloudRelay, forKey: Self.useCloudRelayKey)
+            }
+        }
+    }
+    var cloudRelayURLString: String {
+        didSet {
+            UserDefaults.standard.set(cloudRelayURLString, forKey: Self.cloudRelayURLKey)
+        }
+    }
+    var cloudToken: String?
+    var cloudBilling: CloudBillingStatus?
+    var cloudAuthSession: DeviceAuthStartResponse?
+    var isSigningInToCloud = false
+
+    var isSignedInToCloud: Bool {
+        guard let cloudToken else { return false }
+        return !cloudToken.isEmpty
+    }
 
     var isPopoverOpen = false {
         didSet {
@@ -75,11 +100,13 @@ final class PoolStore {
     var onBadgeChange: (@MainActor (PoolBadgeState) -> Void)?
 
     private let session: URLSession
+    private let keychain = KeychainTokenStore()
     private var wsLoopTask: Task<Void, Never>?
     private var activeSocket: URLSessionWebSocketTask?
     private var tickTask: Task<Void, Never>?
     private var refreshTasksTask: Task<Void, Never>?
     private var refreshBrowserTask: Task<Void, Never>?
+    private var cloudAuthPollTask: Task<Void, Never>?
     private var browserRefreshGeneration: UInt64 = 0
     private var taskMutationGeneration: UInt64 = 0
     private var lastReportedBadge: PoolBadgeState = .offline
@@ -87,6 +114,18 @@ final class PoolStore {
 
     var endpoint: DaemonEndpoint {
         DaemonEndpoint.parse(daemonURLString) ?? DaemonEndpoint.defaultLocal
+    }
+
+    var connectionMode: RelayConnectionMode {
+        if useCloudRelay, !hasDaemonURLEnvOverride, let token = cloudToken, !token.isEmpty {
+            let baseURL = URL(string: cloudRelayURLString) ?? RelayConnectionMode.defaultCloudRelayURL
+            return .cloudRelay(baseURL: baseURL, token: token)
+        }
+        return .local(endpoint)
+    }
+
+    var client: VaporClient {
+        VaporClient(mode: connectionMode, session: session)
     }
 
     init() {
@@ -98,11 +137,17 @@ final class PoolStore {
            !envDaemonURL.isEmpty {
             self.daemonURLString = envDaemonURL
             self.hasDaemonURLEnvOverride = true
+            self.useCloudRelay = false
         } else {
             self.daemonURLString = defaults.string(forKey: Self.daemonURLKey)
                 ?? DaemonEndpoint.defaultLocal.rawString
             self.hasDaemonURLEnvOverride = false
+            self.useCloudRelay = defaults.bool(forKey: Self.useCloudRelayKey)
         }
+
+        self.cloudRelayURLString = defaults.string(forKey: Self.cloudRelayURLKey)
+            ?? RelayConnectionMode.defaultCloudRelayURL.absoluteString
+        self.cloudToken = KeychainTokenStore().load()
 
         if let envBrowserURL = env["VAPOR_BROWSER_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !envBrowserURL.isEmpty,
@@ -171,7 +216,7 @@ final class PoolStore {
 
         return DiagnosticsSnapshot(
             capturedAtSecs: UInt64(Date().timeIntervalSince1970),
-            daemonURL: daemonURLString,
+            daemonURL: connectionMode.displayURLString,
             browserURL: browserBaseURL.absoluteString,
             connectionState: connectionSummary,
             accountCount: state.accounts.count,
@@ -206,6 +251,11 @@ final class PoolStore {
 
     func start() {
         guard wsLoopTask == nil else { return }
+        if isSignedInToCloud {
+            Task { [weak self] in
+                await self?.refreshCloudBilling()
+            }
+        }
         wsLoopTask = Task { [weak self] in
             await self?.runWebSocketLoop()
         }
@@ -223,9 +273,132 @@ final class PoolStore {
         taskMutationGeneration &+= 1
         state.tasks = []
         state.projects = []
+        state.hosts = []
+        PoolReducer.clearSubscriptionRequired(state: &state)
         PoolReducer.markDisconnected(state: &state)
         notifyBadgeIfNeeded()
         start()
+    }
+
+    func selectHost(_ hostId: String?) {
+        PoolReducer.selectHost(state: &state, hostId: hostId)
+    }
+
+    func setUseCloudRelay(_ enabled: Bool) {
+        guard useCloudRelay != enabled else { return }
+        useCloudRelay = enabled
+        reconnect()
+    }
+
+    // MARK: - Vapor Cloud Auth & Billing (`vapor.town`)
+
+    func startCloudSignIn() async {
+        cancelCloudSignIn()
+        isSigningInToCloud = true
+        errorMessage = nil
+
+        do {
+            let startResp = try await client.startDeviceAuth()
+            cloudAuthSession = startResp
+            recorder.record(level: .info, event: "cloud_auth_started", detail: startResp.userCode)
+            if let url = startResp.preferredVerificationURL {
+                NSWorkspace.shared.open(url)
+            }
+            let pollInterval = max(2, startResp.interval)
+            let deadline = Date().addingTimeInterval(TimeInterval(max(60, startResp.expiresIn)))
+            cloudAuthPollTask = Task { [weak self] in
+                await self?.pollCloudAuthLoop(
+                    deviceCode: startResp.deviceCode,
+                    intervalSecs: pollInterval,
+                    deadline: deadline
+                )
+            }
+        } catch {
+            isSigningInToCloud = false
+            cloudAuthSession = nil
+            errorMessage = error.localizedDescription
+            recorder.record(level: .error, event: "cloud_auth_start_failed", detail: error.localizedDescription)
+        }
+    }
+
+    func cancelCloudSignIn() {
+        cloudAuthPollTask?.cancel()
+        cloudAuthPollTask = nil
+        isSigningInToCloud = false
+        cloudAuthSession = nil
+    }
+
+    func refreshCloudBilling() async {
+        guard let token = cloudToken, !token.isEmpty else {
+            cloudBilling = nil
+            return
+        }
+        do {
+            let billing = try await client.fetchBillingStatus(token: token)
+            cloudBilling = billing
+            if billing.subscriptionRequired && useCloudRelay {
+                let url = billing.upgradeUrl.flatMap(URL.init(string:)) ?? RelayConnectionMode.defaultPricingURL
+                PoolReducer.markSubscriptionRequired(state: &state, upgradeURL: url)
+            } else {
+                PoolReducer.clearSubscriptionRequired(state: &state)
+            }
+        } catch VaporClientError.unauthorized {
+            signOutOfCloud()
+        } catch {
+            recorder.record(level: .warn, event: "cloud_billing_failed", detail: error.localizedDescription)
+        }
+    }
+
+    func signOutOfCloud() {
+        cancelCloudSignIn()
+        keychain.delete()
+        cloudToken = nil
+        cloudBilling = nil
+        useCloudRelay = false
+        PoolReducer.clearSubscriptionRequired(state: &state)
+        recorder.record(level: .info, event: "cloud_signed_out")
+        reconnect()
+    }
+
+    private func pollCloudAuthLoop(deviceCode: String, intervalSecs: Int, deadline: Date) async {
+        var currentInterval = intervalSecs
+        while !Task.isCancelled && Date() < deadline {
+            try? await Task.sleep(for: .seconds(currentInterval))
+            if Task.isCancelled { return }
+            do {
+                let poll = try await client.pollDeviceAuth(deviceCode: deviceCode)
+                switch poll.status {
+                case "approved", "complete", "authorized":
+                    if let token = poll.accessToken, !token.isEmpty {
+                        try keychain.save(token: token)
+                        cloudToken = token
+                        isSigningInToCloud = false
+                        cloudAuthSession = nil
+                        useCloudRelay = true
+                        recorder.record(level: .info, event: "cloud_auth_approved", detail: poll.email)
+                        await refreshCloudBilling()
+                        reconnect()
+                        return
+                    }
+                case "slow_down":
+                    currentInterval = min(30, currentInterval + 5)
+                case "expired", "denied":
+                    isSigningInToCloud = false
+                    cloudAuthSession = nil
+                    errorMessage = poll.error ?? "Cloud sign-in \(poll.status)."
+                    return
+                default:
+                    continue
+                }
+            } catch {
+                recorder.record(level: .warn, event: "cloud_auth_poll_error", detail: error.localizedDescription)
+            }
+        }
+        if !Task.isCancelled {
+            isSigningInToCloud = false
+            cloudAuthSession = nil
+            errorMessage = "Cloud sign-in timed out. Please try again."
+        }
     }
 
     func refreshLocalDaemonPath() {
@@ -239,7 +412,9 @@ final class PoolStore {
         let decoder = JSONDecoder()
 
         while !Task.isCancelled {
-            guard let wsURL = endpoint.wsEventsURL else {
+            let activeClient = client
+            guard let wsURL = activeClient.mode.wsEventsURL,
+                  let socket = try? activeClient.makeWebSocketTask() else {
                 PoolReducer.markDisconnected(state: &state)
                 notifyBadgeIfNeeded()
                 errorMessage = "Unsupported daemon endpoint. Use http:// or https://."
@@ -251,7 +426,6 @@ final class PoolStore {
                 notifyBadgeIfNeeded()
             }
 
-            let socket = session.webSocketTask(with: wsURL)
             activeSocket = socket
             let connectStart = Date()
             var loggedConnect = false
@@ -341,27 +515,42 @@ final class PoolStore {
     func refreshTasksAndProjects() {
         refreshTasksTask?.cancel()
         let startGeneration = taskMutationGeneration
+        let activeClient = client
         refreshTasksTask = Task { [weak self] in
             guard let self else { return }
-            async let tasksResult: Data? = try? self.sendRequest(method: "GET", path: "/v1/tasks")
-            async let projectsResult: Data? = try? self.sendRequest(method: "GET", path: "/v1/projects")
-            async let healthResult: Data? = try? self.sendRequest(method: "GET", path: "/v1/health")
-            let (taskData, projectData, healthData) = await (tasksResult, projectsResult, healthResult)
+            async let tasksResult: Result<[TaskRecord], Error> = {
+                do { return .success(try await activeClient.fetchTasks()) } catch { return .failure(error) }
+            }()
+            async let projectsResult: Result<[ProjectInfo], Error> = {
+                do { return .success(try await activeClient.fetchProjects()) } catch { return .failure(error) }
+            }()
+            async let healthResult: Result<HealthResponse, Error> = {
+                do { return .success(try await activeClient.fetchHealth()) } catch { return .failure(error) }
+            }()
+            async let hostsResult: [HostSummary]? = activeClient.mode.isCloudRelay
+                ? (try? await activeClient.fetchHosts())
+                : nil
+
+            let (tasksRes, projectsRes, healthRes, hosts) = await (tasksResult, projectsResult, healthResult, hostsResult)
             guard !Task.isCancelled else { return }
 
-            let decoder = JSONDecoder()
-            if let taskData,
-               self.taskMutationGeneration == startGeneration,
-               let tasks = try? decoder.decode([TaskRecord].self, from: taskData) {
+            for err in [tasksRes.failureError, projectsRes.failureError, healthRes.failureError].compactMap({ $0 }) {
+                if case VaporClientError.subscriptionRequired(let upgradeURL, _) = err {
+                    PoolReducer.markSubscriptionRequired(state: &self.state, upgradeURL: upgradeURL)
+                }
+            }
+
+            if case .success(let tasks) = tasksRes, self.taskMutationGeneration == startGeneration {
                 PoolReducer.setTasks(state: &self.state, tasks: tasks)
             }
-            if let projectData,
-               let projects = try? decoder.decode([ProjectInfo].self, from: projectData) {
+            if case .success(let projects) = projectsRes {
                 PoolReducer.setProjects(state: &self.state, projects: projects)
             }
-            if let healthData,
-               let health = try? decoder.decode(HealthResponse.self, from: healthData) {
+            if case .success(let health) = healthRes {
                 self.daemonVersion = health.version
+            }
+            if let hosts {
+                PoolReducer.setHosts(state: &self.state, hosts: hosts)
             }
         }
     }
@@ -376,17 +565,14 @@ final class PoolStore {
                 prompt: trimmed,
                 project: self.selectedProject,
                 cwd: nil,
-                provider: self.selectedProvider
+                provider: self.selectedProvider,
+                hostId: self.state.selectedHostId
             )
-            let body = try JSONEncoder().encode(req)
-            let data = try await self.sendRequest(method: "POST", path: "/v1/dispatch", body: body)
-            var taskId = "unknown"
-            if let resp = try? JSONDecoder().decode(DispatchResponse.self, from: data) {
-                taskId = resp.task.id
-                self.taskMutationGeneration &+= 1
-                let now = UInt64(Date().timeIntervalSince1970)
-                _ = PoolReducer.reduce(state: &self.state, event: .taskUpdated(resp.task), nowSecs: now)
-            }
+            let resp = try await self.client.dispatchTask(req)
+            let taskId = resp.task.id
+            self.taskMutationGeneration &+= 1
+            let now = UInt64(Date().timeIntervalSince1970)
+            _ = PoolReducer.reduce(state: &self.state, event: .taskUpdated(resp.task), nowSecs: now)
             let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
             self.recorder.record(
                 level: .info,
@@ -403,9 +589,7 @@ final class PoolStore {
     func focusTask(_ task: TaskRecord) async {
         let start = Date()
         await performBusyAction(eventName: "focus_task") {
-            let encoded = Self.encodePathSegment(task.id)
-            let data = try await self.sendRequest(method: "POST", path: "/v1/tasks/\(encoded)/focus")
-            let resp = try JSONDecoder().decode(FocusTaskResponse.self, from: data)
+            let resp = try await self.client.focusTask(id: task.id)
             let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
             self.recorder.record(
                 level: .info,
@@ -421,9 +605,8 @@ final class PoolStore {
 
     func dismissTask(id: String) async {
         await performBusyAction {
-            let encoded = Self.encodePathSegment(id)
-            let data = try await self.sendRequest(method: "DELETE", path: "/v1/tasks/\(encoded)")
-            if let resp = try? JSONDecoder().decode(DismissTaskResponse.self, from: data), resp.dismissed {
+            let resp = try await self.client.dismissTask(id: id)
+            if resp.dismissed {
                 self.taskMutationGeneration &+= 1
                 let now = UInt64(Date().timeIntervalSince1970)
                 _ = PoolReducer.reduce(state: &self.state, event: .taskRemoved(taskId: id), nowSecs: now)
@@ -462,7 +645,7 @@ final class PoolStore {
     func probeNow() async {
         let start = Date()
         await performBusyAction(eventName: "probe_now") {
-            _ = try await self.sendRequest(method: "POST", path: "/v1/probe")
+            try await self.client.probeNow()
             let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
             self.recorder.record(level: .info, event: "probe_now", detail: "ok", ms: elapsedMs)
         }
@@ -471,29 +654,24 @@ final class PoolStore {
     func claimReset(accountId: String) async {
         let start = Date()
         await performBusyAction(eventName: "claim_reset") {
-            let encoded = Self.encodePathSegment(accountId)
-            let data = try await self.sendRequest(method: "POST", path: "/v1/accounts/\(encoded)/claim-reset")
+            let resp = try await self.client.claimReset(accountId: accountId)
             let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
-            if let resp = try? JSONDecoder().decode(ClaimResetResponse.self, from: data) {
-                self.recorder.record(
-                    level: .info,
-                    event: "claim_reset",
-                    detail: "account=\(accountId) status=\(resp.status)",
-                    ms: elapsedMs
-                )
-                if !["restored", "submitted"].contains(resp.status) {
-                    if let rawUrl = resp.claimUrl,
-                       let url = URL(string: rawUrl),
-                       let scheme = url.scheme?.lowercased(),
-                       ["http", "https"].contains(scheme) {
-                        NSWorkspace.shared.open(url)
-                    }
-                    if let reason = resp.reason, !reason.isEmpty {
-                        self.errorMessage = reason
-                    }
+            self.recorder.record(
+                level: .info,
+                event: "claim_reset",
+                detail: "account=\(accountId) status=\(resp.status)",
+                ms: elapsedMs
+            )
+            if !["restored", "submitted"].contains(resp.status) {
+                if let rawUrl = resp.claimUrl,
+                   let url = URL(string: rawUrl),
+                   let scheme = url.scheme?.lowercased(),
+                   ["http", "https"].contains(scheme) {
+                    NSWorkspace.shared.open(url)
                 }
-            } else {
-                self.recorder.record(level: .info, event: "claim_reset", detail: "account=\(accountId)", ms: elapsedMs)
+                if let reason = resp.reason, !reason.isEmpty {
+                    self.errorMessage = reason
+                }
             }
         }
     }
@@ -501,8 +679,7 @@ final class PoolStore {
     func importLocalAccounts() async {
         let start = Date()
         await performBusyAction(eventName: "import_local_accounts") {
-            let data = try await self.sendRequest(method: "POST", path: "/v1/accounts/import")
-            let resp = try JSONDecoder().decode(ImportAccountsResponse.self, from: data)
+            let resp = try await self.client.importLocalAccounts()
             self.lastImportedCount = resp.imported.count
             let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
             self.recorder.record(
@@ -516,16 +693,13 @@ final class PoolStore {
 
     func holdAccount(id: String, reason: String? = "Held from Vapor menu bar") async {
         await performBusyAction {
-            let encoded = Self.encodePathSegment(id)
-            let body = try JSONEncoder().encode(HoldAccountRequest(reason: reason))
-            _ = try await self.sendRequest(method: "POST", path: "/v1/accounts/\(encoded)/hold", body: body)
+            try await self.client.holdAccount(id: id, reason: reason)
         }
     }
 
     func unholdAccount(id: String) async {
         await performBusyAction {
-            let encoded = Self.encodePathSegment(id)
-            _ = try await self.sendRequest(method: "POST", path: "/v1/accounts/\(encoded)/unhold")
+            try await self.client.unholdAccount(id: id)
         }
     }
 
@@ -535,24 +709,13 @@ final class PoolStore {
         defer { endBusy() }
 
         do {
-            let encoded = Self.encodePathSegment(id)
-            let query = force ? "?force=true" : ""
-            guard let url = endpointURL(path: "/v1/accounts/\(encoded)\(query)") else {
-                errorMessage = "Invalid daemon URL."
-                return nil
-            }
-            var request = URLRequest(url: url)
-            request.httpMethod = "DELETE"
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { return nil }
-            if http.statusCode == 409,
-               let conflict = try? JSONDecoder().decode(DeleteAccountConflict.self, from: data) {
-                return conflict.activeSessions
-            }
-            guard (200...299).contains(http.statusCode) else {
-                errorMessage = String(data: data, encoding: .utf8) ?? "Delete failed (\(http.statusCode))."
-                return nil
-            }
+            _ = try await client.removeAccount(id: id, force: force)
+            return nil
+        } catch VaporClientError.conflict(let activeSessions) {
+            return activeSessions
+        } catch VaporClientError.subscriptionRequired(let upgradeURL, let message) {
+            PoolReducer.markSubscriptionRequired(state: &state, upgradeURL: upgradeURL)
+            errorMessage = message ?? VaporClientError.subscriptionRequired(upgradeURL: upgradeURL, message: message).localizedDescription
             return nil
         } catch {
             errorMessage = error.localizedDescription
@@ -565,10 +728,13 @@ final class PoolStore {
         defer { endBusy() }
 
         do {
-            let body = try JSONEncoder().encode(record)
-            _ = try await sendRequest(method: "POST", path: "/v1/accounts", body: body)
-            _ = try? await sendRequest(method: "POST", path: "/v1/probe")
+            try await client.addAccount(record)
+            try? await client.probeNow()
             return true
+        } catch VaporClientError.subscriptionRequired(let upgradeURL, let message) {
+            PoolReducer.markSubscriptionRequired(state: &state, upgradeURL: upgradeURL)
+            errorMessage = message ?? VaporClientError.subscriptionRequired(upgradeURL: upgradeURL, message: message).localizedDescription
+            return false
         } catch {
             errorMessage = error.localizedDescription
             return false
@@ -835,46 +1001,23 @@ final class PoolStore {
         defer { endBusy() }
         do {
             try await work()
+        } catch VaporClientError.subscriptionRequired(let upgradeURL, let message) {
+            PoolReducer.markSubscriptionRequired(state: &state, upgradeURL: upgradeURL)
+            errorMessage = message ?? VaporClientError.subscriptionRequired(upgradeURL: upgradeURL, message: message).localizedDescription
+            if let eventName {
+                recorder.record(level: .warn, event: "\(eventName)_subscription_required", detail: errorMessage)
+            }
+        } catch VaporClientError.unauthorized {
+            errorMessage = VaporClientError.unauthorized.localizedDescription
+            if let eventName {
+                recorder.record(level: .warn, event: "\(eventName)_unauthorized")
+            }
         } catch {
             errorMessage = error.localizedDescription
             if let eventName {
                 recorder.record(level: .error, event: "\(eventName)_failed", detail: error.localizedDescription)
             }
         }
-    }
-
-    private func sendRequest(method: String, path: String, body: Data? = nil) async throws -> Data {
-        guard let url = endpointURL(path: path) else {
-            throw URLError(.badURL)
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = method
-        if let body {
-            request.httpBody = body
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
-            let msg = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw NSError(
-                domain: "VaporStore",
-                code: code,
-                userInfo: [NSLocalizedDescriptionKey: (msg?.isEmpty == false ? msg! : "Daemon returned HTTP \(code)")]
-            )
-        }
-        return data
-    }
-
-    private func endpointURL(path: String) -> URL? {
-        guard let base = endpoint.httpBaseURL else { return nil }
-        return URL(string: path, relativeTo: base)
-    }
-
-    private static func encodePathSegment(_ segment: String) -> String {
-        var allowed = CharacterSet.urlPathAllowed
-        allowed.remove(charactersIn: "/")
-        return segment.addingPercentEncoding(withAllowedCharacters: allowed) ?? segment
     }
 
     private nonisolated static func runProcess(executable: String, arguments: [String]) -> Int32 {
@@ -914,5 +1057,12 @@ final class PoolStore {
             lastReportedBadge = badge
             onBadgeChange?(badge)
         }
+    }
+}
+
+private extension Result {
+    var failureError: Failure? {
+        if case .failure(let err) = self { return err }
+        return nil
     }
 }

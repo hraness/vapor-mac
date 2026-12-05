@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import VaporMacCore
+import VaporUI
 
 struct PoolView: View {
     @Bindable var store: PoolStore
@@ -21,6 +22,17 @@ struct PoolView: View {
                     tint: VaporTheme.warn,
                     text: "Move Vapor.app to /Applications to enable updates and Launch at Login."
                 )
+            }
+
+            if store.state.subscriptionRequired {
+                VaporUpgradeBanner(
+                    upgradeURL: store.state.upgradeURL ?? RelayConnectionMode.defaultPricingURL
+                ) {
+                    let url = store.state.upgradeURL ?? RelayConnectionMode.defaultPricingURL
+                    NSWorkspace.shared.open(url)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
             }
 
             if let error = store.errorMessage {
@@ -436,7 +448,7 @@ struct PoolView: View {
                         .truncationMode(.tail)
 
                     HStack(spacing: 8) {
-                        readinessLabel(account.readiness)
+                        VaporReadinessBadge(readiness: account.readiness)
 
                         if account.activeSessions > 0 {
                             Text("· \(account.activeSessions) active")
@@ -489,10 +501,10 @@ struct PoolView: View {
             if let usage = account.usage, (usage.fiveHour != nil || usage.weekly != nil) {
                 VStack(spacing: 6) {
                     if let fiveHour = usage.fiveHour {
-                        quotaBar(title: "5h", window: fiveHour)
+                        VaporQuotaBar(title: "5h", window: fiveHour, nowSecs: store.nowSecs)
                     }
                     if let weekly = usage.weekly {
-                        quotaBar(title: "7d", window: weekly)
+                        VaporQuotaBar(title: "7d", window: weekly, nowSecs: store.nowSecs)
                     }
                 }
                 .padding(.leading, 38)
@@ -521,61 +533,6 @@ struct PoolView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func quotaBar(title: String, window: QuotaWindow) -> some View {
-        let fraction = window.clampedFractionUsed
-        let barColor = VaporTheme.quotaColor(for: fraction)
-
-        return HStack(spacing: 8) {
-            Text(title)
-                .font(VaporFont.regular(12))
-                .foregroundStyle(VaporTheme.inkMuted)
-                .frame(width: 20, alignment: .leading)
-
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(VaporTheme.fieldBg)
-                    Capsule()
-                        .fill(barColor)
-                        .frame(width: max(fraction > 0 ? 5 : 0, geo.size.width * fraction))
-                }
-            }
-            .frame(height: 5)
-
-            Text("\(Int(window.percentUsed.rounded()))%")
-                .font(VaporFont.regular(12))
-                .monospacedDigit()
-                .foregroundStyle(fraction >= 0.90 ? VaporTheme.err : VaporTheme.ink)
-                .frame(width: 38, alignment: .trailing)
-
-            if let resetsAt = window.resetsAtSecs {
-                Text(DurationFormatter.formatResetCountdown(resetsAtSecs: resetsAt, nowSecs: store.nowSecs))
-                    .font(VaporFont.regular(12))
-                    .monospacedDigit()
-                    .foregroundStyle(VaporTheme.inkMuted)
-                    .frame(width: 54, alignment: .trailing)
-            }
-        }
-    }
-
-    private func readinessLabel(_ readiness: AccountReadiness) -> some View {
-        let color: Color = switch readiness {
-        case .ready: VaporTheme.ok
-        case .limited: VaporTheme.warn
-        case .held: VaporTheme.inkMuted
-        case .signedOut: VaporTheme.err
-        case .unknown: VaporTheme.inkMuted
-        }
-        return HStack(spacing: 5) {
-            Circle()
-                .fill(color)
-                .frame(width: 6, height: 6)
-            Text(readiness.displayLabel)
-                .font(VaporFont.regular(12))
-                .foregroundStyle(color == VaporTheme.inkMuted ? VaporTheme.inkMuted : color)
-        }
     }
 
     // MARK: - Flat Vapor Browser Section

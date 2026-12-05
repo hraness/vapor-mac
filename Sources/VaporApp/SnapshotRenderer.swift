@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 import VaporMacCore
+import VaporUI
 
 /// Headless 2× Retina (`840×1080px`) visual verification snapshot renderer for `--render-snapshots <dir>`.
 @MainActor

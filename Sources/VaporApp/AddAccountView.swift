@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import VaporMacCore
+import VaporUI
 
 struct AddAccountView: View {
     let store: PoolStore
