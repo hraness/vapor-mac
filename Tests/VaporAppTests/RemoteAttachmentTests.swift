@@ -52,8 +52,6 @@ final class RemoteAttachmentTests: XCTestCase {
     func testWithOneMacTheHiddenPickerIsNotRequired() async {
         let (store, session) = makeStore(selectedHost: nil)
         defer { session.invalidateAndCancel() }
-        store.state.hosts = [HostSummary(hostId: "host_this_mac", name: "This Mac", online: true,
-                                         lastSeenSecs: 1, projectCount: 0, activeTasks: 0)]
         await store.dispatchTask()
         XCTAssertEqual(RemoteAttachmentProtocol.fixture.relayPaths, ["/api/relay/v1/dispatch"])
     }
@@ -67,6 +65,8 @@ final class RemoteAttachmentTests: XCTestCase {
         let mode = RelayConnectionMode.cloudRelay(baseURL: RelayConnectionMode.defaultCloudRelayURL, token: "fixture-token")
         let store = PoolStore(session: session, environment: ["VAPOR_DAEMON_URL": "http://127.0.0.1:7845",
             "VAPOR_MAC_LOG_PATH": "/dev/null"], allowConnections: false, connectionModeOverride: mode)
+        store.state.hosts = [HostSummary(hostId: "host_this_mac", name: "This Mac", online: true,
+                                         lastSeenSecs: 1, projectCount: 0, activeTasks: 0)]
         store.state.selectedHostId = selectedHost
         store.dispatchPrompt = "Look at this"
         store.composerAttachments = [ComposerAttachment(kind: .file, path: "/tmp/fixture.txt")]

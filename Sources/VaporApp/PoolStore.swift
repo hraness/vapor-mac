@@ -187,6 +187,7 @@ final class PoolStore {
     private var cloudCleanupTask: Task<Void, Never>?
     private var cloudExpiryCheck: Task<Void, Never>?
     private var cloudExpiryOperation: UUID?
+    private var lastExpiryCatchUp: Date?
     /// The shown error, when it came from the daemon being unreachable.
     private var connectionErrorMessage: String?
     var cloudExpiryConfirmDelay: Duration = .seconds(3)
@@ -610,8 +611,13 @@ final class PoolStore {
             if expired {
                 self.expireCloudSession()
             } else if stillValid {
-                // The refresh that saw the 401 applied nothing; catch up now.
-                self.refreshTasksAndProjects()
+                // The refresh that saw the 401 applied nothing; catch up now, but at most
+                // once a minute so a relay that keeps refusing data can't start a loop.
+                let now = Date()
+                if self.lastExpiryCatchUp.map({ now.timeIntervalSince($0) > 60 }) ?? true {
+                    self.lastExpiryCatchUp = now
+                    self.refreshTasksAndProjects()
+                }
             }
         }
     }
@@ -967,7 +973,8 @@ final class PoolStore {
                 // Attachments are sent as paths on this Mac; another Mac can't open them.
                 let thisMac = try? await VaporClient(mode: .local(self.endpoint), session: self.session)
                     .fetchHosts().first?.hostId
-                guard let thisMac, target == nil || target == thisMac else {
+                guard let thisMac, target == nil || target == thisMac,
+                      self.state.hosts.contains(where: { $0.hostId == thisMac }) else {
                     self.errorMessage = "Attachments are files on this Mac. Choose this Mac in the Mac picker to send them, or remove them."
                     return
                 }
