@@ -24,7 +24,7 @@ final class FloatingPanel: NSPanel {
     }
 
     override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
+    override var canBecomeMain: Bool { false }
 }
 
 @main
@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let overlayCoordinator = VaporOverlayCoordinator()
     private var statusItem: NSStatusItem?
     private var panel: FloatingPanel?
+    private var previousFrontmostApp: NSRunningApplication?
     private var dogfoodWindow: NSWindow?
     private var sigusr1Source: DispatchSourceSignal?
     private var updaterController: SPUStandardUpdaterController?
@@ -58,6 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let app = NSApplication.shared
 
         if let outputDir = snapshotOutputDirectory(from: CommandLine.arguments) {
+            setenv("VAPOR_DAEMON_URL", "http://127.0.0.1:7845", 1)
+            setenv("VAPOR_BROWSER_URL", "http://127.0.0.1:7846", 1)
             app.setActivationPolicy(.prohibited)
             do {
                 let paths = try SnapshotRenderer.renderAll(to: outputDir)
@@ -214,7 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func handleGlobalHotkey() {
         guard let panel else { return }
-        if panel.isVisible && NSApplication.shared.isActive {
+        if panel.isVisible && (panel.isKeyWindow || NSApplication.shared.isActive) {
             closePanel()
             return
         }
@@ -233,9 +236,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showPanel(focusPrompt: Bool = false) {
         guard let panel else { return }
+        if let front = NSWorkspace.shared.frontmostApplication,
+           front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            previousFrontmostApp = front
+        }
         positionPanel(panel)
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
+        // Use non-activating key panel ordering (Raycast/Spotlight style) so underlying
+        // terminals/editors never lose active-application appearance or dim/fade on screen.
+        panel.orderFrontRegardless()
+        panel.makeKey()
         store.setPopoverOpen(true)
         installClickOutsideMonitor()
         if focusPrompt {
@@ -248,6 +257,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel?.orderOut(nil)
         removeClickOutsideMonitor()
         store.setPopoverOpen(false)
+        if let prev = previousFrontmostApp, !prev.isTerminated {
+            prev.activate()
+        }
+        previousFrontmostApp = nil
     }
 
     private func positionPanel(_ panel: FloatingPanel) {

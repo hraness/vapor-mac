@@ -12,6 +12,7 @@ struct PoolView: View {
     @State private var homeScrollReset = 0
     @State private var homeScrollController = VaporScrollController()
     @State private var activeWorkOffsetY: CGFloat = 0
+    @State private var inlineAddOffsetY: CGFloat = 0
 
     private static let installCommand = "curl -fsSL https://raw.githubusercontent.com/hraness/vapor/main/scripts/install.sh | sh"
 
@@ -50,7 +51,7 @@ struct PoolView: View {
                     primaryAction: count == 0 && store.state.accounts.isEmpty
                         ? VaporNoticeAction(label: "Add Account") {
                             store.lastImportedCount = nil
-                            store.page = .addAccount
+                            store.isInlineAddExpanded = true
                         }
                         : nil
                 ) {
@@ -167,37 +168,37 @@ struct PoolView: View {
                                 HStack(spacing: 5) {
                                     Circle()
                                         .fill(store.selectedProject == nil ? VaporTheme.inkSubtle : (projectActive ? VaporTheme.ok : VaporTheme.inkMuted))
-                                        .frame(width: 5, height: 5)
+                                        .frame(width: 5.5, height: 5.5)
                                     Text(store.selectedProject ?? "Auto")
-                                        .font(VaporFont.regular(11))
-                                        .foregroundStyle(isOpen || isHovered ? VaporTheme.ink : VaporTheme.ink.opacity(0.86))
+                                        .font(VaporFont.regular(11.5))
+                                        .foregroundStyle(isOpen || isHovered ? VaporTheme.ink : VaporTheme.ink.opacity(0.88))
                                         .lineLimit(1)
                                         .truncationMode(.tail)
-                                    VaporGlyphIcon(glyph: .chevronDown, size: 10)
-                                        .foregroundStyle(isOpen ? VaporTheme.ink : VaporTheme.inkSubtle)
+                                    VaporGlyphIcon(glyph: .chevronDown, size: 12)
+                                        .foregroundStyle(isOpen ? VaporTheme.ink : VaporTheme.inkMuted)
                                 }
-                                .padding(.horizontal, 7.5)
-                                .padding(.vertical, 3.5)
+                                .padding(.horizontal, 8.5)
+                                .padding(.vertical, 4.5)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                                         .fill(isOpen ? VaporTheme.tabActiveBg : (isHovered ? VaporTheme.rowHover : VaporTheme.fieldBg))
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                                         .strokeBorder(
                                             isOpen ? VaporTheme.focusRing : (isHovered ? VaporTheme.rule : VaporTheme.ruleSubtle),
                                             lineWidth: 0.5
                                         )
                                 )
-                                .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             }
                         }
 
                         VaporMenuTrigger(
                             id: "dispatch.provider",
                             coordinator: overlayCoordinator,
-                            minWidth: 132,
-                            maxWidth: 170,
+                            minWidth: 136,
+                            maxWidth: 180,
                             alignment: .leading,
                             accessibilityId: "vapor.dispatch.provider",
                             items: {
@@ -216,34 +217,34 @@ struct PoolView: View {
                             HStack(spacing: 5) {
                                 Circle()
                                     .fill(providerColor)
-                                    .frame(width: 5, height: 5)
+                                    .frame(width: 5.5, height: 5.5)
                                 Text(store.selectedProvider.displayName)
-                                    .font(VaporFont.regular(11))
-                                    .foregroundStyle(isOpen || isHovered ? VaporTheme.ink : VaporTheme.ink.opacity(0.86))
+                                    .font(VaporFont.regular(11.5))
+                                    .foregroundStyle(isOpen || isHovered ? VaporTheme.ink : VaporTheme.ink.opacity(0.88))
                                     .lineLimit(1)
-                                VaporGlyphIcon(glyph: .chevronDown, size: 10)
-                                    .foregroundStyle(isOpen ? VaporTheme.ink : VaporTheme.inkSubtle)
+                                VaporGlyphIcon(glyph: .chevronDown, size: 12)
+                                    .foregroundStyle(isOpen ? VaporTheme.ink : VaporTheme.inkMuted)
                             }
-                            .padding(.horizontal, 7.5)
-                            .padding(.vertical, 3.5)
+                            .padding(.horizontal, 8.5)
+                            .padding(.vertical, 4.5)
                             .background(
-                                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
                                     .fill(isOpen ? VaporTheme.tabActiveBg : (isHovered ? VaporTheme.rowHover : VaporTheme.fieldBg))
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
                                     .strokeBorder(
                                         isOpen ? VaporTheme.focusRing : (isHovered ? VaporTheme.rule : VaporTheme.ruleSubtle),
                                         lineWidth: 0.5
                                     )
                             )
-                            .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                         .fixedSize()
                         .layoutPriority(1)
                     } else {
                         Text(connectionSubtitle)
-                            .font(VaporFont.regular(11))
+                            .font(VaporFont.regular(11.5))
                             .foregroundStyle(VaporTheme.inkMuted)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -254,14 +255,14 @@ struct PoolView: View {
                     HStack(spacing: 2) {
                         Circle()
                             .fill(statusDotColor)
-                            .frame(width: 6, height: 6)
+                            .frame(width: 6.5, height: 6.5)
                             .help(connectionSubtitle)
-                            .padding(.trailing, 3)
+                            .padding(.trailing, 4)
 
                         Button {
                             Task { await store.probeNow() }
                         } label: {
-                            VaporGlyphIcon(glyph: .sync, size: 12)
+                            VaporGlyphIcon(glyph: .sync, size: 15)
                         }
                         .buttonStyle(VaporToolButtonStyle())
                         .help("Probe account usage now")
@@ -269,9 +270,13 @@ struct PoolView: View {
                         .accessibilityIdentifier("vapor.header.probe")
 
                         Button {
-                            store.page = .addAccount
+                            store.selectedTab = .home
+                            store.isInlineAddExpanded = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                                homeScrollController.scrollTo(y: max(0, inlineAddOffsetY - 120), animated: true)
+                            }
                         } label: {
-                            VaporGlyphIcon(glyph: .add, size: 13)
+                            VaporGlyphIcon(glyph: .add, size: 16)
                         }
                         .buttonStyle(VaporToolButtonStyle())
                         .help("Add account")
@@ -281,7 +286,7 @@ struct PoolView: View {
                         Button {
                             store.page = .settings
                         } label: {
-                            VaporGlyphIcon(glyph: .sliders, size: 12.5)
+                            VaporGlyphIcon(glyph: .sliders, size: 15.5)
                         }
                         .buttonStyle(VaporToolButtonStyle())
                         .help("Settings")
@@ -291,7 +296,7 @@ struct PoolView: View {
                     .layoutPriority(1)
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 24)
+                .frame(height: 28)
             }
             .padding(.horizontal, VaporTheme.horizontalMargin)
             .padding(.top, 10)
@@ -439,7 +444,6 @@ struct PoolView: View {
     private var homeContent: some View {
         let accounts = store.state.accounts
         let readyCount = accounts.filter { $0.readiness.isReady }.count
-        let lastAccountId = accounts.last?.id
         let blockedCount = store.state.tasks.filter { $0.state == .waiting || $0.state == .failed }.count
         let workingCount = store.state.tasks.filter { $0.state == .working || $0.state == .launching }.count
 
@@ -491,11 +495,19 @@ struct PoolView: View {
                     VStack(spacing: 0) {
                         ForEach(accounts) { account in
                             accountRow(account)
-                            if account.id != lastAccountId {
-                                VaporHairline(subtle: true)
-                                    .padding(.leading, 25)
-                            }
+                            VaporHairline(subtle: true)
+                                .padding(.leading, 25)
                         }
+                        InlineAddAccountSection(store: store, isExpanded: $store.isInlineAddExpanded)
+                            .background(
+                                GeometryReader { geo in
+                                    Color.clear
+                                        .preference(
+                                            key: InlineAddOffsetKey.self,
+                                            value: geo.frame(in: .named("vaporHomeScroll")).minY
+                                        )
+                                }
+                            )
                     }
                     .padding(.horizontal, VaporTheme.horizontalMargin)
                 }
@@ -532,6 +544,11 @@ struct PoolView: View {
                     activeWorkOffsetY = offset
                 }
             }
+            .onPreferenceChange(InlineAddOffsetKey.self) { offset in
+                if offset > 0 && abs(offset - inlineAddOffsetY) > 0.5 {
+                    inlineAddOffsetY = offset
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -540,13 +557,15 @@ struct PoolView: View {
 
     private func accountRow(_ account: AccountRecord) -> some View {
         let hasUsage = account.usage?.fiveHour != nil || account.usage?.weekly != nil
+        let cleanTitle = AccountDisplayFormatter.cleanLabel(account.label)
+        let isSystemSource = AccountDisplayFormatter.isSystemLogin(account.label)
 
         return VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .center, spacing: 7) {
                 VaporProviderBadge(provider: account.provider, compact: true)
 
                 HStack(spacing: 6) {
-                    Text(account.label)
+                    Text(cleanTitle)
                         .font(VaporFont.regular(12))
                         .foregroundStyle(VaporTheme.ink)
                         .lineLimit(1)
@@ -574,16 +593,16 @@ struct PoolView: View {
                         Task { await store.probeNow() }
                     }
                     .buttonStyle(.plain)
-                    .font(VaporFont.regular(10.5))
-                    .foregroundStyle(VaporTheme.inkSubtle)
+                    .font(VaporFont.regular(11))
+                    .foregroundStyle(VaporTheme.inkMuted)
                     .disabled(store.isBusy)
                 }
 
                 VaporMenuTrigger(
                     id: "account.\(account.id)",
                     coordinator: overlayCoordinator,
-                    minWidth: 144,
-                    maxWidth: 176,
+                    minWidth: 184,
+                    maxWidth: 280,
                     alignment: .trailing,
                     accessibilityId: "vapor.account.menu.\(account.id)",
                     items: {
@@ -592,28 +611,29 @@ struct PoolView: View {
                             menuItems.append(
                                 VaporMenuItem(
                                     id: "signin-reset.\(account.id)",
-                                    title: "Sign In for Reset...",
+                                    title: "Connect Reset Browser",
                                     glyph: .key,
                                     action: { store.launchClaudeResetLogin(accountId: account.id) }
                                 )
                             )
                         }
-                        let holdItem: VaporMenuItem = account.readiness.isHeld
+                        let pauseItem: VaporMenuItem = account.readiness.isHeld
                             ? VaporMenuItem(
                                 id: "unhold.\(account.id)",
-                                title: "Unhold",
+                                title: "Resume Routing",
                                 glyph: .play,
                                 action: { Task { await store.unholdAccount(id: account.id) } }
                             )
                             : VaporMenuItem(
                                 id: "hold.\(account.id)",
-                                title: "Hold",
+                                title: "Pause Routing",
                                 glyph: .pause,
                                 action: { Task { await store.holdAccount(id: account.id) } }
                             )
                         let removeItem = VaporMenuItem(
                             id: "remove.\(account.id)",
-                            title: "Remove",
+                            title: "Remove Account",
+                            subtitle: isSystemSource ? "CLI" : nil,
                             glyph: .trash,
                             isDestructive: true,
                             isDividerBefore: true,
@@ -625,19 +645,19 @@ struct PoolView: View {
                                 }
                             }
                         )
-                        menuItems.append(holdItem)
+                        menuItems.append(pauseItem)
                         menuItems.append(removeItem)
                         return menuItems
                     }
                 ) { isOpen, isHovered in
-                    VaporGlyphIcon(glyph: .ellipsis, size: 12)
-                        .foregroundStyle(isOpen || isHovered ? VaporTheme.ink : VaporTheme.inkSubtle)
-                        .frame(width: 20, height: 20)
+                    VaporGlyphIcon(glyph: .ellipsis, size: 15.5)
+                        .foregroundStyle(isOpen || isHovered ? VaporTheme.ink : VaporTheme.inkMuted)
+                        .frame(width: 26, height: 26)
                         .background(
-                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                .fill(isOpen ? VaporTheme.tabActiveBg : (isHovered ? VaporTheme.hoverFill : Color.clear))
+                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                .fill(isOpen ? VaporTheme.tabActiveBg : (isHovered ? VaporTheme.rowHover : Color.clear))
                         )
-                        .contentShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
                 }
                 .fixedSize()
             }
@@ -697,7 +717,7 @@ struct PoolView: View {
                 }
                 return "limited"
             case .held:
-                return "held"
+                return "paused"
             case .signedOut:
                 return "signed out"
             case .unknown:
@@ -922,22 +942,26 @@ struct PoolView: View {
 
     private var emptyPoolView: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Import existing local CLI logins or sign in to a new isolated profile.")
-                .font(VaporFont.regular(12.5))
-                .foregroundStyle(VaporTheme.inkMuted)
-                .fixedSize(horizontal: false, vertical: true)
+            if !store.isInlineAddExpanded {
+                Text("Sync existing CLI logins on this Mac or add a new isolated account.")
+                    .font(VaporFont.regular(12))
+                    .foregroundStyle(VaporTheme.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: 8) {
-                Button("Import Local Accounts") {
-                    Task { await store.importLocalAccounts() }
-                }
-                .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
-                .disabled(store.isBusy)
+                HStack(spacing: 8) {
+                    Button("Sync Local Logins") {
+                        Task { await store.importLocalAccounts() }
+                    }
+                    .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
+                    .disabled(store.isBusy)
 
-                Button("Add Account") {
-                    store.page = .addAccount
+                    Button("Add Account") {
+                        store.isInlineAddExpanded = true
+                    }
+                    .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
                 }
-                .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+            } else {
+                InlineAddAccountSection(store: store, isExpanded: $store.isInlineAddExpanded)
             }
         }
         .padding(.vertical, 6)
@@ -1114,6 +1138,16 @@ private struct CappedWidthLayout: Layout {
 }
 
 private struct ActiveWorkOffsetKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 {
+            value = next
+        }
+    }
+}
+
+private struct InlineAddOffsetKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         let next = nextValue()

@@ -28,10 +28,12 @@
       "start": "Same offscreen mac-native runner. Inspects fresh-install no-vapord onboarding and connected empty-pool account import/add flows.",
       "steps": [
         {"action": "Launch Vapor on a Mac without vapord installed.", "expect": "Home offers a 1-click Install in Terminal button, Copy, and Recheck without dead-end text.", "image": "10-onboarding-no-daemon.png"},
-        {"action": "Connect to a fresh vapord with zero accounts.", "expect": "Home presents Import Local Accounts and Add Account right below the composer.", "image": "11-onboarding-empty-pool.png"}
+        {"action": "Connect to a fresh vapord with zero accounts.", "expect": "Home presents Sync Local Logins and Add Account right below the composer.", "image": "11-onboarding-empty-pool.png"},
+        {"action": "Expand the inline Add account flow at the bottom of Accounts.", "expect": "A clean 2-step guided card appears inline with Claude/Codex toggle, optional nickname, and 1-click Sign In without navigating away.", "image": "15-inline-add-account-open.png"},
+        {"action": "Open an account row overflow menu.", "expect": "Connect Reset Browser, Pause Routing, and Remove Account appear at full width with zero text truncation.", "image": "14-account-menu-open.png"}
       ],
       "run": ["bash", "scripts/replay-home.sh"],
-      "sources": ["Sources/VaporApp/PoolView.swift", "Sources/VaporApp/PoolStore.swift", "Sources/VaporApp/SnapshotRenderer.swift"]
+      "sources": ["Sources/VaporApp/PoolView.swift", "Sources/VaporApp/InlineAddAccountSection.swift", "Sources/VaporApp/PoolStore.swift", "Sources/VaporApp/SnapshotRenderer.swift"]
     },
     "recovery-actionable-errors": {
       "title": "Actionable inline recovery for Claim Reset sign-in and remote daemon failures",

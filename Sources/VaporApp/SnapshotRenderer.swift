@@ -175,6 +175,45 @@ enum SnapshotRenderer {
                 store.state.connection = .disconnected
                 return AnyView(makeRoot(store: store))
             }),
+            ("14-account-menu-open.png", {
+                let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: [], browserTabs: [])
+                let coordinator = VaporOverlayCoordinator()
+                coordinator.open(
+                    id: "account.claude:work",
+                    anchorRect: CGRect(x: 358, y: 112, width: 26, height: 26),
+                    minWidth: 184,
+                    maxWidth: 280,
+                    alignment: .trailing,
+                    items: [
+                        VaporMenuItem(
+                            id: "signin-reset.claude:work",
+                            title: "Connect Reset Browser",
+                            glyph: .key,
+                            action: {}
+                        ),
+                        VaporMenuItem(
+                            id: "hold.claude:work",
+                            title: "Pause Routing",
+                            glyph: .pause,
+                            action: {}
+                        ),
+                        VaporMenuItem(
+                            id: "remove.claude:work",
+                            title: "Remove Account",
+                            glyph: .trash,
+                            isDestructive: true,
+                            isDividerBefore: true,
+                            action: {}
+                        ),
+                    ]
+                )
+                return AnyView(makeRoot(store: store, overlayCoordinator: coordinator))
+            }),
+            ("15-inline-add-account-open.png", {
+                let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: [], browserTabs: [])
+                store.isInlineAddExpanded = true
+                return AnyView(makeRoot(store: store))
+            }),
         ]
 
         var writtenPaths: [String] = []
@@ -274,6 +313,7 @@ enum SnapshotRenderer {
         browserTabs: [BrowserTab]? = nil
     ) -> PoolStore {
         let store = PoolStore()
+        store.daemonURLString = DaemonEndpoint.defaultLocal.rawString
         store.nowSecs = nowSecs
         store.page = page
         store.selectedTab = tab

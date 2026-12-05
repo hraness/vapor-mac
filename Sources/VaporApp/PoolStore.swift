@@ -53,6 +53,7 @@ final class PoolStore {
     var selectedProject: String?
     var selectedProvider: ProviderKind = .claude
     var shouldFocusPrompt = false
+    var isInlineAddExpanded = false
     var nowSecs: UInt64 = UInt64(Date().timeIntervalSince1970)
     var isBusy = false
     var errorMessage: String? {

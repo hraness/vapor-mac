@@ -183,10 +183,10 @@ enum VaporTheme {
 
     /// Primary ink (`#f2f2f0`)
     static let ink = paperWhite
-    /// Calm secondary ink (`#f2f2f0` @ 58%)
-    static let inkMuted = paperWhite.opacity(0.58)
-    /// Placeholder / micro-label ink (`#f2f2f0` @ 36%)
-    static let inkSubtle = paperWhite.opacity(0.36)
+    /// Calm secondary ink (`#f2f2f0` @ 66%)
+    static let inkMuted = paperWhite.opacity(0.66)
+    /// Placeholder / micro-label ink (`#f2f2f0` @ 40%)
+    static let inkSubtle = paperWhite.opacity(0.40)
 
     // MARK: - Semantic & Provider Accents (100% vapor.town vapor.css)
 
@@ -477,7 +477,7 @@ struct VaporKeycapGroup: View {
     }
 }
 
-// MARK: - Tool Icon Button (`22×22pt`, `5pt` continuous radius, OpenMonoNerd glyphs)
+// MARK: - Tool Icon Button (`28×28pt`, `6pt` continuous radius, OpenMonoNerd glyphs)
 
 struct VaporToolButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -492,12 +492,12 @@ struct VaporToolButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .foregroundStyle(foregroundColor)
-                .frame(width: 22, height: 22)
+                .frame(width: 28, height: 28)
                 .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(backgroundColor)
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .onHover { hovering in
                     isHovered = hovering
                 }

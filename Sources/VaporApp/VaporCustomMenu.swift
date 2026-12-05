@@ -45,8 +45,8 @@ final class VaporOverlayCoordinator {
     func toggle(
         id: String,
         anchorRect: CGRect,
-        minWidth: CGFloat = 148,
-        maxWidth: CGFloat = 236,
+        minWidth: CGFloat = 156,
+        maxWidth: CGFloat = 280,
         alignment: HorizontalAlignment = .leading,
         items: [VaporMenuItem]
     ) {
@@ -67,8 +67,8 @@ final class VaporOverlayCoordinator {
     func open(
         id: String,
         anchorRect: CGRect,
-        minWidth: CGFloat = 148,
-        maxWidth: CGFloat = 236,
+        minWidth: CGFloat = 156,
+        maxWidth: CGFloat = 280,
         alignment: HorizontalAlignment = .leading,
         items: [VaporMenuItem]
     ) {
@@ -153,8 +153,8 @@ private struct VaporFramePreferenceKey: PreferenceKey {
 struct VaporMenuTrigger<Label: View>: View {
     let id: String
     let coordinator: VaporOverlayCoordinator
-    var minWidth: CGFloat = 148
-    var maxWidth: CGFloat = 236
+    var minWidth: CGFloat = 156
+    var maxWidth: CGFloat = 280
     var alignment: HorizontalAlignment = .leading
     var accessibilityId: String? = nil
     let items: () -> [VaporMenuItem]
@@ -314,7 +314,7 @@ private struct VaporContextMenuModifier: ViewModifier {
 struct VaporMenuOverlayHost: View {
     let coordinator: VaporOverlayCoordinator
 
-    private static let rowHeight: CGFloat = 26
+    private static let rowHeight: CGFloat = 28
     private static let dividerHeight: CGFloat = 9
     private static let verticalPadding: CGFloat = 4
     private static let maxMenuHeight: CGFloat = 236
@@ -364,11 +364,21 @@ struct VaporMenuOverlayHost: View {
     }
 
     private func computeLayout(for menu: VaporMenuPresentation, in containerSize: CGSize) -> MenuLayout {
-        let longestChars = menu.items.map { item -> Int in
-            item.title.count + (item.subtitle.map { $0.count + 3 } ?? 0)
-        }.max() ?? 8
-        let estimatedWidth = CGFloat(longestChars) * 7.6 + 56
-        let width = min(max(menu.minWidth, estimatedWidth), min(menu.maxWidth, containerSize.width - Self.edgeInset * 2))
+        let measureFont = NSFont(name: VaporFonts.regularPostScriptName, size: 12)
+            ?? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let widestRowPx = menu.items.map { item -> CGFloat in
+            let titleWidth = (item.title as NSString).size(withAttributes: [.font: measureFont]).width
+            let subWidth: CGFloat = item.subtitle.map {
+                ($0 as NSString).size(withAttributes: [.font: measureFont]).width + 18
+            } ?? 0
+            let leadingWidth: CGFloat = (item.dotColor != nil || item.glyph != nil) ? 22 : 0
+            let trailingCheckWidth: CGFloat = item.isSelected ? 22 : 6
+            return ceil(titleWidth + subWidth + leadingWidth + trailingCheckWidth + 28)
+        }.max() ?? 140
+        let width = min(
+            max(menu.minWidth, widestRowPx),
+            min(menu.maxWidth, containerSize.width - Self.edgeInset * 2)
+        )
 
         let dividerCount = menu.items.filter(\.isDividerBefore).count
         let contentHeight = CGFloat(menu.items.count) * Self.rowHeight
@@ -485,44 +495,44 @@ private struct VaporMenuRow: View {
 
     var body: some View {
         Button(action: onSelect) {
-            HStack(spacing: 7) {
+            HStack(spacing: 8) {
                 if let dotColor = item.dotColor {
                     Circle()
                         .fill(dotColor)
-                        .frame(width: 5.5, height: 5.5)
+                        .frame(width: 6, height: 6)
                 } else if let glyph = item.glyph {
-                    VaporGlyphIcon(glyph: glyph, size: 12)
+                    VaporGlyphIcon(glyph: glyph, size: 14)
                         .foregroundStyle(iconColor)
-                        .frame(width: 13, alignment: .center)
+                        .frame(width: 15, alignment: .center)
                 }
 
                 Text(item.title)
-                    .font(VaporFont.regular(11.5))
+                    .font(VaporFont.regular(12))
                     .foregroundStyle(titleColor)
                     .lineLimit(1)
-                    .truncationMode(.tail)
+                    .fixedSize(horizontal: true, vertical: false)
 
                 if let subtitle = item.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(VaporFont.regular(10))
-                        .foregroundStyle(VaporTheme.ok)
-                        .padding(.horizontal, 4.5)
+                        .foregroundStyle(VaporTheme.inkMuted)
+                        .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .background(
                             RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                .fill(VaporTheme.ok.opacity(0.14))
+                                .fill(VaporTheme.fieldBg)
                         )
                 }
 
                 Spacer(minLength: 6)
 
                 if item.isSelected {
-                    VaporGlyphIcon(glyph: .check, size: 11.5)
+                    VaporGlyphIcon(glyph: .check, size: 13)
                         .foregroundStyle(VaporTheme.ink)
                 }
             }
-            .padding(.horizontal, 8)
-            .frame(height: 26)
+            .padding(.horizontal, 9)
+            .frame(height: 28)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
