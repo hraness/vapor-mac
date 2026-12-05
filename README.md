@@ -29,7 +29,7 @@
 </p>
 
 <p align="center">
-  <img alt="The Vapor menu: a task typed into the prompt, project and agent pickers, and four subscriptions with 5-hour and weekly usage bars. One Claude account is at its limit and one Codex account has a Claim Reset button." src="docs/images/dispatch.png" width="396" />
+  <img alt="The Vapor menu: a task typed into the prompt, project and agent pickers, one session under Needs you asking for a permission, three under Working, and four subscriptions with 5-hour and weekly usage meters. One Claude account is at its limit and one Codex account has a Claim Reset button." src="docs/images/dispatch.png" width="396" />
 </p>
 
 Free, signed, notarized, and it updates itself. Apple silicon, macOS 14 or later. The screenshots on this page are made by the app's own views with sample data.
@@ -50,13 +50,13 @@ Then open Vapor. The first time, the menu says the local service is offline: pre
 
 <table>
   <tr>
-    <td width="33%"><img alt="The Home tab: a summary reading 1 blocked, 3 working, one account's usage bars, then tasks grouped under Blocked and Working, each with its model, project and window." src="docs/images/tasks.png" /></td>
-    <td width="33%"><img alt="Four accounts with 5-hour and weekly usage bars and reset times." src="docs/images/accounts.png" /></td>
+    <td width="33%"><img alt="The Home tab: one session under Needs you with the permission it is asking for, three under Working, each with its project and model, then the account list." src="docs/images/tasks.png" /></td>
+    <td width="33%"><img alt="Four accounts, one line each, with 5-hour and weekly usage meters, and one browser tab below." src="docs/images/accounts.png" /></td>
     <td width="33%"><img alt="The Activity tab: a limit hit, a switch to the next account, an available reset, sessions starting and ending." src="docs/images/activity.png" /></td>
   </tr>
   <tr>
-    <td><strong>Send a task.</strong> Type a prompt, choose a project or leave it on Auto, choose Claude or Codex, press <code>⌘↩</code>. Each task gets its own pane in <a href="https://www.superlogical.com/rex">Rex</a>, a terminal other programs can drive. Tasks waiting on you are listed first; click one to jump to its pane. Sessions you start yourself with <code>vapor claude</code> are listed too.</td>
-    <td><strong>Watch every subscription.</strong> One row per account: 5-hour and weekly usage, the time until each resets, and the sessions running on it. The numbers come from Claude Code, Codex and Antigravity themselves.</td>
+    <td><strong>Send a task.</strong> Type a prompt, choose a project or leave it on Auto, choose Claude or Codex, press <code>⌘↩</code>. Paste or drop files and images to send them along. Each task gets its own pane in <a href="https://www.superlogical.com/rex">Rex</a>, a terminal other programs can drive. A session that needs a permission, an answer or a sign-in is listed first under <em>Needs you</em>, with what it is asking; click it to jump to its pane. Sessions you start yourself with <code>vapor claude</code> are listed too.</td>
+    <td><strong>Watch every subscription.</strong> One line per account: 5-hour and weekly usage, when a spent one comes back, and the sessions running on it. The numbers come from Claude Code, Codex and Antigravity themselves.</td>
     <td><strong>See what happened.</strong> Activity lists limits, switches between accounts, resets and sessions. Notifications are off until you turn them on, and repeats are held back.</td>
   </tr>
   <tr>
@@ -74,9 +74,10 @@ Then open Vapor. The first time, the menu says the local service is offline: pre
 Also in the menu:
 
 - **`⌘⇧V` from any app** opens and closes it. No Accessibility permission is needed.
-- **A menu bar icon** that shows whether the local service is reachable and whether an account needs attention.
+- **A count in the menu bar** of sessions waiting on you, and nothing when none are. The icon also shows whether the local service is reachable.
 - **Settings**: launch at login, notifications, update check, a button that copies a diagnostics report, and an endpoint field for pointing the menu at a Vapor service on another machine.
-- **`@project`** at the start of a prompt names the project inline.
+- **`@project`** at the start of a prompt names the project inline. The project picker has a search field and lists projects open in Rex first.
+- **A prompt that grows** to ten lines. Return makes a new line; `⌘↩` sends.
 
 ## What you need
 

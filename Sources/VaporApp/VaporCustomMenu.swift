@@ -428,7 +428,9 @@ struct VaporMenuOverlayHost: View {
             } ?? 0
             let leadingWidth: CGFloat = (item.providerIcon != nil || item.dotColor != nil || item.glyph != nil) ? 24 : 0
             let trailingCheckWidth: CGFloat = item.isSelected ? 22 : 6
-            return ceil(titleWidth + subWidth + detailWidth + leadingWidth + trailingCheckWidth + 28)
+            // 8 list inset + 18 row padding + 8 gap before the spacer, so the widest title is
+            // never cut in the middle (the spacer's own 6 is in trailingCheckWidth).
+            return ceil(titleWidth + subWidth + detailWidth + leadingWidth + trailingCheckWidth + 34)
         }.max() ?? 140
         let widthLimit = min(menu.maxWidth, containerSize.width - Self.edgeInset * 2)
         // A searchable menu keeps one width so it does not jump as matches change.

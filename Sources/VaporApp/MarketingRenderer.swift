@@ -269,11 +269,16 @@ enum MarketingRenderer {
                 sessionId: "sess-102",
                 pid: 4903,
                 state: .waiting,
-                headline: "Waiting for approval to run the migration",
+                headline: "Allow Bash: npm run migrate",
                 createdAtSecs: nowSecs - 480,
                 updatedAtSecs: nowSecs - 30,
                 tier: .frontier,
-                model: "gpt-5.3-codex"
+                model: "gpt-5.3-codex",
+                attention: TaskAttention(
+                    kind: .permission,
+                    message: "Allow Bash: npm run migrate",
+                    sinceSecs: nowSecs - 30
+                )
             ),
             TaskRecord(
                 id: "task-042",
