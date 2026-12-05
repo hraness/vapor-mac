@@ -45,6 +45,20 @@ public struct DiagnosticsSnapshot: Codable, Equatable, Sendable {
     public let totalTaskCount: Int
     public let browserSummary: String
     public let errorMessage: String?
+    public let daemonVersion: String?
+    public let bundlePath: String?
+    public let isTranslocatedOrDMG: Bool?
+    public let currentPage: String?
+    public let selectedTab: String?
+    public let isPopoverOpen: Bool?
+    public let isBusy: Bool?
+    public let localDaemonPath: String?
+    public let localBrowserPath: String?
+    public let localClaudeResetPath: String?
+    public let claudeResetManifestStatus: String?
+    public let browserManifestStatus: String?
+    public let activeNoticeTone: String?
+    public let activeNoticeActions: [String]?
     public let recentEvents: [FlightEvent]
 
     public init(
@@ -60,6 +74,20 @@ public struct DiagnosticsSnapshot: Codable, Equatable, Sendable {
         totalTaskCount: Int,
         browserSummary: String,
         errorMessage: String?,
+        daemonVersion: String? = nil,
+        bundlePath: String? = nil,
+        isTranslocatedOrDMG: Bool? = nil,
+        currentPage: String? = nil,
+        selectedTab: String? = nil,
+        isPopoverOpen: Bool? = nil,
+        isBusy: Bool? = nil,
+        localDaemonPath: String? = nil,
+        localBrowserPath: String? = nil,
+        localClaudeResetPath: String? = nil,
+        claudeResetManifestStatus: String? = nil,
+        browserManifestStatus: String? = nil,
+        activeNoticeTone: String? = nil,
+        activeNoticeActions: [String]? = nil,
         recentEvents: [FlightEvent]
     ) {
         self.version = version
@@ -74,6 +102,20 @@ public struct DiagnosticsSnapshot: Codable, Equatable, Sendable {
         self.totalTaskCount = totalTaskCount
         self.browserSummary = browserSummary
         self.errorMessage = errorMessage
+        self.daemonVersion = daemonVersion
+        self.bundlePath = bundlePath
+        self.isTranslocatedOrDMG = isTranslocatedOrDMG
+        self.currentPage = currentPage
+        self.selectedTab = selectedTab
+        self.isPopoverOpen = isPopoverOpen
+        self.isBusy = isBusy
+        self.localDaemonPath = localDaemonPath
+        self.localBrowserPath = localBrowserPath
+        self.localClaudeResetPath = localClaudeResetPath
+        self.claudeResetManifestStatus = claudeResetManifestStatus
+        self.browserManifestStatus = browserManifestStatus
+        self.activeNoticeTone = activeNoticeTone
+        self.activeNoticeActions = activeNoticeActions
         self.recentEvents = recentEvents
     }
 

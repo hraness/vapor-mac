@@ -14,6 +14,32 @@ enum MainTab: String, CaseIterable, Equatable {
     case activity
 }
 
+enum VaporNoticeTone: String, Equatable {
+    case error
+    case warning
+    case info
+    case success
+}
+
+struct VaporNoticeAction: Identifiable {
+    let id: String
+    let label: String
+    let perform: @MainActor () -> Void
+
+    init(id: String? = nil, label: String, perform: @escaping @MainActor () -> Void) {
+        self.id = id ?? label
+        self.label = label
+        self.perform = perform
+    }
+}
+
+struct VaporNotice {
+    let tone: VaporNoticeTone
+    let message: String
+    var primaryAction: VaporNoticeAction? = nil
+    var secondaryAction: VaporNoticeAction? = nil
+}
+
 @MainActor
 @Observable
 final class PoolStore {
@@ -36,9 +62,21 @@ final class PoolStore {
     var shouldFocusPrompt = false
     var nowSecs: UInt64 = UInt64(Date().timeIntervalSince1970)
     var isBusy = false
-    var errorMessage: String?
+    var errorMessage: String? {
+        didSet {
+            if let errorMessage, !errorMessage.isEmpty {
+                if notice?.message != errorMessage {
+                    notice = VaporNotice(tone: .error, message: errorMessage)
+                }
+            } else if notice?.tone == .error {
+                notice = nil
+            }
+        }
+    }
+    var notice: VaporNotice?
     var lastImportedCount: Int?
     var localDaemonPath: String?
+    var localBrowserPath: String?
     var localClaudeResetPath: String?
     var daemonVersion: String?
     var browserStatus: BrowserStatus = .notInstalled
@@ -241,6 +279,10 @@ final class PoolStore {
             try TerminalLauncher.launchScript(LocalBrowserDiscovery.installScript(), prefix: "vapor-browser-install")
         }
         self.localDaemonPath = LocalDaemonDiscovery.findExecutable(homeDirectory: homeDir)
+        self.localBrowserPath = LocalBrowserDiscovery.findExecutable(
+            homeDir: homeDir,
+            bundlePath: Bundle.main.bundlePath
+        )
         self.localClaudeResetPath = LocalPluginDiscovery.findClaudeResetExecutable(
             homeDir: homeDir,
             bundlePath: Bundle.main.bundlePath
@@ -280,6 +322,16 @@ final class PoolStore {
             browserSummary = "running v\(version) (\(tabs.count) tabs, \(profiles.count) profiles)"
         }
 
+        let homeDir = NSHomeDirectory()
+        let bundlePath = Bundle.main.bundlePath
+        let claudeResetHealth = LocalPluginDiscovery.inspectManifest(
+            atPath: LocalPluginDiscovery.claudeResetManifestPath(homeDir: homeDir)
+        )
+        let browserManifestHealth = LocalPluginDiscovery.inspectManifest(
+            atPath: LocalPluginDiscovery.browserManifestPath(homeDir: homeDir)
+        )
+        let noticeActions = [notice?.primaryAction?.label, notice?.secondaryAction?.label].compactMap { $0 }
+
         return DiagnosticsSnapshot(
             capturedAtSecs: UInt64(Date().timeIntervalSince1970),
             daemonURL: connectionMode.displayURLString,
@@ -290,7 +342,21 @@ final class PoolStore {
             activeTaskCount: state.tasks.filter { $0.state.isActive }.count,
             totalTaskCount: state.tasks.count,
             browserSummary: browserSummary,
-            errorMessage: errorMessage,
+            errorMessage: errorMessage ?? notice?.message,
+            daemonVersion: daemonVersion,
+            bundlePath: bundlePath,
+            isTranslocatedOrDMG: LocalDaemonDiscovery.isTranslocatedOrDMG(bundlePath: bundlePath),
+            currentPage: String(describing: page),
+            selectedTab: selectedTab.rawValue,
+            isPopoverOpen: isPopoverOpen,
+            isBusy: isBusy,
+            localDaemonPath: localDaemonPath,
+            localBrowserPath: localBrowserPath,
+            localClaudeResetPath: localClaudeResetPath,
+            claudeResetManifestStatus: claudeResetHealth.summaryLabel,
+            browserManifestStatus: browserManifestHealth.summaryLabel,
+            activeNoticeTone: notice?.tone.rawValue,
+            activeNoticeActions: noticeActions.isEmpty ? nil : noticeActions,
             recentEvents: recorder.recent(limit: FlightRecorder.defaultMaxEvents)
         )
     }
@@ -329,8 +395,24 @@ final class PoolStore {
         }
     }
 
-    func reconnect() {
+    func showNotice(_ newNotice: VaporNotice) {
+        notice = newNotice
+        if newNotice.tone == .error {
+            errorMessage = newNotice.message
+        } else {
+            errorMessage = nil
+        }
+    }
+
+    func dismissNotice() {
+        notice = nil
         errorMessage = nil
+    }
+
+    func reconnect(preservingNotice: Bool = false) {
+        if !preservingNotice {
+            dismissNotice()
+        }
         refreshLocalDaemonPath()
         wsLoopTask?.cancel()
         activeSocket?.cancel(with: .goingAway, reason: nil)
@@ -859,53 +941,81 @@ final class PoolStore {
         guard connectionMode.isLocalLoopback else { return false }
         if let localResetActions { return localResetActions.configure(restartDaemonIfInstalled) }
         let homeDir = NSHomeDirectory()
-        localClaudeResetPath = LocalPluginDiscovery.findClaudeResetExecutable(
-            homeDir: homeDir,
-            bundlePath: Bundle.main.bundlePath
-        )
-        guard let executablePath = localClaudeResetPath else { return false }
+        let bundlePath = Bundle.main.bundlePath
+        localBrowserPath = LocalBrowserDiscovery.findExecutable(homeDir: homeDir, bundlePath: bundlePath)
+        localClaudeResetPath = LocalPluginDiscovery.findClaudeResetExecutable(homeDir: homeDir, bundlePath: bundlePath)
 
-        let manifestPath = LocalPluginDiscovery.claudeResetManifestPath(homeDir: homeDir)
-        let fm = FileManager.default
-        let alreadyConfigured = fm.fileExists(atPath: manifestPath)
-        guard !alreadyConfigured else { return false }
-
-        do {
-            let manifestURL = URL(fileURLWithPath: manifestPath)
-            try fm.createDirectory(
-                at: manifestURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            let manifest = LocalPluginDiscovery.renderClaudeResetManifest(executablePath: executablePath)
-            try manifest.write(to: manifestURL, atomically: true, encoding: .utf8)
-
-            // Best-effort CLI symlink in ~/.local/bin so CLI users also get vapor-plugin-claude-reset.
-            let localBinDir = URL(fileURLWithPath: "\(homeDir)/.local/bin", isDirectory: true)
-            try? fm.createDirectory(at: localBinDir, withIntermediateDirectories: true)
-            let symlinkPath = localBinDir.appendingPathComponent("vapor-plugin-claude-reset").path
-            if !fm.fileExists(atPath: symlinkPath) {
-                try? fm.createSymbolicLink(atPath: symlinkPath, withDestinationPath: executablePath)
-            }
-
-            recorder.record(
-                level: .info,
-                event: "plugin_auto_configured",
-                detail: "claude-reset -> \(executablePath)"
-            )
-            if restartDaemonIfInstalled {
-                Task.detached {
-                    _ = Self.restartLocalVaporDaemon()
-                }
-            }
-            return true
-        } catch {
-            recorder.record(
-                level: .error,
-                event: "plugin_auto_config_failed",
-                detail: error.localizedDescription
-            )
+        // Never persist ephemeral DMG or AppTranslocation paths into ~/.config/vapor/plugins or ~/.local/bin.
+        if LocalDaemonDiscovery.isTranslocatedOrDMG(bundlePath: bundlePath) {
+            recorder.record(level: .warn, event: "plugin_auto_config_skipped", detail: "translocated_or_dmg")
             return false
         }
+
+        let fm = FileManager.default
+        let localBinDir = URL(fileURLWithPath: "\(homeDir)/.local/bin", isDirectory: true)
+        var changedAny = false
+
+        if let claudeResetExec = localClaudeResetPath {
+            let manifestPath = LocalPluginDiscovery.claudeResetManifestPath(homeDir: homeDir)
+            let health = LocalPluginDiscovery.inspectManifest(atPath: manifestPath)
+            if health.needsRepair {
+                do {
+                    let manifestURL = URL(fileURLWithPath: manifestPath)
+                    try fm.createDirectory(at: manifestURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    let manifest = LocalPluginDiscovery.renderClaudeResetManifest(executablePath: claudeResetExec)
+                    try manifest.write(to: manifestURL, atomically: true, encoding: .utf8)
+
+                    try? fm.createDirectory(at: localBinDir, withIntermediateDirectories: true)
+                    let symlinkPath = localBinDir.appendingPathComponent("vapor-plugin-claude-reset").path
+                    try? fm.removeItem(atPath: symlinkPath)
+                    try? fm.createSymbolicLink(atPath: symlinkPath, withDestinationPath: claudeResetExec)
+
+                    recorder.record(
+                        level: .info,
+                        event: "plugin_auto_configured",
+                        detail: "claude-reset (\(health.summaryLabel)) -> \(claudeResetExec)"
+                    )
+                    changedAny = true
+                } catch {
+                    recorder.record(level: .error, event: "plugin_auto_config_failed", detail: "claude-reset: \(error.localizedDescription)")
+                }
+            }
+        }
+
+        if let browserExec = localBrowserPath {
+            let manifestPath = LocalPluginDiscovery.browserManifestPath(homeDir: homeDir)
+            let health = LocalPluginDiscovery.inspectManifest(atPath: manifestPath)
+            if health.needsRepair {
+                do {
+                    let manifestURL = URL(fileURLWithPath: manifestPath)
+                    try fm.createDirectory(at: manifestURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    let manifest = LocalPluginDiscovery.renderBrowserManifest(executablePath: browserExec)
+                    try manifest.write(to: manifestURL, atomically: true, encoding: .utf8)
+
+                    try? fm.createDirectory(at: localBinDir, withIntermediateDirectories: true)
+                    let symlinkPath = localBinDir.appendingPathComponent("vapor-browser").path
+                    if !fm.fileExists(atPath: symlinkPath) {
+                        try? fm.createSymbolicLink(atPath: symlinkPath, withDestinationPath: browserExec)
+                    }
+
+                    recorder.record(
+                        level: .info,
+                        event: "plugin_auto_configured",
+                        detail: "browser (\(health.summaryLabel)) -> \(browserExec)"
+                    )
+                    changedAny = true
+                } catch {
+                    recorder.record(level: .error, event: "plugin_auto_config_failed", detail: "browser: \(error.localizedDescription)")
+                }
+            }
+        }
+
+        if changedAny && restartDaemonIfInstalled {
+            Task.detached {
+                _ = Self.restartLocalVaporDaemon()
+            }
+        }
+        return changedAny
     }
 
     func canManageLocalAccount(hostId: String?) -> Bool {
@@ -946,7 +1056,7 @@ final class PoolStore {
         }
     }
 
-    private nonisolated static func restartLocalVaporDaemon() -> Int32 {
+    private nonisolated static func restartLocalVaporDaemon() -> (status: Int32, stderr: String) {
         let uid = getuid()
         return runProcess(
             executable: "/bin/launchctl",
@@ -956,20 +1066,21 @@ final class PoolStore {
 
     private func restartResetDaemon() async -> Int32 {
         if let localResetActions { return await localResetActions.restart() }
-        return await Task.detached { Self.restartLocalVaporDaemon() }.value
+        return await Task.detached { Self.restartLocalVaporDaemon().status }.value
     }
 
     func claimReset(accountId: String, hostId: String? = nil) async {
         let start = Date()
         let targetHostId = hostId ?? state.selectedHostId
         let targetClient = client
-        await performBusyAction(eventName: "claim_reset") {
+        await performBusyAction(eventName: "claim_reset") { [self] in
             var resp = try await targetClient.claimReset(accountId: accountId, hostId: targetHostId)
 
-            // Self-heal: if vapord hasn't loaded our bundled claude-reset plugin yet, configure + kickstart + retry once.
-            if LocalPluginDiscovery.isMissingClaimResetHandler(status: resp.status, reason: resp.reason),
-               self.connectionMode == targetClient.mode,
-               self.canManageLocalAccount(hostId: targetHostId) {
+            // Repair only the daemon that owns this captured local target.
+            if self.connectionMode == targetClient.mode, self.canManageLocalAccount(hostId: targetHostId),
+               (LocalPluginDiscovery.isMissingClaimResetHandler(status: resp.status, reason: resp.reason)
+                || (resp.status == "unavailable" && LocalPluginDiscovery.inspectManifest(
+                    atPath: LocalPluginDiscovery.claudeResetManifestPath(homeDir: NSHomeDirectory())).needsRepair)) {
                 _ = self.ensureBuiltInPluginsConfigured(restartDaemonIfInstalled: false)
                 let status = await self.restartResetDaemon()
                 if status == 0 {
@@ -984,23 +1095,41 @@ final class PoolStore {
             let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
             self.recorder.record(level: .info, event: "claim_reset",
                 detail: "account=\(accountId) status=\(resp.status)", ms: elapsedMs)
-            if !["restored", "submitted"].contains(resp.status) {
-                if LocalPluginDiscovery.needsClaudeResetSignIn(status: resp.status, reason: resp.reason),
-                   self.connectionMode == targetClient.mode, self.canManageLocalAccount(hostId: targetHostId),
-                   self.localClaudeResetPath != nil {
-                    self.launchClaudeResetLogin(accountId: accountId, hostId: targetHostId)
-                    self.errorMessage = "Sign in to Claude in the Vapor Reset window, then click Claim Reset again."
-                } else {
-                    if let rawUrl = resp.claimUrl,
-                       let url = URL(string: rawUrl),
-                       let scheme = url.scheme?.lowercased(),
-                       ["http", "https"].contains(scheme) {
-                        NSWorkspace.shared.open(url)
-                    }
-                    if let reason = resp.reason, !reason.isEmpty {
-                        self.errorMessage = reason
-                    }
+            guard self.connectionMode == targetClient.mode, !Task.isCancelled else { return }
+            let retry = VaporNoticeAction(label: "Retry") { [weak self] in
+                Task { await self?.claimReset(accountId: accountId, hostId: targetHostId) }
+            }
+            if ["restored", "submitted"].contains(resp.status) {
+                self.showNotice(VaporNotice(tone: .success, message: "Reset claimed for \(accountId)."))
+            } else if LocalPluginDiscovery.needsClaudeResetSignIn(status: resp.status, reason: resp.reason),
+                      self.canManageLocalAccount(hostId: targetHostId), self.localClaudeResetPath != nil {
+                self.launchClaudeResetLogin(accountId: accountId, hostId: targetHostId)
+                self.showNotice(VaporNotice(tone: .warning,
+                    message: "Sign in to Claude in the Vapor Reset window, then retry.",
+                    primaryAction: VaporNoticeAction(label: "Open Sign-In") { [weak self] in
+                        self?.launchClaudeResetLogin(accountId: accountId, hostId: targetHostId)
+                    }, secondaryAction: retry))
+            } else if LocalPluginDiscovery.isMissingClaimResetHandler(status: resp.status, reason: resp.reason),
+                      self.canManageLocalAccount(hostId: targetHostId) {
+                self.showNotice(VaporNotice(tone: .warning,
+                    message: "Restart vapord so it loads the built-in Claude Reset plugin.",
+                    primaryAction: VaporNoticeAction(label: "Start Daemon") { [weak self] in
+                        guard let self, self.connectionMode == targetClient.mode,
+                              self.canManageLocalAccount(hostId: targetHostId) else { return }
+                        Task { await self.startLocalDaemon() }
+                    }, secondaryAction: retry))
+            } else {
+                let claimURL = resp.claimUrl.flatMap { raw -> URL? in
+                    guard let url = URL(string: raw), let scheme = url.scheme?.lowercased(),
+                          ["http", "https"].contains(scheme) else { return nil }
+                    return url
                 }
+                self.showNotice(VaporNotice(tone: resp.status == "not_offered" ? .info : .error,
+                    message: resp.reason.flatMap { $0.isEmpty ? nil : $0 }
+                        ?? "Reset could not be claimed (\(resp.status)).",
+                    primaryAction: claimURL.map { url in
+                        VaporNoticeAction(label: "Open Claude Usage") { NSWorkspace.shared.open(url) }
+                    }, secondaryAction: retry))
             }
         }
     }
@@ -1070,11 +1199,40 @@ final class PoolStore {
         }
     }
 
+    func installLocalDaemon() {
+        do {
+            try TerminalLauncher.launchScript(
+                LocalDaemonDiscovery.installScript(),
+                prefix: "vapor-daemon-install"
+            )
+            recorder.record(level: .info, event: "install_local_daemon", detail: "launched_terminal_script")
+        } catch {
+            showNotice(
+                VaporNotice(
+                    tone: .error,
+                    message: error.localizedDescription,
+                    primaryAction: VaporNoticeAction(label: "Copy Command") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(LocalDaemonDiscovery.installCommand, forType: .string)
+                    }
+                )
+            )
+        }
+    }
+
     func startLocalDaemon() async {
         guard endpoint.isLocalLoopback else { return }
         refreshLocalDaemonPath()
         guard let vapordPath = localDaemonPath else {
-            errorMessage = "Local vapord binary not found."
+            showNotice(
+                VaporNotice(
+                    tone: .warning,
+                    message: "Local vapord binary not found.",
+                    primaryAction: VaporNoticeAction(label: "Install in Terminal") { [weak self] in
+                        self?.installLocalDaemon()
+                    }
+                )
+            )
             return
         }
 
@@ -1086,20 +1244,53 @@ final class PoolStore {
             .appendingPathComponent("vapor")
             .path
 
-        let launched: Bool = await Task.detached(priority: .userInitiated) {
+        let result: (ok: Bool, detail: String) = await Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
             if fm.isExecutableFile(atPath: vaporCLI) {
-                if Self.runProcess(executable: vaporCLI, arguments: ["daemon", "start"]) == 0 {
-                    return true
+                let startRes = Self.runProcess(executable: vaporCLI, arguments: ["daemon", "start"])
+                if startRes.status == 0 {
+                    return (true, "daemon start ok")
                 }
-                return Self.runProcess(executable: vaporCLI, arguments: ["daemon", "install"]) == 0
+                let installRes = Self.runProcess(executable: vaporCLI, arguments: ["daemon", "install"])
+                if installRes.status == 0 {
+                    return (true, "daemon install ok")
+                }
+                let detail = !installRes.stderr.isEmpty ? installRes.stderr : startRes.stderr
+                return (false, detail)
             }
-            return false
+            return (false, "vapor CLI not found alongside vapord")
         }.value
 
-        if !launched {
-            errorMessage = "Could not start local vapord. Try `vapor daemon start` in Terminal."
+        recorder.record(
+            level: result.ok ? .info : .error,
+            event: "start_local_daemon",
+            detail: result.detail.isEmpty ? (result.ok ? "ok" : "failed") : result.detail
+        )
+
+        if !result.ok {
+            let summary = result.detail.isEmpty
+                ? "Could not start local vapord."
+                : "Could not start vapord: \(result.detail)"
+            showNotice(
+                VaporNotice(
+                    tone: .error,
+                    message: summary,
+                    primaryAction: VaporNoticeAction(label: "Open in Terminal") { [weak self] in
+                        let script = "#!/bin/zsh -l\ntrap 'rm -f \"$0\"' EXIT\nvapor daemon start || vapor daemon install\n"
+                        try? TerminalLauncher.launchScript(script, prefix: "vapor-daemon-start")
+                        self?.dismissNotice()
+                    },
+                    secondaryAction: VaporNoticeAction(label: "Copy Command") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString("vapor daemon start", forType: .string)
+                    }
+                )
+            )
+            try? await Task.sleep(for: .milliseconds(500))
+            reconnect(preservingNotice: true)
+            return
         }
+
         try? await Task.sleep(for: .milliseconds(500))
         reconnect()
     }
@@ -1260,6 +1451,9 @@ final class PoolStore {
     }
 
     private func startInstalledBrowser(binaryPath: String) async throws {
+        guard !LocalDaemonDiscovery.isTranslocatedOrDMG(bundlePath: Bundle.main.bundlePath) else {
+            throw BrowserActionError.message("Move Vapor.app to /Applications before starting the bundled VaporBrowser.")
+        }
         try await startBrowserService(binaryPath)
         for attempt in 0..<8 {
             try Task.checkCancellation()
@@ -1394,18 +1588,23 @@ final class PoolStore {
         }
     }
 
-    private nonisolated static func runProcess(executable: String, arguments: [String]) -> Int32 {
+    private nonisolated static func runProcess(executable: String, arguments: [String]) -> (status: Int32, stderr: String) {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = arguments
         proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
+        let errPipe = Pipe()
+        proc.standardError = errPipe
         do {
             try proc.run()
+            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
             proc.waitUntilExit()
-            return proc.terminationStatus
+            let errText = String(data: errData, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let firstLine = errText.split(separator: "\n").first.map(String.init) ?? ""
+            return (proc.terminationStatus, firstLine)
         } catch {
-            return -1
+            return (-1, error.localizedDescription)
         }
     }
 

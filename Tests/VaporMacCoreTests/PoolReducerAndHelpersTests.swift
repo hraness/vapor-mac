@@ -643,5 +643,38 @@ final class PoolReducerAndHelpersTests: XCTestCase {
         XCTAssertFalse(LocalPluginDiscovery.isMissingClaimResetHandler(status: "submitted", reason: nil))
         XCTAssertTrue(LocalPluginDiscovery.needsClaudeResetSignIn(status: "not_claimed", reason: "Claude session requires sign-in"))
         XCTAssertFalse(LocalPluginDiscovery.needsClaudeResetSignIn(status: "not_offered", reason: "No reset available"))
+
+        // Manifest health inspection: missing, ok, stale, translocated
+        XCTAssertEqual(
+            LocalPluginDiscovery.inspectManifest(atPath: "/missing/plugin.toml", readContents: { _ in nil }),
+            .missing
+        )
+        let okManifest = LocalPluginDiscovery.renderClaudeResetManifest(executablePath: "/Applications/Vapor.app/Contents/Helpers/VaporClaudeReset.app/Contents/MacOS/vapor-plugin-claude-reset")
+        XCTAssertEqual(
+            LocalPluginDiscovery.inspectManifest(
+                atPath: "/ok/plugin.toml",
+                readContents: { _ in okManifest },
+                isExecutable: { $0.hasPrefix("/Applications/Vapor.app/") }
+            ),
+            .ok(executablePath: "/Applications/Vapor.app/Contents/Helpers/VaporClaudeReset.app/Contents/MacOS/vapor-plugin-claude-reset")
+        )
+        XCTAssertEqual(
+            LocalPluginDiscovery.inspectManifest(
+                atPath: "/stale/plugin.toml",
+                readContents: { _ in okManifest },
+                isExecutable: { _ in false }
+            ),
+            .stale(executablePath: "/Applications/Vapor.app/Contents/Helpers/VaporClaudeReset.app/Contents/MacOS/vapor-plugin-claude-reset")
+        )
+        let dmgManifest = LocalPluginDiscovery.renderClaudeResetManifest(executablePath: "/Volumes/Vapor/Vapor.app/Contents/Helpers/VaporClaudeReset.app/Contents/MacOS/vapor-plugin-claude-reset")
+        XCTAssertEqual(
+            LocalPluginDiscovery.inspectManifest(
+                atPath: "/dmg/plugin.toml",
+                readContents: { _ in dmgManifest },
+                isExecutable: { _ in true }
+            ),
+            .translocated(executablePath: "/Volumes/Vapor/Vapor.app/Contents/Helpers/VaporClaudeReset.app/Contents/MacOS/vapor-plugin-claude-reset")
+        )
+        XCTAssertTrue(LocalPluginDiscovery.renderBrowserManifest(executablePath: "/Applications/Vapor.app/Contents/Helpers/VaporBrowser.app/Contents/MacOS/vapor-browser").contains("mode = \"mcp\""))
     }
 }

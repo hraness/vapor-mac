@@ -173,6 +173,18 @@ public struct ProfileLoginPlan: Equatable, Hashable, Sendable {
 
 /// Fixed-path local `vapord` discovery and macOS App Translocation / DMG mount detection.
 public enum LocalDaemonDiscovery {
+    public static let installCommand = "curl -fsSL https://raw.githubusercontent.com/hraness/vapor/main/scripts/install.sh | sh"
+
+    /// Self-deleting zsh script launched in Terminal.app to install `vapor` & `vapord`.
+    public static func installScript() -> String {
+        """
+        #!/bin/zsh -l
+        trap 'rm -f "$0"' EXIT
+        echo "Installing Vapor daemon (vapord)..."
+        \(installCommand)
+        """ + "\n"
+    }
+
     /// Ordered fixed candidate paths for a locally installed `vapord` binary.
     public static func candidatePaths(homeDirectory: String) -> [String] {
         let normalizedHome = homeDirectory.hasSuffix("/")
@@ -267,11 +279,106 @@ public enum LocalBrowserDiscovery {
 /// such as `vapor-plugin-claude-reset`.
 public enum LocalPluginDiscovery {
     public static let claudeResetPluginName = "claude-reset"
+    public static let browserPluginName = "browser"
+
+    /// Health state of a `plugin.toml` manifest on disk.
+    public enum ManifestHealth: Equatable, Sendable {
+        case missing
+        case ok(executablePath: String)
+        case stale(executablePath: String)
+        case translocated(executablePath: String)
+
+        public var summaryLabel: String {
+            switch self {
+            case .missing: return "missing"
+            case .ok: return "ok"
+            case .stale: return "stale"
+            case .translocated: return "translocated"
+            }
+        }
+
+        public var needsRepair: Bool {
+            switch self {
+            case .ok: return false
+            case .missing, .stale, .translocated: return true
+            }
+        }
+    }
 
     /// Path to the `vapord` plugin manifest for `claude-reset`.
     public static func claudeResetManifestPath(homeDir: String) -> String {
         let normalizedHome = normalizePath(homeDir)
         return "\(normalizedHome)/.config/vapor/plugins/\(claudeResetPluginName)/plugin.toml"
+    }
+
+    /// Path to the `vapord` plugin manifest for `browser`.
+    public static func browserManifestPath(homeDir: String) -> String {
+        let normalizedHome = normalizePath(homeDir)
+        return "\(normalizedHome)/.config/vapor/plugins/\(browserPluginName)/plugin.toml"
+    }
+
+    /// Inspects a `plugin.toml` manifest on disk to verify its `command` executable
+    /// exists, is executable, and does not point into a DMG or AppTranslocation path.
+    public static func inspectManifest(
+        atPath path: String,
+        readContents: (String) -> String? = { try? String(contentsOfFile: $0, encoding: .utf8) },
+        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    ) -> ManifestHealth {
+        guard let contents = readContents(path) else {
+            return .missing
+        }
+        guard let commandPath = extractFirstCommandPath(from: contents), !commandPath.isEmpty else {
+            return .stale(executablePath: "")
+        }
+        if LocalDaemonDiscovery.isTranslocatedOrDMG(bundlePath: commandPath) {
+            return .translocated(executablePath: commandPath)
+        }
+        // Absolute path: verify executable directly. Bare binary names rely on PATH.
+        if commandPath.hasPrefix("/") {
+            return isExecutable(commandPath) ? .ok(executablePath: commandPath) : .stale(executablePath: commandPath)
+        }
+        return .ok(executablePath: commandPath)
+    }
+
+    /// Extracts the first string element from `command = ["...", ...]`.
+    public static func extractFirstCommandPath(from manifestContents: String) -> String? {
+        for rawLine in manifestContents.split(separator: "\n", omittingEmptySubsequences: true) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("command"),
+                  let bracketStart = line.firstIndex(of: "["),
+                  let firstQuote = line[bracketStart...].firstIndex(of: "\"") else {
+                continue
+            }
+            let afterFirst = line.index(after: firstQuote)
+            var result = ""
+            var escaping = false
+            for ch in line[afterFirst...] {
+                if escaping {
+                    result.append(ch)
+                    escaping = false
+                } else if ch == "\\" {
+                    escaping = true
+                } else if ch == "\"" {
+                    return result
+                } else {
+                    result.append(ch)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Renders a valid `plugin.toml` manifest wiring `vapor-browser` MCP to `executablePath`.
+    public static func renderBrowserManifest(executablePath: String) -> String {
+        let escaped = executablePath
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return """
+        name = "browser"
+        command = ["\(escaped)", "mcp"]
+        mode = "mcp"
+        enabled = true
+        """ + "\n"
     }
 
     /// Ordered fixed candidate executable paths for `vapor-plugin-claude-reset`.

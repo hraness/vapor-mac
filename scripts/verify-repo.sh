@@ -49,3 +49,5 @@ print("verify-repo OK (workflows SHA-pinned with permissions; VaporMacCore pure;
 PY
 
 python3 scripts/test-browser-helper.py
+python3 scripts/test-stage-browser-release.py
+python3 scripts/stage-browser-release.py --pin Resources/Builtins/browser-release.json --check-pin

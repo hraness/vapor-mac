@@ -48,9 +48,10 @@ struct SettingsView: View {
 
                     // Daemon Endpoint
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Daemon Endpoint")
-                            .font(VaporFont.bold(12))
-                            .foregroundStyle(VaporTheme.inkMuted)
+                        Text("DAEMON ENDPOINT")
+                            .font(VaporFont.regular(10))
+                            .tracking(0.8)
+                            .foregroundStyle(VaporTheme.inkSubtle)
 
                         TextField("http://127.0.0.1:7845", text: $urlDraft)
                             .textFieldStyle(.plain)
@@ -89,9 +90,10 @@ struct SettingsView: View {
 
                     // Preferences
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Preferences")
-                            .font(VaporFont.bold(12))
-                            .foregroundStyle(VaporTheme.inkMuted)
+                        Text("PREFERENCES")
+                            .font(VaporFont.regular(10))
+                            .tracking(0.8)
+                            .foregroundStyle(VaporTheme.inkSubtle)
 
                         Toggle(isOn: $launchAtLogin) {
                             Text("Launch at Login")
@@ -126,11 +128,16 @@ struct SettingsView: View {
 
                     // Tools & Diagnostics
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Tools & Diagnostics")
-                            .font(VaporFont.bold(12))
-                            .foregroundStyle(VaporTheme.inkMuted)
+                        Text("TOOLS & DIAGNOSTICS")
+                            .font(VaporFont.regular(10))
+                            .tracking(0.8)
+                            .foregroundStyle(VaporTheme.inkSubtle)
 
                         HStack(spacing: 8) {
+                            let isConnected: Bool = {
+                                if case .connected = store.state.connection { return true }
+                                return false
+                            }()
                             Button("Import Local Accounts") {
                                 Task {
                                     await store.importLocalAccounts()
@@ -138,7 +145,7 @@ struct SettingsView: View {
                                 }
                             }
                             .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
-                            .disabled(store.isBusy)
+                            .disabled(store.isBusy || !isConnected)
 
                             Button("Copy Diagnostics") {
                                 copyDiagnostics()
@@ -162,11 +169,32 @@ struct SettingsView: View {
                             .buttonStyle(VaporActionButtonStyle(variant: .destructive, compact: true))
                         }
 
+                        // Runtime & Built-in Helpers summary
+                        HStack(spacing: 10) {
+                            Text("vapord \(store.daemonVersion ?? "offline")")
+                            Text("·")
+                            Text("Reset \(store.localClaudeResetPath != nil ? "ready" : "missing")")
+                            Text("·")
+                            Text("Browser \(store.localBrowserPath != nil ? "ready" : "missing")")
+                        }
+                        .font(VaporFont.regular(11))
+                        .foregroundStyle(VaporTheme.inkSubtle)
+
                         if let statusNote {
-                            Text(statusNote)
-                                .font(VaporFont.regular(11.5))
-                                .foregroundStyle(VaporTheme.inkMuted)
-                                .fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 8) {
+                                Text(statusNote)
+                                    .font(VaporFont.regular(11.5))
+                                    .foregroundStyle(VaporTheme.inkMuted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if statusNote.localizedCaseInsensitiveContains("System Settings") {
+                                    Button("Open Settings") {
+                                        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                                            NSWorkspace.shared.open(url)
+                                        }
+                                    }
+                                    .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                                }
+                            }
                         }
                     }
                 }
@@ -307,14 +335,14 @@ struct SettingsView: View {
                 Button {
                     store.page = .pool
                 } label: {
-                    Image(systemName: "chevron.left")
+                    VaporGlyphIcon(glyph: .chevronLeft, size: 13)
                 }
                 .buttonStyle(VaporToolButtonStyle())
                 .help("Back")
                 .accessibilityIdentifier("vapor.settings.back")
 
                 Text("Settings")
-                    .font(VaporFont.bold(13.5))
+                    .font(VaporFont.regular(12.5))
                     .foregroundStyle(VaporTheme.ink)
 
                 Spacer()

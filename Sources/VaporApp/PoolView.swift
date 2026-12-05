@@ -22,9 +22,12 @@ struct PoolView: View {
 
             if LocalDaemonDiscovery.isTranslocatedOrDMG(bundlePath: Bundle.main.bundlePath) {
                 banner(
-                    icon: "exclamationmark.triangle.fill",
+                    glyph: .warning,
                     tint: VaporTheme.warn,
-                    text: "Move Vapor.app to /Applications to enable updates and Launch at Login."
+                    text: "Move Vapor.app to /Applications to enable updates, built-in helpers, and Launch at Login.",
+                    primaryAction: VaporNoticeAction(label: "Reveal in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                    }
                 )
             }
 
@@ -39,17 +42,29 @@ struct PoolView: View {
                 .padding(.vertical, 6)
             }
 
-            if let error = store.errorMessage {
-                banner(icon: "xmark.circle.fill", tint: VaporTheme.err, text: error) {
-                    store.errorMessage = nil
+            if let notice = store.notice {
+                banner(
+                    glyph: glyphForNotice(notice.tone),
+                    tint: tintForNotice(notice.tone),
+                    text: notice.message,
+                    primaryAction: notice.primaryAction,
+                    secondaryAction: notice.secondaryAction
+                ) {
+                    store.dismissNotice()
                 }
             }
 
             if let count = store.lastImportedCount {
                 banner(
-                    icon: "checkmark.circle.fill",
+                    glyph: .pass,
                     tint: VaporTheme.ok,
-                    text: count == 0 ? "No new local accounts found." : "Imported \(count) local account\(count == 1 ? "" : "s")."
+                    text: count == 0 ? "No new local accounts found." : "Imported \(count) local account\(count == 1 ? "" : "s").",
+                    primaryAction: count == 0 && store.state.accounts.isEmpty
+                        ? VaporNoticeAction(label: "Add Account") {
+                            store.lastImportedCount = nil
+                            store.page = .addAccount
+                        }
+                        : nil
                 ) {
                     store.lastImportedCount = nil
                 }
@@ -80,13 +95,12 @@ struct PoolView: View {
         let providerColor = VaporTheme.providerColor(store.selectedProvider)
 
         return VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
-                // Recessed `#2a2b30` full-width dispatch pill (`38pt`-min, `8pt` radius)
-                HStack(alignment: .top, spacing: 8) {
-                    Text("›")
-                        .font(VaporFont.bold(14))
-                        .foregroundStyle(isPromptFocused || canDispatch ? VaporTheme.accent : VaporTheme.inkMuted)
-                        .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 6) {
+                // Compact recessed `#1c1c1c` dispatch input (`32pt`-min, `6.5pt` radius)
+                HStack(alignment: .top, spacing: 7) {
+                    VaporGlyphIcon(glyph: .chevronRight, size: 12)
+                        .foregroundStyle(isPromptFocused || canDispatch ? VaporTheme.accent : VaporTheme.inkSubtle)
+                        .padding(.top, 2)
 
                     TextField(
                         "Dispatch a task to Rex...",
@@ -94,7 +108,7 @@ struct PoolView: View {
                         axis: .vertical
                     )
                     .textFieldStyle(.plain)
-                    .font(VaporFont.regular(13.5))
+                    .font(VaporFont.regular(12.5))
                     .foregroundStyle(VaporTheme.ink)
                     .lineLimit(1...3)
                     .focused($isPromptFocused)
@@ -108,30 +122,30 @@ struct PoolView: View {
                     }
                     .accessibilityIdentifier("vapor.dispatch.input")
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 9)
-                .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                         .fill(VaporTheme.fieldBg)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                         .strokeBorder(
-                            isPromptFocused ? VaporTheme.focusRing : Color.white.opacity(0.06),
+                            isPromptFocused ? VaporTheme.focusRing : VaporTheme.ruleSubtle,
                             lineWidth: isPromptFocused ? 1 : 0.5
                         )
                 )
 
-                // Slim `28pt` control row underneath — project pill capped at 148pt so right icons never shift
-                HStack(spacing: 6) {
+                // Compact `24pt` control row underneath — project pill capped at 140pt so right icons never shift
+                HStack(spacing: 5) {
                     if isConnected {
-                        CappedWidthLayout(maxWidth: 148) {
+                        CappedWidthLayout(maxWidth: 140) {
                             VaporMenuTrigger(
                                 id: "dispatch.project",
                                 coordinator: overlayCoordinator,
-                                minWidth: 156,
-                                maxWidth: 236,
+                                minWidth: 152,
+                                maxWidth: 228,
                                 alignment: .leading,
                                 accessibilityId: "vapor.dispatch.project",
                                 items: {
@@ -165,38 +179,37 @@ struct PoolView: View {
                                 HStack(spacing: 5) {
                                     Circle()
                                         .fill(store.selectedProject == nil ? VaporTheme.inkSubtle : (projectActive ? VaporTheme.ok : VaporTheme.inkMuted))
-                                        .frame(width: 6, height: 6)
+                                        .frame(width: 5, height: 5)
                                     Text(store.selectedProject ?? "Auto")
-                                        .font(VaporFont.regular(12))
-                                        .foregroundStyle(isOpen || isHovered ? VaporTheme.ink : VaporTheme.ink.opacity(0.90))
+                                        .font(VaporFont.regular(11))
+                                        .foregroundStyle(isOpen || isHovered ? VaporTheme.ink : VaporTheme.ink.opacity(0.86))
                                         .lineLimit(1)
                                         .truncationMode(.tail)
-                                    Text("▾")
-                                        .font(VaporFont.regular(11.5))
-                                        .foregroundStyle(isOpen ? VaporTheme.ink : VaporTheme.inkMuted)
+                                    VaporGlyphIcon(glyph: .chevronDown, size: 10)
+                                        .foregroundStyle(isOpen ? VaporTheme.ink : VaporTheme.inkSubtle)
                                 }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
+                                .padding(.horizontal, 7.5)
+                                .padding(.vertical, 3.5)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                                         .fill(isOpen ? VaporTheme.tabActiveBg : (isHovered ? VaporTheme.rowHover : VaporTheme.fieldBg))
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                                         .strokeBorder(
-                                            isOpen ? VaporTheme.focusRing : (isHovered ? VaporTheme.rule : Color.clear),
-                                            lineWidth: 0.75
+                                            isOpen ? VaporTheme.focusRing : (isHovered ? VaporTheme.rule : VaporTheme.ruleSubtle),
+                                            lineWidth: 0.5
                                         )
                                 )
-                                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
                             }
                         }
 
                         VaporMenuTrigger(
                             id: "dispatch.provider",
                             coordinator: overlayCoordinator,
-                            minWidth: 136,
-                            maxWidth: 176,
+                            minWidth: 132,
+                            maxWidth: 170,
                             alignment: .leading,
                             accessibilityId: "vapor.dispatch.provider",
                             items: {
@@ -215,35 +228,34 @@ struct PoolView: View {
                             HStack(spacing: 5) {
                                 Circle()
                                     .fill(providerColor)
-                                    .frame(width: 6, height: 6)
+                                    .frame(width: 5, height: 5)
                                 Text(store.selectedProvider.displayName)
-                                    .font(VaporFont.regular(12))
-                                    .foregroundStyle(isOpen || isHovered ? VaporTheme.ink : VaporTheme.ink.opacity(0.90))
+                                    .font(VaporFont.regular(11))
+                                    .foregroundStyle(isOpen || isHovered ? VaporTheme.ink : VaporTheme.ink.opacity(0.86))
                                     .lineLimit(1)
-                                Text("▾")
-                                    .font(VaporFont.regular(11.5))
-                                    .foregroundStyle(isOpen ? VaporTheme.ink : VaporTheme.inkMuted)
+                                VaporGlyphIcon(glyph: .chevronDown, size: 10)
+                                    .foregroundStyle(isOpen ? VaporTheme.ink : VaporTheme.inkSubtle)
                             }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
+                            .padding(.horizontal, 7.5)
+                            .padding(.vertical, 3.5)
                             .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                                     .fill(isOpen ? VaporTheme.tabActiveBg : (isHovered ? VaporTheme.rowHover : VaporTheme.fieldBg))
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                                     .strokeBorder(
-                                        isOpen ? VaporTheme.focusRing : (isHovered ? VaporTheme.rule : Color.clear),
-                                        lineWidth: 0.75
+                                        isOpen ? VaporTheme.focusRing : (isHovered ? VaporTheme.rule : VaporTheme.ruleSubtle),
+                                        lineWidth: 0.5
                                     )
                             )
-                            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
                         }
                         .fixedSize()
                         .layoutPriority(1)
                     } else {
                         Text(connectionSubtitle)
-                            .font(VaporFont.regular(12))
+                            .font(VaporFont.regular(11))
                             .foregroundStyle(VaporTheme.inkMuted)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -254,14 +266,14 @@ struct PoolView: View {
                     HStack(spacing: 2) {
                         Circle()
                             .fill(statusDotColor)
-                            .frame(width: 7, height: 7)
+                            .frame(width: 6, height: 6)
                             .help(connectionSubtitle)
-                            .padding(.trailing, 4)
+                            .padding(.trailing, 3)
 
                         Button {
-                            Task { await store.probeNow() }
+                            Task { await store.probeNow(hostId: store.state.selectedHostId) }
                         } label: {
-                            Image(systemName: "arrow.clockwise")
+                            VaporGlyphIcon(glyph: .sync, size: 12)
                         }
                         .buttonStyle(VaporToolButtonStyle())
                         .help("Probe account usage now")
@@ -271,7 +283,7 @@ struct PoolView: View {
                         Button {
                             store.page = .addAccount
                         } label: {
-                            Image(systemName: "plus")
+                            VaporGlyphIcon(glyph: .add, size: 13)
                         }
                         .buttonStyle(VaporToolButtonStyle())
                         .help("Add account")
@@ -281,7 +293,7 @@ struct PoolView: View {
                         Button {
                             store.page = .settings
                         } label: {
-                            Image(systemName: "gearshape")
+                            VaporGlyphIcon(glyph: .sliders, size: 12.5)
                         }
                         .buttonStyle(VaporToolButtonStyle())
                         .help("Settings")
@@ -291,11 +303,11 @@ struct PoolView: View {
                     .layoutPriority(1)
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 28)
+                .frame(height: 24)
             }
             .padding(.horizontal, VaporTheme.horizontalMargin)
-            .padding(.top, 12)
-            .padding(.bottom, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
 
             VaporHairline()
         }
@@ -346,11 +358,11 @@ struct PoolView: View {
                     Button {
                         submitDispatch()
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             Text("Dispatch")
-                                .font(VaporFont.bold(12))
+                                .font(VaporFont.regular(11))
                                 .foregroundStyle(VaporTheme.ink)
-                            VaporKeycap(text: "⌘↩", highlighted: true)
+                            VaporKeycapGroup(tokens: [.command, .returnKey], highlighted: true)
                         }
                         .contentShape(Rectangle())
                     }
@@ -362,7 +374,7 @@ struct PoolView: View {
             }
             .padding(.horizontal, VaporTheme.horizontalMargin)
             .frame(height: VaporTheme.bottomBarHeight)
-            .background(VaporTheme.panelBg)
+            .background(VaporTheme.footerBg)
         }
     }
 
@@ -380,30 +392,30 @@ struct PoolView: View {
                 homeScrollReset += 1
             }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Text(title)
-                    .font(isSelected ? VaporFont.bold(12) : VaporFont.regular(12))
+                    .font(VaporFont.regular(11))
                     .foregroundStyle(isSelected ? VaporTheme.ink : VaporTheme.inkMuted)
 
                 if activeCount > 0 {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3) {
                         Circle()
                             .fill(VaporTheme.ok)
-                            .frame(width: 5, height: 5)
+                            .frame(width: 4.5, height: 4.5)
                         Text("\(activeCount)")
-                            .font(VaporFont.regular(11.5))
+                            .font(VaporFont.regular(10.5))
                             .monospacedDigit()
                             .foregroundStyle(isSelected ? VaporTheme.ink : VaporTheme.inkMuted)
                     }
                 }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 3.5)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .fill(isSelected ? VaporTheme.tabActiveBg : Color.clear)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(!isConnected)
@@ -475,11 +487,11 @@ struct PoolView: View {
                             }
                             Spacer(minLength: 8)
                             Text("View work")
-                            Image(systemName: "arrow.down")
+                            VaporGlyphIcon(glyph: .arrowDown, size: 11)
                         }
-                        .font(VaporFont.regular(12))
+                        .font(VaporFont.regular(11))
                         .foregroundStyle(VaporTheme.inkMuted)
-                        .padding(.vertical, 9)
+                        .padding(.vertical, 6)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -490,9 +502,9 @@ struct PoolView: View {
                 VaporSectionHeader("Accounts") {
                     if !accounts.isEmpty {
                         Text("\(readyCount) ready")
-                            .font(VaporFont.regular(12))
+                            .font(VaporFont.regular(10.5))
                             .monospacedDigit()
-                            .foregroundStyle(VaporTheme.inkMuted)
+                            .foregroundStyle(VaporTheme.inkSubtle)
                     }
                 }
                 .padding(.horizontal, VaporTheme.horizontalMargin)
@@ -506,7 +518,7 @@ struct PoolView: View {
                             accountRow(account)
                             if account.hostIdentity != lastAccountId {
                                 VaporHairline(subtle: true)
-                                    .padding(.leading, 38)
+                                    .padding(.leading, 25)
                             }
                         }
                     }
@@ -549,7 +561,7 @@ struct PoolView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    // MARK: - Flat Account Row
+    // MARK: - Compact Swiss-Grid Account Row
 
     private var hostFilterBar: some View {
         let selected = store.state.hosts.first { $0.hostId == store.state.selectedHostId }
@@ -584,26 +596,26 @@ struct PoolView: View {
     }
 
     private func accountRow(_ account: AccountRecord) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 10) {
-                VaporProviderBadge(provider: account.provider)
+        let hasUsage = account.usage?.fiveHour != nil || account.usage?.weekly != nil
 
-                VStack(alignment: .leading, spacing: 2) {
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .center, spacing: 7) {
+                VaporProviderBadge(provider: account.provider, compact: true)
+
+                HStack(spacing: 6) {
                     Text(account.label)
-                        .font(VaporFont.bold(13.5))
+                        .font(VaporFont.regular(12))
                         .foregroundStyle(VaporTheme.ink)
                         .lineLimit(1)
                         .truncationMode(.tail)
 
-                    HStack(spacing: 8) {
-                        VaporReadinessBadge(readiness: account.readiness)
+                    readinessLabel(account.readiness)
 
-                        if account.activeSessions > 0 {
-                            Text("· \(account.activeSessions) active")
-                                .font(VaporFont.regular(12))
-                                .monospacedDigit()
-                                .foregroundStyle(VaporTheme.inkMuted)
-                        }
+                    if account.activeSessions > 0 {
+                        Text("\(account.activeSessions) active")
+                            .font(VaporFont.regular(10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(VaporTheme.inkSubtle)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -614,13 +626,21 @@ struct PoolView: View {
                     }
                     .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
                     .disabled(store.isBusy)
+                } else if !hasUsage {
+                    Button("Probe") {
+                        Task { await store.probeNow(hostId: account.hostId ?? account.pinnedHost) }
+                    }
+                    .buttonStyle(.plain)
+                    .font(VaporFont.regular(10.5))
+                    .foregroundStyle(VaporTheme.inkSubtle)
+                    .disabled(store.isBusy)
                 }
 
                 VaporMenuTrigger(
                     id: "account.\(account.hostIdentity)",
                     coordinator: overlayCoordinator,
-                    minWidth: 136,
-                    maxWidth: 168,
+                    minWidth: 144,
+                    maxWidth: 176,
                     alignment: .trailing,
                     accessibilityId: "vapor.account.menu.\(account.hostIdentity)",
                     items: {
@@ -631,7 +651,7 @@ struct PoolView: View {
                                 VaporMenuItem(
                                     id: "signin-reset.\(account.id)",
                                     title: "Sign In for Reset...",
-                                    icon: "person.badge.key",
+                                    glyph: .key,
                                     action: { store.launchClaudeResetLogin(accountId: account.id, hostId: account.hostId ?? account.pinnedHost) }
                                 )
                             )
@@ -640,19 +660,19 @@ struct PoolView: View {
                             ? VaporMenuItem(
                                 id: "unhold.\(account.id)",
                                 title: "Unhold",
-                                icon: "play.fill",
+                                glyph: .play,
                                 action: { Task { await store.unholdAccount(id: account.id, hostId: account.hostId ?? account.pinnedHost) } }
                             )
                             : VaporMenuItem(
                                 id: "hold.\(account.id)",
                                 title: "Hold",
-                                icon: "pause.fill",
+                                glyph: .pause,
                                 action: { Task { await store.holdAccount(id: account.id, hostId: account.hostId ?? account.pinnedHost) } }
                             )
                         let removeItem = VaporMenuItem(
                             id: "remove.\(account.id)",
                             title: "Remove",
-                            icon: "trash",
+                            glyph: .trash,
                             isDestructive: true,
                             isDividerBefore: true,
                             action: {
@@ -668,50 +688,34 @@ struct PoolView: View {
                         return menuItems
                     }
                 ) { isOpen, isHovered in
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(isOpen || isHovered ? VaporTheme.ink : VaporTheme.inkMuted)
-                        .frame(width: 24, height: 24)
+                    VaporGlyphIcon(glyph: .ellipsis, size: 12)
+                        .foregroundStyle(isOpen || isHovered ? VaporTheme.ink : VaporTheme.inkSubtle)
+                        .frame(width: 20, height: 20)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
                                 .fill(isOpen ? VaporTheme.tabActiveBg : (isHovered ? VaporTheme.hoverFill : Color.clear))
                         )
-                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                 }
                 .fixedSize()
             }
 
-            if let usage = account.usage, (usage.fiveHour != nil || usage.weekly != nil) {
-                VStack(spacing: 6) {
+            if let usage = account.usage, hasUsage {
+                VStack(spacing: 3.5) {
                     if let fiveHour = usage.fiveHour {
-                        VaporQuotaBar(title: "5h", window: fiveHour, nowSecs: store.nowSecs)
+                        VaporPrecisionMeter(title: "5h", window: fiveHour, nowSecs: store.nowSecs)
                     }
                     if let weekly = usage.weekly {
-                        VaporQuotaBar(title: "7d", window: weekly, nowSecs: store.nowSecs)
+                        VaporPrecisionMeter(title: "7d", window: weekly, nowSecs: store.nowSecs)
                     }
                 }
-                .padding(.leading, 38)
-            } else {
-                HStack(spacing: 8) {
-                    Text("No usage probed yet")
-                        .font(VaporFont.regular(12))
-                        .foregroundStyle(VaporTheme.inkSubtle)
-
-                    Button("Probe") {
-                        Task { await store.probeNow(hostId: account.hostId) }
-                    }
-                    .buttonStyle(.plain)
-                    .font(VaporFont.regular(12))
-                    .foregroundStyle(VaporTheme.inkMuted)
-                    .disabled(store.isBusy)
-                }
-                .padding(.leading, 38)
+                .padding(.leading, 25)
             }
 
             if let pending = pendingForceRemove, pending.id == account.hostIdentity {
                 HStack(spacing: 8) {
                     Text("\(pending.activeSessions) active lease\(pending.activeSessions == 1 ? "" : "s"). Force remove?")
-                        .font(VaporFont.regular(12))
+                        .font(VaporFont.regular(11))
                         .foregroundStyle(VaporTheme.err)
                     Spacer()
                     Button("Cancel") {
@@ -724,12 +728,53 @@ struct PoolView: View {
                     }
                     .buttonStyle(VaporActionButtonStyle(variant: .destructive, compact: true))
                 }
-                .padding(.leading, 38)
+                .padding(.leading, 25)
                 .padding(.top, 2)
             }
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func readinessLabel(_ readiness: AccountReadiness) -> some View {
+        let color: Color = switch readiness {
+        case .ready: VaporTheme.ok
+        case .limited: VaporTheme.warn
+        case .held: VaporTheme.inkSubtle
+        case .signedOut: VaporTheme.err
+        case .unknown: VaporTheme.inkSubtle
+        }
+
+        let labelText: String? = {
+            switch readiness {
+            case .ready:
+                return nil
+            case .limited(let resetsAtSecs, _):
+                if let resetsAtSecs {
+                    return DurationFormatter.formatResetCountdown(resetsAtSecs: resetsAtSecs, nowSecs: store.nowSecs)
+                }
+                return "limited"
+            case .held:
+                return "held"
+            case .signedOut:
+                return "signed out"
+            case .unknown:
+                return nil
+            }
+        }()
+
+        return HStack(spacing: 4) {
+            Circle()
+                .fill(color)
+                .frame(width: 5, height: 5)
+            if let labelText {
+                Text(labelText)
+                    .font(VaporFont.regular(10.5))
+                    .monospacedDigit()
+                    .foregroundStyle(color)
+                    .lineLimit(1)
+            }
+        }
     }
 
     // MARK: - Flat Vapor Browser Section
@@ -804,9 +849,9 @@ struct PoolView: View {
                 VaporSectionHeader("Vapor Browser", dotColor: VaporTheme.ok) {
                     HStack(spacing: 8) {
                         Text("v\(version) · \(tabs.count) \(tabs.count == 1 ? "tab" : "tabs")")
-                            .font(VaporFont.regular(12))
+                            .font(VaporFont.regular(10.5))
                             .monospacedDigit()
-                            .foregroundStyle(VaporTheme.inkMuted)
+                            .foregroundStyle(VaporTheme.inkSubtle)
 
                         if tabs.count > 1 {
                             Button("Close All") {
@@ -822,13 +867,7 @@ struct PoolView: View {
                 }
                 .padding(.horizontal, VaporTheme.horizontalMargin)
 
-                if tabs.isEmpty {
-                    Text("No open browser tabs.")
-                        .font(VaporFont.regular(12))
-                        .foregroundStyle(VaporTheme.inkMuted)
-                        .padding(.horizontal, VaporTheme.horizontalMargin)
-                        .padding(.vertical, 4)
-                } else {
+                if !tabs.isEmpty {
                     VStack(spacing: 2) {
                         ForEach(tabs.prefix(5)) { tab in
                             BrowserTabRowView(tab: tab, isBusy: store.isBusy, onShow: {
@@ -918,12 +957,17 @@ struct PoolView: View {
                                     .fill(VaporTheme.calloutBg)
                             )
                         HStack(spacing: 8) {
-                            Button(copiedInstall ? "Copied" : "Copy Install Command") {
+                            Button("Install in Terminal") {
+                                store.installLocalDaemon()
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .inverted))
+
+                            Button(copiedInstall ? "Copied" : "Copy") {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(Self.installCommand, forType: .string)
                                 copiedInstall = true
                             }
-                            .buttonStyle(VaporActionButtonStyle(variant: .inverted))
+                            .buttonStyle(VaporActionButtonStyle(variant: .secondary))
 
                             Button("Recheck") {
                                 store.reconnect()
@@ -935,10 +979,23 @@ struct PoolView: View {
                     Text("Remote daemon: \(store.connectionMode.displayURLString)")
                         .font(VaporFont.regular(12))
                         .foregroundStyle(VaporTheme.inkMuted)
-                    Button("Reconnect") {
-                        store.reconnect()
+                    HStack(spacing: 8) {
+                        Button("Reconnect") {
+                            store.reconnect()
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .inverted))
+
+                        Button("Settings") {
+                            store.page = .settings
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .secondary))
+
+                        Button("Use Local") {
+                            store.daemonURLString = DaemonEndpoint.defaultLocal.rawString
+                            store.reconnect()
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .secondary))
                     }
-                    .buttonStyle(VaporActionButtonStyle(variant: .inverted))
                 }
             }
         }
@@ -970,29 +1027,69 @@ struct PoolView: View {
         .padding(.vertical, 6)
     }
 
-    private func banner(icon: String, tint: Color, text: String, onDismiss: (() -> Void)? = nil) -> some View {
+    private func glyphForNotice(_ tone: VaporNoticeTone) -> VaporGlyph {
+        switch tone {
+        case .error: return .error
+        case .warning: return .warning
+        case .info: return .info
+        case .success: return .pass
+        }
+    }
+
+    private func tintForNotice(_ tone: VaporNoticeTone) -> Color {
+        switch tone {
+        case .error: return VaporTheme.err
+        case .warning: return VaporTheme.warn
+        case .info: return VaporTheme.rexBlue
+        case .success: return VaporTheme.ok
+        }
+    }
+
+    private func banner(
+        glyph: VaporGlyph,
+        tint: Color,
+        text: String,
+        primaryAction: VaporNoticeAction? = nil,
+        secondaryAction: VaporNoticeAction? = nil,
+        onDismiss: (() -> Void)? = nil
+    ) -> some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: icon)
-                    .foregroundStyle(tint)
-                    .font(.system(size: 12))
-                    .padding(.top, 2)
-                Text(text)
-                    .font(VaporFont.regular(12))
-                    .foregroundStyle(VaporTheme.ink)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let onDismiss {
-                    Button(action: onDismiss) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(VaporTheme.inkMuted)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top, spacing: 7) {
+                    VaporGlyphIcon(glyph: glyph, size: 12)
+                        .foregroundStyle(tint)
+                        .padding(.top, 1)
+                    Text(text)
+                        .font(VaporFont.regular(11.5))
+                        .foregroundStyle(VaporTheme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let onDismiss {
+                        Button(action: onDismiss) {
+                            VaporGlyphIcon(glyph: .close, size: 11)
+                                .foregroundStyle(VaporTheme.inkMuted)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                }
+
+                if primaryAction != nil || secondaryAction != nil {
+                    HStack(spacing: 6) {
+                        if let primaryAction {
+                            Button(primaryAction.label, action: primaryAction.perform)
+                                .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                        }
+                        if let secondaryAction {
+                            Button(secondaryAction.label, action: secondaryAction.perform)
+                                .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                        }
+                    }
+                    .padding(.leading, 19)
                 }
             }
             .padding(.horizontal, VaporTheme.horizontalMargin)
-            .padding(.vertical, 8)
-            .background(tint.opacity(0.12))
+            .padding(.vertical, 7)
+            .background(tint.opacity(0.11))
 
             VaporHairline(subtle: true)
         }

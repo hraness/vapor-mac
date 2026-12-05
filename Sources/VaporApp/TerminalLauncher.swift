@@ -28,6 +28,14 @@ enum TerminalLauncher {
         try data.write(to: scriptURL, options: .atomic)
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
 
+        let terminalURL = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+        if fm.fileExists(atPath: terminalURL.path) {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.open([scriptURL], withApplicationAt: terminalURL, configuration: config)
+            return
+        }
+
         guard NSWorkspace.shared.open(scriptURL) else {
             throw NSError(
                 domain: "TerminalLauncher",

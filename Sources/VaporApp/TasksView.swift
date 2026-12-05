@@ -91,7 +91,7 @@ private struct TaskRowView: View {
                     hostName: showHostBadge ? store.state.hostName(for: task.hostId) : nil,
                     hideTimestamp: isHovering
                 )
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 8)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -132,13 +132,13 @@ private struct TaskRowView: View {
                 VaporMenuItem(
                     id: "focus.\(task.id)",
                     title: "Focus in Rex",
-                    icon: "arrow.up.forward.square",
+                    glyph: .external,
                     action: { Task { await store.focusTask(task) } }
                 ),
                 VaporMenuItem(
                     id: "dismiss.\(task.id)",
                     title: "Dismiss",
-                    icon: "xmark",
+                    glyph: .close,
                     isDestructive: true,
                     isDividerBefore: true,
                     action: { Task { await store.dismissTask(id: task.id) } }

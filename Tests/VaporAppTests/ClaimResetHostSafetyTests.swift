@@ -47,6 +47,48 @@ final class ClaimResetHostSafetyTests: XCTestCase {
     }
 
     @MainActor
+    func testRemoteRetryNoticeRetainsHostAfterSelectionChanges() async throws {
+        ClaimResetProtocol.fixture.reset([("unavailable", "No claim_reset handler loaded"), ("unavailable", "No claim_reset handler loaded")])
+        let actions = PoolStore.LocalResetActions(configure: { _ in XCTFail("Remote repair"); return false },
+            restart: { XCTFail("Remote restart"); return 1 }, signIn: { _ in XCTFail("Remote sign-in") })
+        let mode = RelayConnectionMode.cloudRelay(baseURL: URL(string: "https://vapor.town/api/relay")!, token: "fixture-token")
+        let (store, session) = makeStore(mode: mode, actions: actions)
+        defer { session.invalidateAndCancel() }
+        await store.claimReset(accountId: "claude:fixture", hostId: "original-host")
+        XCTAssertNil(store.notice?.primaryAction, "Remote failures cannot offer a local daemon action.")
+        let retry = try XCTUnwrap(store.notice?.secondaryAction)
+        store.state.selectedHostId = "different-host"
+        retry.perform()
+        let deadline = Date().addingTimeInterval(2)
+        while ClaimResetProtocol.fixture.recordedRequests().count < 2, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let requests = ClaimResetProtocol.fixture.recordedRequests()
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertTrue(requests.allSatisfy {
+            URLComponents(url: $0.url!, resolvingAgainstBaseURL: false)?.queryItems == [URLQueryItem(name: "host_id", value: "original-host")]
+        })
+    }
+
+    @MainActor
+    func testLocalSignInNoticeRevalidatesAccountHostBeforeLaunch() async throws {
+        ClaimResetProtocol.fixture.reset([("not_claimed", "Claude sign-in required")])
+        var signs = 0
+        let actions = PoolStore.LocalResetActions(configure: { _ in true }, restart: { 0 }, signIn: { _ in signs += 1 })
+        let (store, session) = makeStore(mode: .local(.defaultLocal), actions: actions)
+        defer { session.invalidateAndCancel() }
+        store.localClaudeResetPath = "/fixture/helper"
+        store.state.hosts = [HostSummary(hostId: "local-host", name: "Fixture Mac", online: true,
+            lastSeenSecs: 1, projectCount: 0, activeTasks: 0)]
+        await store.claimReset(accountId: "claude:fixture", hostId: "local-host")
+        XCTAssertEqual(signs, 1)
+        let openSignIn = try XCTUnwrap(store.notice?.primaryAction)
+        store.state.hosts = []
+        openSignIn.perform()
+        XCTAssertEqual(signs, 1, "A stale notice cannot launch sign-in for an unverified host.")
+    }
+
+    @MainActor
     private func assertRemoteResponseHasNoLocalEffects(status: String, reason: String) async {
         ClaimResetProtocol.fixture.reset([(status, reason)])
         var localEffects: [String] = []
