@@ -96,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.showPanel(focusPrompt: false)
         }
 
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
             button.target = self
             button.action = #selector(togglePanel(_:))
@@ -313,79 +313,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func loadMenuBarIcon(attention: Bool) -> NSImage? {
-        let baseImage: NSImage? = {
-            let candidateBundles: [Bundle] = {
-                var bundles: [Bundle] = [Bundle.main]
-                if let resURL = Bundle.main.resourceURL?.appendingPathComponent("VaporMac_VaporApp.bundle"),
-                   let resBundle = Bundle(url: resURL)
-                {
-                    bundles.append(resBundle)
-                }
-                if let execDir = Bundle.main.executableURL?.deletingLastPathComponent(),
-                   let devBundle = Bundle(url: execDir.appendingPathComponent("VaporMac_VaporApp.bundle"))
-                {
-                    bundles.append(devBundle)
-                }
-                return bundles
-            }()
-            for bundle in candidateBundles {
-                if let url = bundle.url(forResource: "MenuBarIcon@2x", withExtension: "png")
-                    ?? bundle.url(forResource: "MenuBarIcon", withExtension: "png"),
-                   let img = NSImage(contentsOf: url)
-                {
-                    img.size = NSSize(width: 18, height: 18)
-                    return img
-                }
+    private func loadMenuBarIcon() -> NSImage? {
+        let candidateBundles: [Bundle] = {
+            var bundles: [Bundle] = [Bundle.main]
+            if let resURL = Bundle.main.resourceURL?.appendingPathComponent("VaporMac_VaporApp.bundle"),
+               let resBundle = Bundle(url: resURL)
+            {
+                bundles.append(resBundle)
             }
-            return nil
+            if let execDir = Bundle.main.executableURL?.deletingLastPathComponent(),
+               let devBundle = Bundle(url: execDir.appendingPathComponent("VaporMac_VaporApp.bundle"))
+            {
+                bundles.append(devBundle)
+            }
+            return bundles
         }()
-
-        guard let baseImage else { return nil }
-
-        if !attention {
-            baseImage.isTemplate = true
-            return baseImage
+        for bundle in candidateBundles {
+            if let url = bundle.url(forResource: "MenuBarIcon@2x", withExtension: "png")
+                ?? bundle.url(forResource: "MenuBarIcon", withExtension: "png"),
+               let img = NSImage(contentsOf: url)
+            {
+                img.size = NSSize(width: 18, height: 18)
+                img.isTemplate = true
+                return img
+            }
         }
-
-        let size = NSSize(width: 18, height: 18)
-        let badged = NSImage(size: size, flipped: false) { rect in
-            baseImage.draw(in: rect)
-            let dotRect = NSRect(x: rect.width - 5.2, y: rect.height - 5.2, width: 4.4, height: 4.4)
-            NSColor.black.setFill()
-            NSBezierPath(ovalIn: dotRect).fill()
-            return true
-        }
-        badged.isTemplate = true
-        return badged
+        return nil
     }
 
+    /// The menu bar item shows the plain icon, dimmed when the daemon is unreachable, and a
+    /// count badge only while sessions are waiting on the person.
     private func updateStatusIcon(for badge: PoolBadgeState) {
         guard let button = statusItem?.button else { return }
-        let description: String
-        let fallbackSymbol: String
-        switch badge {
-        case .offline:
-            description = "Vapor (Offline)"
-            fallbackSymbol = "cloud.slash"
-        case .healthy:
-            description = "Vapor (Connected)"
-            fallbackSymbol = "cloud.fill"
-        case .attention:
-            description = "Vapor (Needs Attention)"
-            fallbackSymbol = "exclamationmark.icloud.fill"
-        }
+        let description = TaskPresentation.badgeDescription(badge)
 
-        if let custom = loadMenuBarIcon(attention: badge == .attention) {
+        if let custom = loadMenuBarIcon() {
             button.image = custom
         } else {
-            let fallback = NSImage(systemSymbolName: fallbackSymbol, accessibilityDescription: description)
+            let fallback = NSImage(
+                systemSymbolName: badge == .offline ? "cloud.slash" : "cloud.fill",
+                accessibilityDescription: description
+            )
             fallback?.isTemplate = true
             button.image = fallback
         }
         button.image?.accessibilityDescription = description
         button.appearsDisabled = (badge == .offline)
         button.toolTip = description
+        button.setAccessibilityLabel(description)
+
+        if case .needsYou(let count) = badge {
+            button.imagePosition = .imageLeading
+            button.attributedTitle = StatusItemBadge.title(count: count)
+        } else {
+            button.imagePosition = .imageOnly
+            button.attributedTitle = NSAttributedString(string: "")
+        }
     }
 }
 

@@ -680,6 +680,118 @@ extension TaskState: Codable {
 }
 
 /// Dispatched task tracked by `vapord` and linked to a Rex session/window/block.
+/// Why a task is stopped until a person acts.
+public enum AttentionKind: Equatable, Hashable, Sendable {
+    case permission
+    case question
+    case auth
+    case limit
+    case error
+    case unknown(String)
+
+    public var rawValue: String {
+        switch self {
+        case .permission: return "permission"
+        case .question: return "question"
+        case .auth: return "auth"
+        case .limit: return "limit"
+        case .error: return "error"
+        case .unknown(let value): return value
+        }
+    }
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "permission": self = .permission
+        case "question": self = .question
+        case "auth": self = .auth
+        case "limit": self = .limit
+        case "error": self = .error
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    /// Short word shown before the request, e.g. "Permission".
+    public var label: String {
+        switch self {
+        case .permission: return "Permission"
+        case .question: return "Question"
+        case .auth: return "Sign-in"
+        case .limit: return "Limit"
+        case .error: return "Error"
+        case .unknown: return "Needs you"
+        }
+    }
+}
+
+extension AttentionKind: Codable {
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        self.init(rawValue: try container.decode(String.self))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+/// A request that stops a task until a person answers it. Present only while it stands.
+public struct TaskAttention: Codable, Equatable, Hashable, Sendable {
+    public let kind: AttentionKind
+    public let message: String
+    public let sinceSecs: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case message
+        case sinceSecs = "since_secs"
+    }
+
+    public init(kind: AttentionKind, message: String, sinceSecs: UInt64) {
+        self.kind = kind
+        self.message = message
+        self.sinceSecs = sinceSecs
+    }
+}
+
+/// How a task came to be tracked.
+public enum TaskOrigin: Equatable, Hashable, Sendable {
+    /// Dispatched from Vapor; `vapord` opened its terminal.
+    case dispatch
+    /// A session someone started with `vapor <provider>` in their own terminal.
+    case terminal
+    case unknown(String)
+
+    public var rawValue: String {
+        switch self {
+        case .dispatch: return "dispatch"
+        case .terminal: return "terminal"
+        case .unknown(let value): return value
+        }
+    }
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "dispatch": self = .dispatch
+        case "terminal": self = .terminal
+        default: self = .unknown(rawValue)
+        }
+    }
+}
+
+extension TaskOrigin: Codable {
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        self.init(rawValue: try container.decode(String.self))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
 public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
     public let id: String
     public let prompt: String
@@ -699,6 +811,20 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
     public let updatedAtSecs: UInt64
     public let tier: ModelTier?
     public let model: String?
+    /// Set only while the task waits on a person. Daemons before 0.4 never send it.
+    public let attention: TaskAttention?
+    /// Absent for dispatched tasks (the wire default).
+    public let origin: TaskOrigin?
+
+    /// The task is stopped on a request only a person can answer.
+    public var needsYou: Bool {
+        attention != nil && state.isActive
+    }
+
+    /// A session someone started in their own terminal rather than a dispatched prompt.
+    public var isTerminalSession: Bool {
+        origin == .terminal
+    }
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -719,6 +845,8 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
         case updatedAtSecs = "updated_at_secs"
         case tier
         case model
+        case attention
+        case origin
     }
 
     public init(
@@ -739,7 +867,9 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
         createdAtSecs: UInt64,
         updatedAtSecs: UInt64,
         tier: ModelTier? = nil,
-        model: String? = nil
+        model: String? = nil,
+        attention: TaskAttention? = nil,
+        origin: TaskOrigin? = nil
     ) {
         self.id = id
         self.prompt = prompt
@@ -759,6 +889,8 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
         self.updatedAtSecs = updatedAtSecs
         self.tier = tier
         self.model = model
+        self.attention = attention
+        self.origin = origin
     }
 }
 
@@ -836,6 +968,8 @@ public struct ProjectInfo: Codable, Equatable, Hashable, Identifiable, Sendable 
     public let name: String
     public let path: String
     public let activeRexSession: Bool
+    /// For a linked git worktree, the name of the repository it belongs to.
+    public let worktreeOf: String?
 
     public var id: String { path }
 
@@ -843,12 +977,14 @@ public struct ProjectInfo: Codable, Equatable, Hashable, Identifiable, Sendable 
         case name
         case path
         case activeRexSession = "active_rex_session"
+        case worktreeOf = "worktree_of"
     }
 
-    public init(name: String, path: String, activeRexSession: Bool) {
+    public init(name: String, path: String, activeRexSession: Bool, worktreeOf: String? = nil) {
         self.name = name
         self.path = path
         self.activeRexSession = activeRexSession
+        self.worktreeOf = worktreeOf
     }
 }
 

@@ -645,7 +645,10 @@ final class WireContractTests: XCTestCase {
         )
 
         // 6. All 12 pool_events entries
-        XCTAssertEqual(fixture.poolEvents.count, 12)
+        XCTAssertEqual(fixture.poolEvents.count, 13)
+        // A wrapper-to-daemon report: the daemon folds it into `task_updated` and never
+        // broadcasts it, so the app only needs to tolerate it.
+        XCTAssertEqual(fixture.poolEvents["session_status"], .unknown("session_status"))
 
         XCTAssertEqual(fixture.poolEvents["account_updated"], .accountUpdated(claudePersonal))
         XCTAssertEqual(
