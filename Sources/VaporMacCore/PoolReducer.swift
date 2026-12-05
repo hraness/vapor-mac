@@ -825,7 +825,48 @@ public enum RexFocusHelper {
     /// Escapes `sessionLabel` for an AppleScript double-quoted string literal and returns
     /// `tell application "Rex" to show "<escaped>"`.
     public static func appleScriptCommand(sessionLabel: String) -> String {
-        let escaped = sessionLabel
+        "tell application \"Rex\" to show \"\(escape(sessionLabel))\""
+    }
+
+    /// The script that brings a session's window forward in Rex and Rex to the front.
+    ///
+    /// Rex's `show` takes a session object or a session's label, not an id: a bare
+    /// `show "session:…"` fails. So the session is looked up by the id vapord reports,
+    /// then by its label, and if neither is found Rex is at least brought forward. A
+    /// daemon older than 0.5 sends no label and puts the label in the session field,
+    /// which the second step covers.
+    public static func appleScript(session: String, label: String?) -> String {
+        let id = escape(session)
+        let name = escape(label.flatMap { $0.isEmpty ? nil : $0 } ?? session)
+        var lines = ["tell application \"Rex\""]
+        if id.isEmpty {
+            lines.append("    try")
+        } else {
+            lines += [
+                "    try",
+                "        show (first session whose id ends with \"\(id)\")",
+                "    on error",
+                "        try",
+            ]
+        }
+        let indent = id.isEmpty ? "        " : "            "
+        if name.isEmpty {
+            lines.append("\(indent)activate")
+        } else {
+            lines.append("\(indent)show \"\(name)\"")
+        }
+        if id.isEmpty {
+            lines += ["    on error", "        activate", "    end try"]
+        } else {
+            lines += ["        on error", "            activate", "        end try", "    end try"]
+        }
+        lines.append("end tell")
+        return lines.joined(separator: "\n")
+    }
+
+    /// Makes text safe inside an AppleScript double-quoted string.
+    static func escape(_ text: String) -> String {
+        text
             .replacingOccurrences(of: "\0", with: "")
             .replacingOccurrences(of: "\u{2028}", with: "")
             .replacingOccurrences(of: "\u{2029}", with: "")
@@ -833,6 +874,5 @@ public enum RexFocusHelper {
             .replacingOccurrences(of: "\"", with: "\\\"")
             .replacingOccurrences(of: "\r", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
-        return "tell application \"Rex\" to show \"\(escaped)\""
     }
 }

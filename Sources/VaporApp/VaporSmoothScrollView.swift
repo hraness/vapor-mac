@@ -239,9 +239,10 @@ struct VaporSmoothScrollView<Content: View>: NSViewRepresentable {
     @ViewBuilder let content: () -> Content
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = VaporHostingScrollView(rootView: content())
+        let root = content()
+        let scrollView = VaporHostingScrollView(rootView: root)
         controller?.scrollView = scrollView
-        scrollView.update(rootView: content(), scrollToTopTrigger: scrollToTopTrigger)
+        scrollView.update(rootView: root, scrollToTopTrigger: scrollToTopTrigger)
         return scrollView
     }
 

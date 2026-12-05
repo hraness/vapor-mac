@@ -270,6 +270,29 @@ public enum LocalDaemonDiscovery {
     }
 }
 
+/// Fixed-path local `vapor` CLI binary discovery for scaffolding and ejecting extensions.
+public enum LocalVaporCLIDiscovery {
+    /// Ordered fixed candidate paths for a locally installed `vapor` CLI binary.
+    public static func candidatePaths(homeDirectory: String) -> [String] {
+        let normalizedHome = homeDirectory.hasSuffix("/")
+            ? String(homeDirectory.dropLast())
+            : homeDirectory
+        return [
+            "\(normalizedHome)/.local/bin/vapor",
+            "/opt/homebrew/bin/vapor",
+            "/usr/local/bin/vapor",
+        ]
+    }
+
+    /// Returns the first executable candidate path, or `nil` if none exist.
+    public static func findExecutable(
+        homeDirectory: String,
+        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    ) -> String? {
+        candidatePaths(homeDirectory: homeDirectory).first(where: isExecutable)
+    }
+}
+
 /// Fixed-path local `vapor-browser` discovery and 1-click Terminal installer script.
 public enum LocalBrowserDiscovery {
     public static let defaultBaseURL = URL(string: "http://127.0.0.1:7846")!

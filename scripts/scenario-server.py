@@ -85,12 +85,12 @@ def ws_read_frame(conn: socket.socket, buffered: bytearray | None = None) -> tup
 # and one whose last run failed.
 SCENARIO_PLUGINS: list[dict[str, Any]] = [
     {
-        "name": "session-namer",
-        "mode": "hook",
+        "name": "builtin:session-namer",
+        "mode": "builtin",
         "events": [],
         "capabilities": ["name_task"],
         "command": [],
-        "manifest_path": "builtin:session-namer",
+        "manifest_path": "",
         "enabled": True,
         "builtin": True,
     },
@@ -546,6 +546,7 @@ def make_vapord_handler(state: ScenarioState) -> type[BaseHTTPRequestHandler]:
                         "rex_session": match["rex_session"] if match else "vapor-mac",
                         "rex_window": match["rex_window"] if match else "main",
                         "rex_block": match["rex_block"] if match else None,
+                        "rex_session_label": match["rex_session"] if match else "vapor-mac",
                     }
                 )
                 return
@@ -765,7 +766,7 @@ def run_self_test() -> int:
         missing.read()
         assert missing.status == 404
         conn.request("GET", "/v1/plugins")
-        assert [p["name"] for p in json.loads(conn.getresponse().read())][0] == "session-namer"
+        assert [p["name"] for p in json.loads(conn.getresponse().read())][0] == "builtin:session-namer"
         conn.request("POST", "/v1/tasks/task-02/focus", body="{}", headers={"Content-Type": "application/json"})
         assert json.loads(conn.getresponse().read())["focused_block"] is True
         conn.request("GET", "/__scenario/focus-log")

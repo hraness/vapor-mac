@@ -113,12 +113,22 @@ struct MainSidebarView: View {
                 .strokeBorder(filterFocused ? VaporTheme.focusRing : VaporTheme.ruleSubtle, lineWidth: filterFocused ? 1 : 0.5)
         )
         .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-        .onTapGesture { filterFocused = true }
+        .onTapGesture {
+            if model.pane != .sessions {
+                model.cancelRename()
+                model.pane = .sessions
+            }
+            filterFocused = true
+        }
         .onChange(of: model.filterFocusRequest) { _, _ in
             filterFocused = true
         }
         .onChange(of: filterFocused) { _, focused in
             model.isFilterFocused = focused
+            if focused, model.pane != .sessions {
+                model.cancelRename()
+                model.pane = .sessions
+            }
         }
     }
 
@@ -193,6 +203,7 @@ struct MainSidebarView: View {
             if folds {
                 Button(model.showsAllRecent ? "Show fewer" : "Show all") {
                     model.showsAllRecent.toggle()
+                    model.syncSelection(store)
                 }
                 .buttonStyle(.plain)
                 .font(VaporFont.regular(10.5))
@@ -507,9 +518,9 @@ enum SessionActions {
     static func dispatchAgain(_ task: TaskRecord, store: PoolStore, model: MainWindowModel) {
         store.dispatchPrompt = task.prompt
         store.composerAttachments = []
-        if store.state.filteredProjects.contains(where: { $0.name == task.project }) {
-            store.selectedProject = task.project
-        }
+        store.selectedProject = store.state.filteredProjects.contains(where: { $0.name == task.project })
+            ? task.project
+            : nil
         if task.provider == .claude || task.provider == .codex {
             store.selectedProvider = task.provider
         }

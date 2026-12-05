@@ -142,7 +142,7 @@ struct ExtensionsSection: View {
                 }
             }
 
-            Text("An extension is a folder with a plugin.toml and a script. vapord runs it when a session starts, changes state, needs you or ends, and can ask it to name a session or pick an account. Copy a built-in one into the folder to change how it behaves.")
+            Text("An extension is a folder in ~/.config/vapor/plugins with a plugin.toml and a script. vapord runs it on session events or asks it to name a session or pick an account. Customize a built-in (or run vapor plugin eject session-namer or vapor plugin new) to make your own editable copy.")
                 .font(VaporFont.regular(11.5))
                 .foregroundStyle(VaporTheme.inkMuted)
                 .lineSpacing(3)
@@ -203,7 +203,7 @@ struct ExtensionsSection: View {
                 Circle()
                     .fill(plugin.lastError != nil ? VaporTheme.err : (plugin.enabled ? VaporTheme.ok : VaporTheme.inkSubtle))
                     .frame(width: 5.5, height: 5.5)
-                Text(plugin.name)
+                Text(plugin.displayName)
                     .font(VaporFont.regular(12))
                     .foregroundStyle(plugin.enabled ? VaporTheme.ink : VaporTheme.inkMuted)
                     .lineLimit(1)
@@ -211,10 +211,20 @@ struct ExtensionsSection: View {
                     VaporMonoChip(text: "built in")
                 }
                 if !plugin.enabled {
-                    VaporMonoChip(text: "off")
+                    VaporMonoChip(text: plugin.isBuiltin ? "replaced" : "off")
                 }
                 Spacer(minLength: 4)
-                if !plugin.manifestPath.isEmpty, !plugin.isBuiltin, store.connectionMode.isLocalLoopback {
+                if plugin.isBuiltin, plugin.enabled, store.connectionMode.isLocalLoopback {
+                    Button("Customize") {
+                        Task { await store.ejectBuiltinPlugin(plugin.displayName) }
+                    }
+                    .buttonStyle(.plain)
+                    .font(VaporFont.regular(10.5))
+                    .foregroundStyle(VaporTheme.inkSubtle)
+                    .disabled(store.isLoadingPlugins)
+                    .help("Write an editable copy to ~/.config/vapor/plugins/\(plugin.displayName)")
+                    .accessibilityIdentifier("vapor.main.extensions.customize.\(plugin.displayName)")
+                } else if !plugin.manifestPath.isEmpty, !plugin.isBuiltin, store.connectionMode.isLocalLoopback {
                     Button("Show") {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: plugin.manifestPath)])
                     }

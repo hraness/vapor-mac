@@ -916,7 +916,8 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
 
 /// Request payload for `POST /v1/tasks/{id}/rename`. A `nil` title hands the name back to
 /// the automatic namer; it is sent as an explicit `null`.
-public struct RenameTaskRequest: Encodable, Equatable, Sendable {
+/// Request payload for `POST /v1/tasks/{id}/rename`. `nil` unpins and returns to automatic naming.
+public struct RenameTaskRequest: Codable, Equatable, Sendable {
     public let title: String?
 
     public init(title: String?) {
@@ -954,7 +955,17 @@ public struct PluginInfo: Codable, Equatable, Hashable, Identifiable, Sendable {
 
     public var id: String { name }
 
-    public var isBuiltin: Bool { builtin == true }
+    public var isBuiltin: Bool {
+        builtin == true || mode == "builtin" || name.hasPrefix("builtin:")
+    }
+
+    /// Name without the `builtin:` wire prefix, for UI labels where a `built in` badge is already shown.
+    public var displayName: String {
+        if isBuiltin, name.hasPrefix("builtin:") {
+            return String(name.dropFirst("builtin:".count))
+        }
+        return name
+    }
 
     enum CodingKeys: String, CodingKey {
         case name
@@ -1041,6 +1052,8 @@ public struct FocusTaskResponse: Codable, Equatable, Hashable, Sendable {
     public let rexSession: String
     public let rexWindow: String?
     public let rexBlock: String?
+    /// The session's label in Rex. vapord 0.5 and newer send it when the session was found.
+    public let rexSessionLabel: String?
 
     enum CodingKeys: String, CodingKey {
         case focusedBlock = "focused_block"
@@ -1048,6 +1061,7 @@ public struct FocusTaskResponse: Codable, Equatable, Hashable, Sendable {
         case rexSession = "rex_session"
         case rexWindow = "rex_window"
         case rexBlock = "rex_block"
+        case rexSessionLabel = "rex_session_label"
     }
 
     public init(
@@ -1055,13 +1069,15 @@ public struct FocusTaskResponse: Codable, Equatable, Hashable, Sendable {
         needsAppActivate: Bool,
         rexSession: String,
         rexWindow: String? = nil,
-        rexBlock: String? = nil
+        rexBlock: String? = nil,
+        rexSessionLabel: String? = nil
     ) {
         self.focusedBlock = focusedBlock
         self.needsAppActivate = needsAppActivate
         self.rexSession = rexSession
         self.rexWindow = rexWindow
         self.rexBlock = rexBlock
+        self.rexSessionLabel = rexSessionLabel
     }
 }
 

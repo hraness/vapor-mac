@@ -492,6 +492,64 @@ final class PoolReducerAndHelpersTests: XCTestCase {
         )
     }
 
+    func testRexFocusScriptLooksUpTheSessionByIdThenByLabel() {
+        XCTAssertEqual(
+            RexFocusHelper.appleScript(session: "8f2c", label: "api"),
+            """
+            tell application "Rex"
+                try
+                    show (first session whose id ends with "8f2c")
+                on error
+                    try
+                        show "api"
+                    on error
+                        activate
+                    end try
+                end try
+            end tell
+            """
+        )
+        // A daemon before 0.5 sends the label in the session field and no label.
+        XCTAssertTrue(
+            RexFocusHelper.appleScript(session: "vapor", label: nil).contains(#"show "vapor""#)
+        )
+        // No session found: nothing to look up by id, the label or just Rex itself.
+        XCTAssertEqual(
+            RexFocusHelper.appleScript(session: "", label: "api"),
+            """
+            tell application "Rex"
+                try
+                    show "api"
+                on error
+                    activate
+                end try
+            end tell
+            """
+        )
+        XCTAssertFalse(RexFocusHelper.appleScript(session: "", label: nil).contains("show"))
+        // Quotes in a label cannot end the string early.
+        XCTAssertTrue(
+            RexFocusHelper.appleScript(session: #"a"b"#, label: #"x" & (do shell script "id") & ""#)
+                .contains(#"show "x\" & (do shell script \"id\") & \"""#)
+        )
+    }
+
+    func testLocalVaporCLIDiscoveryCandidatesAndLookup() {
+        XCTAssertEqual(
+            LocalVaporCLIDiscovery.candidatePaths(homeDirectory: "/Users/dev/"),
+            [
+                "/Users/dev/.local/bin/vapor",
+                "/opt/homebrew/bin/vapor",
+                "/usr/local/bin/vapor",
+            ]
+        )
+        XCTAssertEqual(
+            LocalVaporCLIDiscovery.findExecutable(homeDirectory: "/Users/dev") { $0 == "/opt/homebrew/bin/vapor" },
+            "/opt/homebrew/bin/vapor"
+        )
+        XCTAssertNil(LocalVaporCLIDiscovery.findExecutable(homeDirectory: "/Users/dev") { _ in false })
+    }
+
     // MARK: - LocalBrowserDiscovery
 
     func testLocalBrowserDiscoveryPathsAndInstallScript() {

@@ -151,6 +151,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.showPanel(focusPrompt: false)
         }
 
+        if let front = NSWorkspace.shared.frontmostApplication,
+           front.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        {
+            lastOtherFrontmostApp = front
+        }
+
         appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] note in
@@ -304,6 +310,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     // MARK: - Main window
 
     private func showMainWindow(pane: MainPane? = nil, selecting taskId: String? = nil) {
+        if !NSApp.isActive,
+           let front = NSWorkspace.shared.frontmostApplication,
+           front.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        {
+            lastOtherFrontmostApp = front
+        }
         // The panel gives way without handing focus back to the app behind it.
         if panel?.isVisible == true {
             closePanel(reason: "open_app", restoreFocus: false)
@@ -328,8 +340,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// With its window closed the app is a menu bar app again and has nothing in front.
     /// Hand the screen back to the app the person was last in, as closing the panel does.
     private func mainWindowDidClose() {
-        guard NSApp.isActive, panel?.isVisible != true,
-              let app = lastOtherFrontmostApp, !app.isTerminated else { return }
+        let otherWindowVisible = NSApp.windows.contains { win in
+            win.isVisible && win !== panel && win !== mainWindowController?.window
+        }
+        guard NSApp.isActive, panel?.isVisible != true, !otherWindowVisible,
+              let app = lastOtherFrontmostApp, !app.isTerminated, !app.isHidden else { return }
         NSApp.yieldActivation(to: app)
         app.activate()
     }
@@ -375,6 +390,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(menuFocusFilter(_:)):
             // From the panel this would close it and raise the window behind it.
             return mainWindowController?.isKey == true
+        case #selector(menuCheckForUpdates(_:)):
+            return updaterController != nil
         default:
             return true
         }

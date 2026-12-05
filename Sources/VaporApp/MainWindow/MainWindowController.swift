@@ -78,7 +78,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
         if let taskId {
             model.filter = ""
-            model.select(taskId)
+            model.select(taskId, store: store, reveal: true)
         } else if let pane {
             switch pane {
             case .newSession: model.showNewSession(store: store)
@@ -90,6 +90,11 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         if managesActivationPolicy, NSApp.activationPolicy() != .regular {
             NSApp.setActivationPolicy(.regular)
             NSApp.mainMenu = MainMenuBuilder.build()
+            if case .needsYou(let count) = store.state.statusBadge, count > 0 {
+                NSApp.dockTile.badgeLabel = TaskPresentation.badgeText(count: count)
+            } else {
+                NSApp.dockTile.badgeLabel = nil
+            }
         }
         store.recordPanelEvent("main_window_opened", detail: taskId != nil ? "session" : "\(pane.map { "\($0)" } ?? "front")")
         if window.isMiniaturized {

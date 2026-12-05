@@ -473,6 +473,8 @@ final class PoolStore {
         state.tasks = []
         state.projects = []
         state.hosts = []
+        plugins = nil
+        pluginsError = nil
         PoolReducer.clearSubscriptionRequired(state: &state)
         PoolReducer.markDisconnected(state: &state)
         notifyBadgeIfNeeded()
@@ -803,7 +805,7 @@ final class PoolStore {
                         notifyBadgeIfNeeded()
                         if shouldFetchTasksAndProjects {
                             refreshTasksAndProjects()
-                            if isPopoverOpen {
+                            if isPopoverOpen || isMainWindowOpen {
                                 maybeAutoSyncUsage(maxAgeSecs: 45)
                             }
                         }
@@ -933,17 +935,43 @@ final class PoolStore {
 
     func focusTask(_ task: TaskRecord) async {
         let start = Date()
+        let isLocal = connectionMode.isLocalLoopback
+        if isLocal, NSApp.isActive,
+           let rexApp = NSWorkspace.shared.runningApplications.first(where: {
+               $0.bundleIdentifier == "com.superlogical.rex" || $0.localizedName == "Rex"
+           })
+        {
+            // Cooperative activation on macOS 14+: yield before asking vapord so `rex -C`
+            // Remote Control can bring Rex in front of Vapor's main window.
+            NSApp.yieldActivation(to: rexApp)
+        }
         await performBusyAction(eventName: "focus_task") {
             let resp = try await self.client.focusTask(id: task.id, hostId: task.hostId)
             let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
             self.recorder.record(
                 level: .info,
                 event: "focus_task",
-                detail: "id=\(task.id) session=\(resp.rexSession)",
+                detail: "id=\(task.id) session=\(resp.rexSession) block=\(resp.focusedBlock)",
                 ms: elapsedMs
             )
-            if resp.needsAppActivate && !self.client.mode.isCloudRelay {
-                Self.activateRex(sessionLabel: resp.rexSession)
+            let sessionFound = !resp.rexSession.isEmpty
+            if resp.needsAppActivate, isLocal, sessionFound {
+                Self.activateRex(session: resp.rexSession, label: resp.rexSessionLabel)
+            }
+            if !resp.focusedBlock {
+                if !sessionFound {
+                    self.showNotice(VaporNotice(
+                        tone: .warning,
+                        message: "That session is no longer open in Rex."
+                    ))
+                } else if task.rexBlock?.isEmpty == false {
+                    // Rex switched to the right window, but the session's own pane was
+                    // closed there: say so rather than leave the person looking for it.
+                    let message = isLocal
+                        ? "That session's pane is no longer open in Rex. Its window is in front."
+                        : "That session's pane is no longer open in Rex on its host."
+                    self.showNotice(VaporNotice(tone: .warning, message: message))
+                }
             }
         }
     }
@@ -1020,8 +1048,35 @@ final class PoolStore {
         }
     }
 
-    private static func activateRex(sessionLabel: String) {
-        let scriptSource = RexFocusHelper.appleScriptCommand(sessionLabel: sessionLabel)
+    /// Ejects an editable copy of a built-in extension into `~/.config/vapor/plugins/<shortName>`,
+    /// reloads `vapord`'s extensions list, and reveals the script in Finder.
+    func ejectBuiltinPlugin(_ shortName: String) async {
+        guard allowConnections, connectionMode.isLocalLoopback else { return }
+        let home = NSHomeDirectory()
+        guard let vaporPath = LocalVaporCLIDiscovery.findExecutable(homeDirectory: home) else {
+            pluginsError = "Local vapor CLI not found in ~/.local/bin, /opt/homebrew/bin or /usr/local/bin."
+            return
+        }
+        isLoadingPlugins = true
+        let outcome = await Task.detached(priority: .userInitiated) {
+            Self.runProcess(executable: vaporPath, arguments: ["plugin", "eject", shortName])
+        }.value
+        isLoadingPlugins = false
+        if outcome.status != 0 {
+            pluginsError = outcome.stderr.isEmpty
+                ? "vapor plugin eject \(shortName) exited with status \(outcome.status)."
+                : outcome.stderr
+            return
+        }
+        await refreshPlugins(reload: true)
+        let pluginDir = URL(fileURLWithPath: "\(home)/.config/vapor/plugins/\(shortName)", isDirectory: true)
+        let scriptFile = pluginDir.appendingPathComponent("name.sh")
+        let revealTarget = FileManager.default.fileExists(atPath: scriptFile.path) ? scriptFile : pluginDir
+        NSWorkspace.shared.activateFileViewerSelecting([revealTarget])
+    }
+
+    private static func activateRex(session: String, label: String?) {
+        let scriptSource = RexFocusHelper.appleScript(session: session, label: label)
         Task.detached(priority: .userInitiated) {
             if let script = NSAppleScript(source: scriptSource) {
                 var errorInfo: NSDictionary?

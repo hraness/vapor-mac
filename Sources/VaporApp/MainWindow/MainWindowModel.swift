@@ -84,8 +84,7 @@ final class MainWindowModel {
         let folds = filter.isEmpty && !showsAllRecent && groups.done.count > TaskPresentation.recentLimit
         guard folds else { return SessionBrowser.ordered(groups) }
         let hidden = Set(groups.done.dropFirst(TaskPresentation.recentLimit).map(\.id))
-        // A selection inside the fold stays selectable: it was put there on purpose.
-        return SessionBrowser.ordered(groups).filter { !hidden.contains($0.id) || $0.id == selection }
+        return SessionBrowser.ordered(groups).filter { !hidden.contains($0.id) }
     }
 
     func selectedTask(_ store: PoolStore) -> TaskRecord? {
@@ -113,9 +112,18 @@ final class MainWindowModel {
         }
     }
 
-    func select(_ id: String) {
+    func select(_ id: String, store: PoolStore? = nil, reveal: Bool = false) {
         if renamingTaskId != nil, renamingTaskId != id {
             cancelRename()
+        }
+        if let store, !showsAllRecent,
+           let index = visibleGroups(store).done.firstIndex(where: { $0.id == id }),
+           index >= TaskPresentation.recentLimit
+        {
+            showsAllRecent = true
+        }
+        if reveal {
+            revealsSelection = true
         }
         selection = id
         pane = .sessions

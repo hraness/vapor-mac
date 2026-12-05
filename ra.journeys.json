@@ -316,7 +316,7 @@
         },
         {
           "action": "Open the session's menu.",
-          "expect": "Open in Rex, Rename, Use Automatic Name (only for a name the person chose), Copy Prompt, Show in Finder and Hide from List, in a custom menu that stays inside the window.",
+          "expect": "Open in Rex, Rename, Use Automatic Name (only for a name the person chose), Copy Prompt, Dispatch Again, Show in Finder and Hide from List, in a custom menu that stays inside the window.",
           "image": "40-main-session-menu.png"
         },
         {
@@ -335,13 +335,18 @@
           "image": "34-main-empty.png"
         },
         {
+          "action": "Open the window before any provider account has been added.",
+          "expect": "New session explains that Vapor needs a signed-in Claude, Codex or Antigravity account first, with Import Local Sign-Ins and Add an Account leading directly to Settings.",
+          "image": "43-main-no-accounts.png"
+        },
+        {
           "action": "Open Settings from the cog or the status line in the sidebar footer.",
-          "expect": "Accounts with their usage meters, Claim Reset and Add account are the first tab; Browser, Extensions, Activity and General follow. The app version is in the title strip.",
+          "expect": "Accounts with their five-hour and weekly usage meters, Claim Reset and Add account are the first tab; Browser, Extensions, Activity and General follow. The app version is in the title strip.",
           "image": "35-main-settings-accounts.png"
         },
         {
           "action": "Choose Extensions.",
-          "expect": "Each loaded extension shows what it handles; a built-in one is marked, a failing one shows its last error in red, and Open Folder and Reload are at the top.",
+          "expect": "Each loaded extension shows what it handles; a built-in one is marked with Customize to write an editable local copy, a failing one shows its last error in red, and Open Folder and Reload are at the top.",
           "image": "36-main-settings-extensions.png"
         },
         {

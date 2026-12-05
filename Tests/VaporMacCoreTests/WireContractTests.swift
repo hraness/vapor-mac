@@ -491,6 +491,10 @@ final class WireContractTests: XCTestCase {
             let focusTaskResponse: FocusTaskResponse
             let projectInfo: ProjectInfo
             let poolEvents: [String: PoolEvent]
+            let renamedTaskRecord: TaskRecord
+            let renameTaskRequest: RenameTaskRequest
+            let unpinTaskRequest: RenameTaskRequest
+            let pluginInfos: [PluginInfo]
 
             enum CodingKeys: String, CodingKey {
                 case healthResponse = "health_response"
@@ -502,6 +506,10 @@ final class WireContractTests: XCTestCase {
                 case focusTaskResponse = "focus_task_response"
                 case projectInfo = "project_info"
                 case poolEvents = "pool_events"
+                case renamedTaskRecord = "renamed_task_record"
+                case renameTaskRequest = "rename_task_request"
+                case unpinTaskRequest = "unpin_task_request"
+                case pluginInfos = "plugin_infos"
             }
         }
 
@@ -636,7 +644,8 @@ final class WireContractTests: XCTestCase {
                 needsAppActivate: false,
                 rexSession: "vapor",
                 rexWindow: "ci",
-                rexBlock: "blk-42"
+                rexBlock: "blk-42",
+                rexSessionLabel: "vapor"
             )
         )
         XCTAssertEqual(
@@ -644,11 +653,12 @@ final class WireContractTests: XCTestCase {
             ProjectInfo(name: "vapor", path: "/Users/dev/src/vapor", activeRexSession: true)
         )
 
-        // 6. All 12 pool_events entries
-        XCTAssertEqual(fixture.poolEvents.count, 13)
-        // A wrapper-to-daemon report: the daemon folds it into `task_updated` and never
-        // broadcasts it, so the app only needs to tolerate it.
+        // 6. All 14 pool_events entries
+        XCTAssertEqual(fixture.poolEvents.count, 14)
+        // Wrapper-to-daemon host-local reports: the daemon folds them into `task_updated`
+        // and never broadcasts them, so the app only needs to tolerate them.
         XCTAssertEqual(fixture.poolEvents["session_status"], .unknown("session_status"))
+        XCTAssertEqual(fixture.poolEvents["session_title"], .unknown("session_title"))
 
         XCTAssertEqual(fixture.poolEvents["account_updated"], .accountUpdated(claudePersonal))
         XCTAssertEqual(
@@ -715,6 +725,43 @@ final class WireContractTests: XCTestCase {
             fixture.poolEvents["usage_observed"],
             .usageObserved(accountId: "claude:work", provider: .claude, usage: workUsage)
         )
+
+        // 7. 0.5.0 rename and plugin_infos wire contracts
+        XCTAssertEqual(fixture.renamedTaskRecord.title, "Router lint cleanup")
+        XCTAssertEqual(fixture.renamedTaskRecord.titlePinned, true)
+        XCTAssertTrue(fixture.renamedTaskRecord.hasPinnedTitle)
+        XCTAssertEqual(fixture.renameTaskRequest, RenameTaskRequest(title: "Router lint cleanup"))
+        XCTAssertEqual(fixture.unpinTaskRequest, RenameTaskRequest(title: nil))
+        XCTAssertEqual(
+            fixture.pluginInfos,
+            [
+                PluginInfo(
+                    name: "builtin:session-namer",
+                    mode: "builtin",
+                    events: [],
+                    capabilities: ["name_task"],
+                    command: [],
+                    manifestPath: "",
+                    enabled: true,
+                    builtin: true
+                ),
+                PluginInfo(
+                    name: "notify",
+                    mode: "hook",
+                    events: ["task_lifecycle"],
+                    capabilities: [],
+                    command: ["./notify.sh"],
+                    manifestPath: "/Users/dev/.config/vapor/plugins/notify/plugin.toml",
+                    enabled: true,
+                    lastError: "plugin 'notify' exited with exit status: 1",
+                    lastRunSecs: 1765000130
+                ),
+            ]
+        )
+        XCTAssertEqual(fixture.pluginInfos[0].displayName, "session-namer")
+        XCTAssertTrue(fixture.pluginInfos[0].isBuiltin)
+        XCTAssertEqual(fixture.pluginInfos[1].displayName, "notify")
+        XCTAssertFalse(fixture.pluginInfos[1].isBuiltin)
     }
 
     // MARK: - Vapor Browser Wire Models

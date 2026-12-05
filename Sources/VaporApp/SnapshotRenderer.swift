@@ -664,10 +664,10 @@ enum SnapshotRenderer {
                 let s = store(mainWindowTasks(nowSecs: baseNow))
                 s.plugins = [
                     PluginInfo(
-                        name: "session-namer",
-                        mode: "hook",
+                        name: "builtin:session-namer",
+                        mode: "builtin",
                         capabilities: ["name_task"],
-                        manifestPath: "builtin:session-namer",
+                        manifestPath: "",
                         builtin: true
                     ),
                     PluginInfo(
