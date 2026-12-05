@@ -206,6 +206,30 @@ public struct VaporClient: Sendable {
         return session.webSocketTask(with: request)
     }
 
+    /// Pings `socket` every `interval` and cancels it when a pong doesn't arrive within
+    /// `timeout`, so a half-open connection (sleep, network change) surfaces as a receive
+    /// error and reconnects instead of showing stale data as connected.
+    public static func startHeartbeat(
+        on socket: URLSessionWebSocketTask,
+        interval: Duration = .seconds(30),
+        timeout: Duration = .seconds(10)
+    ) -> Task<Void, Never> {
+        Task.detached {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: interval)
+                if Task.isCancelled { return }
+                let pong = PongFlag()
+                socket.sendPing { error in if error == nil { pong.set() } }
+                try? await Task.sleep(for: timeout)
+                if Task.isCancelled { return }
+                if !pong.isSet {
+                    socket.cancel(with: .goingAway, reason: nil)
+                    return
+                }
+            }
+        }
+    }
+
     public func fetchHealth() async throws -> HealthResponse {
         try await sendDecoded(method: "GET", path: "/v1/health")
     }
@@ -368,3 +392,12 @@ public struct VaporClient: Sendable {
     }
     #endif
 }
+
+#if os(macOS) || os(iOS)
+private final class PongFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.withLock { value = true } }
+    var isSet: Bool { lock.withLock { value } }
+}
+#endif

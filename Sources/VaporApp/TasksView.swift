@@ -130,11 +130,13 @@ private struct TaskRowView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Text(VaporTheme.relativeTime(since: since, nowSecs: store.nowSecs))
-                        .font(VaporFont.regular(10.5))
-                        .monospacedDigit()
-                        .foregroundStyle(mark == .needsYou ? VaporTheme.warn : VaporTheme.inkSubtle)
-                        .opacity(isHovering ? 0 : 1)
+                    LiveClock(store: store) { now in
+                        Text(VaporTheme.relativeTime(since: since, nowSecs: now))
+                            .font(VaporFont.regular(10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(mark == .needsYou ? VaporTheme.warn : VaporTheme.inkSubtle)
+                            .opacity(isHovering ? 0 : 1)
+                    }
                 }
                 .padding(.leading, 8)
                 .padding(.trailing, 8)

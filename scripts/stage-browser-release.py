@@ -51,7 +51,27 @@ class HTTPSReleaseRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(request, fp, code, message, headers, newurl)
 
 
-def fetch_bytes(url, limit):
+RETRYABLE_STATUS = {403, 429, 500, 502, 503, 504}
+
+
+def fetch_bytes(url, limit, attempts=4):
+    """Fetch with backoff: rate limits and edge errors on hosted runners are transient."""
+    import time
+    import urllib.error
+    for attempt in range(attempts):
+        try:
+            return _fetch_once(url, limit)
+        except urllib.error.HTTPError as error:
+            if error.code not in RETRYABLE_STATUS or attempt == attempts - 1:
+                raise
+        except (urllib.error.URLError, TimeoutError):
+            if attempt == attempts - 1:
+                raise
+        time.sleep(2 ** attempt * 2)
+    raise AssertionError("unreachable")
+
+
+def _fetch_once(url, limit):
     request = urllib.request.Request(url, headers={"User-Agent": "Vapor-release-admission", "Accept": "application/vnd.github+json"})
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if token and urllib.parse.urlsplit(url).hostname == "api.github.com":

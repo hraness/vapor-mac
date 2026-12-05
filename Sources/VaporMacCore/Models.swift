@@ -1026,6 +1026,17 @@ public struct ProjectInfo: Codable, Equatable, Hashable, Identifiable, Sendable 
     }
 }
 
+/// The relay stamps each event with the Mac it came from, beside the event's own fields.
+public struct PoolEventOrigin: Decodable, Sendable {
+    public let hostId: String?
+    private enum CodingKeys: String, CodingKey { case hostId = "host_id" }
+
+    /// The sending Mac's id, or nil for a local daemon (which sends none).
+    public static func hostId(in data: Data) -> String? {
+        (try? JSONDecoder().decode(PoolEventOrigin.self, from: data))?.hostId
+    }
+}
+
 /// Push events streamed over `vapord`'s WebSocket endpoint (`/v1/events`).
 /// Internally tagged by `"type"` with flattened struct variants.
 public enum PoolEvent: Equatable, Hashable, Sendable {

@@ -13,7 +13,7 @@ struct PoolView: View {
     @State private var homeScrollReset = 0
     @State private var homeScrollController = VaporScrollController()
 
-    private static let installCommand = "curl -fsSL https://raw.githubusercontent.com/hraness/vapor/main/scripts/install.sh | sh"
+    private static let installCommand = LocalDaemonDiscovery.installCommand
 
     var body: some View {
         VStack(spacing: 0) {
@@ -543,30 +543,32 @@ struct PoolView: View {
                                 .monospacedDigit()
                                 .foregroundStyle(VaporTheme.inkSubtle)
 
-                            if let freshness = UsageFreshnessFormatter.formatFreshness(
-                                accounts: accounts,
-                                lastSnapshotAtSecs: store.state.lastSnapshotAtSecs,
-                                nowSecs: store.nowSecs,
-                                isSyncing: store.isSyncingUsage
-                            ) {
-                                Text("·")
-                                    .font(VaporFont.regular(10.5))
-                                    .foregroundStyle(VaporTheme.inkSubtle)
-
-                                Button {
-                                    Task { await store.syncUsage(userInitiated: true) }
-                                } label: {
-                                    Text(freshness)
+                            LiveClock(store: store) { now in
+                                if let freshness = UsageFreshnessFormatter.formatFreshness(
+                                    accounts: accounts,
+                                    lastSnapshotAtSecs: store.state.lastSnapshotAtSecs,
+                                    nowSecs: now,
+                                    isSyncing: store.isSyncingUsage
+                                ) {
+                                    Text("·")
                                         .font(VaporFont.regular(10.5))
-                                        .monospacedDigit()
-                                        .foregroundStyle(
-                                            store.isSyncingUsage ? VaporTheme.inkMuted : VaporTheme.inkSubtle
-                                        )
+                                        .foregroundStyle(VaporTheme.inkSubtle)
+
+                                    Button {
+                                        Task { await store.syncUsage(userInitiated: true) }
+                                    } label: {
+                                        Text(freshness)
+                                            .font(VaporFont.regular(10.5))
+                                            .monospacedDigit()
+                                            .foregroundStyle(
+                                                store.isSyncingUsage ? VaporTheme.inkMuted : VaporTheme.inkSubtle
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(store.isSyncingUsage)
+                                    .help("Usage syncs automatically · Click to sync now")
+                                    .accessibilityIdentifier("vapor.accounts.freshness")
                                 }
-                                .buttonStyle(.plain)
-                                .disabled(store.isSyncingUsage)
-                                .help("Usage syncs automatically · Click to sync now")
-                                .accessibilityIdentifier("vapor.accounts.freshness")
                             }
                         }
                     }
@@ -684,15 +686,17 @@ struct PoolView: View {
                     .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
                     .disabled(store.isBusy)
                 } else if let usage = account.usage, hasUsage {
-                    HStack(spacing: 9) {
-                        if let fiveHour = usage.fiveHour {
-                            VaporMiniMeter(title: "5h", window: fiveHour, nowSecs: store.nowSecs)
+                    LiveClock(store: store) { now in
+                        HStack(spacing: 9) {
+                            if let fiveHour = usage.fiveHour {
+                                VaporMiniMeter(title: "5h", window: fiveHour, nowSecs: now)
+                            }
+                            if let weekly = usage.weekly {
+                                VaporMiniMeter(title: "7d", window: weekly, nowSecs: now)
+                            }
                         }
-                        if let weekly = usage.weekly {
-                            VaporMiniMeter(title: "7d", window: weekly, nowSecs: store.nowSecs)
-                        }
+                        .fixedSize()
                     }
-                    .fixedSize()
                 } else {
                     Button(store.isSyncingUsage ? "Syncing…" : "Sync usage") {
                         Task { await store.syncUsage(userInitiated: true, hostId: account.hostId ?? account.pinnedHost) }
@@ -803,13 +807,13 @@ struct PoolView: View {
         case .unknown: VaporTheme.inkSubtle
         }
 
-        let labelText: String? = {
+        func labelText(_ now: UInt64) -> String? {
             switch readiness {
             case .ready:
                 return nil
             case .limited(let resetsAtSecs, _):
                 if let resetsAtSecs {
-                    return DurationFormatter.formatResetCountdown(resetsAtSecs: resetsAtSecs, nowSecs: store.nowSecs)
+                    return DurationFormatter.formatResetCountdown(resetsAtSecs: resetsAtSecs, nowSecs: now)
                 }
                 return "limited"
             case .held:
@@ -819,18 +823,22 @@ struct PoolView: View {
             case .unknown:
                 return nil
             }
-        }()
+        }
 
         return HStack(spacing: 4) {
             Circle()
                 .fill(color)
                 .frame(width: 5, height: 5)
-            if let labelText, showsText || readiness.isHeld || readiness == .signedOut {
-                Text(labelText)
-                    .font(VaporFont.regular(10.5))
-                    .monospacedDigit()
-                    .foregroundStyle(color)
-                    .lineLimit(1)
+            if showsText || readiness.isHeld || readiness == .signedOut {
+                LiveClock(store: store) { now in
+                    if let text = labelText(now) {
+                        Text(text)
+                            .font(VaporFont.regular(10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(color)
+                            .lineLimit(1)
+                    }
+                }
             }
         }
     }

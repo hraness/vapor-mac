@@ -65,7 +65,9 @@ final class IOSPoolStore {
     init() {
         self.isPreview = false
         let config = URLSessionConfiguration.default
-        config.waitsForConnectivity = true
+        // Fail fast offline: waiting for connectivity holds the request (and the busy
+        // spinner) until the resource timeout, which defaults to seven days.
+        config.waitsForConnectivity = false
         config.timeoutIntervalForRequest = 15
         self.session = URLSession(configuration: config)
         self.recorder = FlightRecorder(logFileURL: FlightRecorder.defaultLogFileURL())
@@ -147,7 +149,7 @@ final class IOSPoolStore {
             let startResp = try await client.startDeviceAuth(deviceName: UIDevice.current.name, kind: "ios")
             guard !Task.isCancelled, authGeneration == generation else { return nil }
             deviceAuth = startResp
-            recorder.record(level: .info, event: "ios_auth_started", detail: startResp.userCode)
+            recorder.record(level: .info, event: "ios_auth_started")
             let interval = max(2, startResp.interval)
             let deadline = Date(timeIntervalSince1970: Double(startResp.expiresAtMs) / 1_000)
             authPollTask = Task { [weak self] in
@@ -245,7 +247,7 @@ final class IOSPoolStore {
                         cloudToken = token
                         isSigningIn = false
                         deviceAuth = nil
-                        recorder.record(level: .info, event: "ios_auth_approved", detail: poll.email)
+                        recorder.record(level: .info, event: "ios_auth_approved")
                         await refreshBilling()
                         guard !Task.isCancelled, authGeneration == generation, cloudToken == token else { return }
                         await registerPushTokenIfReady()
@@ -346,13 +348,17 @@ final class IOSPoolStore {
             }
 
             activeSocket = socket
+            let connectStart = Date()
+            var receivedMessage = false
             socket.resume()
+            let heartbeat = VaporClient.startHeartbeat(on: socket)
+            defer { heartbeat.cancel() }
 
             do {
                 while !Task.isCancelled {
                     let message = try await socket.receive()
-                    attempt = 0
-                    errorMessage = nil
+                    // Action errors stay until the person acts; live updates don't clear them.
+                    receivedMessage = true
                     let data: Data
                     switch message {
                     case .string(let text):
@@ -376,7 +382,7 @@ final class IOSPoolStore {
                             shouldRefresh = true
                         }
                         let now = UInt64(Date().timeIntervalSince1970)
-                        let eventHost = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["host_id"] as? String
+                        let eventHost = PoolEventOrigin.hostId(in: data)
                         _ = PoolReducer.reduce(state: &state, event: event, nowSecs: now, hostId: eventHost)
                         if shouldRefresh {
                             refreshAll()
@@ -389,12 +395,15 @@ final class IOSPoolStore {
                 if activeSocket === socket {
                     activeSocket = nil
                 }
+                if receivedMessage, Date().timeIntervalSince(connectStart) > 30 {
+                    attempt = 0
+                }
                 attempt += 1
                 await refreshBilling()
                 guard isSignedIn, !Task.isCancelled else { return }
                 let delay = PoolReducer.markReconnecting(state: &state, attempt: attempt)
                 recorder.record(level: .warn, event: "ios_ws_disconnected", detail: "attempt=\(attempt)")
-                try? await Task.sleep(for: .seconds(delay))
+                try? await Task.sleep(for: .seconds(delay * Double.random(in: 0.8...1.2)))
             }
         }
     }

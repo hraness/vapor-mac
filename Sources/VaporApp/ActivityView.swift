@@ -96,11 +96,13 @@ struct ActivityView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(VaporTheme.relativeTime(since: entry.timestampSecs, nowSecs: store.nowSecs))
-                .font(VaporFont.regular(12))
-                .monospacedDigit()
-                .foregroundStyle(VaporTheme.inkMuted)
-                .padding(.top, 1)
+            LiveClock(store: store) { now in
+                Text(VaporTheme.relativeTime(since: entry.timestampSecs, nowSecs: now))
+                    .font(VaporFont.regular(12))
+                    .monospacedDigit()
+                    .foregroundStyle(VaporTheme.inkMuted)
+                    .padding(.top, 1)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)

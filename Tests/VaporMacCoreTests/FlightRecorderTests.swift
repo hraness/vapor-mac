@@ -69,6 +69,11 @@ final class FlightRecorderTests: XCTestCase {
         XCTAssertFalse(finalLines.isEmpty)
         let lastEvent = try decoder.decode(FlightEvent.self, from: Data(finalLines.last!.utf8))
         XCTAssertEqual(lastEvent.event, "burst_24")
+
+        let previousURL = logURL.appendingPathExtension("1")
+        let previousRaw = try String(contentsOf: previousURL, encoding: .utf8)
+        XCTAssertFalse(previousRaw.isEmpty, "The rolled-over history is kept in <name>.1.")
+        XCTAssertLessThanOrEqual(try XCTUnwrap(FileManager.default.attributesOfItem(atPath: previousURL.path)[.size] as? UInt64), 512)
     }
 
     func testDiagnosticsSnapshotEncodingRoundTrip() throws {

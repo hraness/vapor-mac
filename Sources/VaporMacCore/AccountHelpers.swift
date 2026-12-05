@@ -225,7 +225,10 @@ public enum AccountDisplayFormatter {
 
 /// Fixed-path local `vapord` discovery and macOS App Translocation / DMG mount detection.
 public enum LocalDaemonDiscovery {
-    public static let installCommand = "curl -fsSL https://raw.githubusercontent.com/hraness/vapor/main/scripts/install.sh | sh"
+    /// The `vapor`/`vapord` release this app is built against. Its tag is immutable, so the
+    /// installer script and the checksummed archive it fetches can't change under users.
+    public static let pinnedRelease = "v0.4.0"
+    public static let installCommand = "curl -fsSL https://raw.githubusercontent.com/hraness/vapor/\(pinnedRelease)/scripts/install.sh | VAPOR_VERSION=\(pinnedRelease) sh"
 
     /// Self-deleting zsh script launched in Terminal.app to install `vapor` & `vapord`.
     public static func installScript() -> String {
@@ -274,7 +277,9 @@ public enum LocalDaemonDiscovery {
 public enum LocalBrowserDiscovery {
     public static let defaultBaseURL = URL(string: "http://127.0.0.1:7846")!
 
-    public static let installCommand = "curl -fsSL https://raw.githubusercontent.com/hraness/vapor-browser/main/scripts/install.sh | sh -s -- --from-release --vapor-plugin && ~/.local/bin/vapor-browser service install"
+    /// Matches `Resources/Builtins/browser-release.json` (checked by `scripts/verify-repo.sh`).
+    public static let pinnedVersion = "0.4.3"
+    public static let installCommand = "curl -fsSL https://raw.githubusercontent.com/hraness/vapor-browser/v\(pinnedVersion)/scripts/install.sh | sh -s -- --version \(pinnedVersion) --vapor-plugin && ~/.local/bin/vapor-browser service install"
 
     /// Ordered fixed candidate `.app` bundle paths for `VaporBrowser.app`.
     public static func candidateAppPaths(homeDir: String) -> [String] {

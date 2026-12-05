@@ -5,9 +5,16 @@
 - **Always use custom Rex-native UI components**: Never use stock macOS `Menu`, `NSMenu`, `NSPopover`, `Picker`, `NSPopUpButton`, `.contextMenu`, or stock Aqua toggles/buttons/chrome in Vapor menu bar or Mac app surfaces. Use `VaporMenuTrigger` + `VaporOverlayCoordinator` (with full `Esc` / `↑` / `↓` / `Return` keyboard navigation and auto-flipping root overlay positioning), `VaporMiniSegmented`, `VaporToggleStyle`, and `VaporActionButtonStyle`.
 - **GPU-composited 120Hz smooth scrolling**: Never use raw SwiftUI `ScrollView` for main content lists or subpages. Use `VaporSmoothScrollView` (layer-backed `NSScrollView` + `VaporGPUClipView` with `layerContentsRedrawPolicy = .onSetNeedsDisplay` and custom matte `VaporOverlayScroller`) so scrolling feels buttery smooth and instantaneous like Zed.
 - **Always release & auto-update**: After merging user-facing changes to `main`, bump `VaporMacVersion.current` + `buildNumber` in `Sources/VaporMacCore/Models.swift`, push the matching `vX.Y.Z` tag so GitHub Actions publishes the signed Sparkle release, AND immediately bundle (`scripts/bundle-app.sh`), install to `/Applications/Vapor.app`, and relaunch `Vapor.app` locally for an instant dev loop.
-- **Bundled browser compatibility**: Package a separately admitted, signed and verified stable VaporBrowser 0.3.3 or newer, which keeps the authenticated page visible when control returns. Pass the exact artifact with `--browser-app PATH`; default discovered helpers and explicit paths both pass `scripts/verify-browser-helper.py` before the existing output is replaced. This compatibility guard retains the existing signing/verification path and does not replace artifact provenance or live qualification. `scripts/verify-repo.sh` includes bounded guard regressions.
+- **Bundled browser compatibility**: Package a separately admitted, signed and verified stable VaporBrowser at the version pinned in `Resources/Builtins/browser-release.json`, which keeps the authenticated page visible when control returns. Pass the exact artifact with `--browser-app PATH`; default discovered helpers and explicit paths both pass `scripts/verify-browser-helper.py` before the existing output is replaced. This compatibility guard retains the existing signing/verification path and does not replace artifact provenance or live qualification. `scripts/verify-repo.sh` includes bounded guard regressions.
 - **Hosted Browser admission**: The release workflow calls `scripts/release-bundle-app.sh`. It stages only the exact stable release in `Resources/Builtins/browser-release.json`, verifying the tag's source commit, asset ID, GitHub digest, release checksums, extracted app version/build, Developer ID team, stapled notarization and Gatekeeper acceptance before the parent bundle can be replaced. Pin updates require independently admitted canonical release evidence; never use `/latest` or a local helper to satisfy hosted release admission. The staging regression tests and offline pin check are part of `scripts/verify-repo.sh`.
 - **Preserve admitted helper bytes**: The release wrapper passes `--preserve-browser-signature`. The bundler verifies and copies that Browser without re-signing its executable or nested frameworks; it still signs the parent, parent Sparkle framework and other helpers inside out. `scripts/verify-embedded-browser.py` then compares every file, mode and symbolic-link target against the admitted source. Qualification of the final parent artifact must repeat that comparison after download.
+
+## Releases
+
+- A release is a version bump on `main`: `Sources/VaporMacCore/Models.swift` (`appVersion`, `buildNumber`), `ios/project.yml` (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`) and a `## X.Y.Z` entry in `CHANGELOG.md`. `scripts/verify-repo.sh` fails if the iOS and Mac versions differ.
+- Push the `vX.Y.Z` tag on the merged commit. `.github/workflows/release.yml` calls the shared `hraness/.github` workflow at a pinned SHA; it signs, notarizes, publishes an immutable GitHub release and the Sparkle appcast. Bump that SHA through a reviewed PR, never back to `@main`.
+- The bundled browser comes only from `Resources/Builtins/browser-release.json`. To move it, update the pin (version, source commit, asset digest) and `LocalBrowserDiscovery.pinnedVersion` together; `scripts/stage-browser-release.py` admits the release and `scripts/verify-embedded-browser.py` checks the shipped bytes.
+- After the release run passes, install the zip to `/Applications`, relaunch, and check codesign, Gatekeeper and `vapor doctor`.
 
 ## Architecture & Linux-First CI
 
@@ -18,7 +25,8 @@
   ```
 - Run `ci-cost-lint` before opening a PR on public repositories:
   ```bash
-  uv run --offline --with pyyaml python3 /Users/bg/src/hraness-github/scripts/ci-cost-lint.py /Users/bg/src/vapor-mac --visibility public
+  gh api repos/hraness/.github/contents/scripts/ci-cost-lint.py --jq .content | base64 -d > "$TMPDIR/ci-cost-lint.py"
+  uv run --offline --with pyyaml python3 "$TMPDIR/ci-cost-lint.py" . --visibility public
   ```
 
 ## Live Observability & Diagnostics

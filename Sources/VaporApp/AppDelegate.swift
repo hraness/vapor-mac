@@ -36,6 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var panel: FloatingPanel?
     private var previousFrontmostApp: NSRunningApplication?
+    /// Read from the bundle once; the badge changes far more often than the icon.
+    private lazy var menuBarIcon: NSImage? = loadMenuBarIcon()
+    private var shownBadge: PoolBadgeState?
     private var dogfoodWindow: NSWindow?
     private var sigusr1Source: DispatchSourceSignal?
     private var updaterController: SPUStandardUpdaterController?
@@ -332,7 +335,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel?.orderOut(nil)
         removeClickOutsideMonitor()
         store.setPopoverOpen(false)
-        if let prev = previousFrontmostApp, !prev.isTerminated {
+        // The panel never activates Vapor, so the app the person was using is still
+        // active, or they just clicked into another one. Hand focus back only if Vapor
+        // took it (a file chooser, an alert); otherwise this would steal it from them.
+        if NSApp.isActive, let prev = previousFrontmostApp, !prev.isTerminated {
             prev.activate()
         }
         previousFrontmostApp = nil
@@ -444,10 +450,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The menu bar item shows the plain icon, dimmed when the daemon is unreachable, and a
     /// count badge only while sessions are waiting on the person.
     private func updateStatusIcon(for badge: PoolBadgeState) {
-        guard let button = statusItem?.button else { return }
+        guard let button = statusItem?.button, badge != shownBadge else { return }
+        shownBadge = badge
         let description = TaskPresentation.badgeDescription(badge)
 
-        if let custom = loadMenuBarIcon() {
+        if let custom = menuBarIcon {
             button.image = custom
         } else {
             let fallback = NSImage(
