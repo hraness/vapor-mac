@@ -2,6 +2,10 @@
 
 All notable changes to Vapor for macOS will be documented in this file.
 
+## 0.8.0
+
+- **License: FSL-1.1-MIT** — Vapor for macOS is now licensed under the Functional Source License with an MIT future license. Each release becomes MIT two years after it ships.
+
 ## 0.6.1
 
 - **Keep Quotas Visible During Active Work** — Home shows account usage before detailed tasks, even with eight active tasks and a three-line prompt. A compact blocked/working summary offers **View work** to jump to task details; clicking **Home** returns to quota usage. Includes a busy-state Retina checkpoint and updated journeys.

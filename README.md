@@ -84,4 +84,4 @@ bash scripts/bundle-app.sh --out dist/Vapor.app
 
 ## License
 
-[MIT](LICENSE)
+[FSL-1.1-MIT](LICENSE) (Functional Source License, MIT future license). You may use, modify, and redistribute Vapor for macOS for any purpose other than a competing commercial product or service. Each release becomes available under MIT two years after it ships.
