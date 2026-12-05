@@ -6,7 +6,7 @@ import SwiftUI
 /// Flipped `NSClipView` with GPU-backed layer compositing (`layerContentsRedrawPolicy = .onSetNeedsDisplay`)
 /// so scrolling composites existing GPU layers at 120Hz ProMotion without
 /// re-rasterizing the viewport on every scroll tick.
-private final class VaporGPUClipView: NSClipView {
+final class VaporGPUClipView: NSClipView {
     override var isFlipped: Bool { true }
 
     override init(frame frameRect: NSRect) {
@@ -23,7 +23,7 @@ private final class VaporGPUClipView: NSClipView {
 }
 
 /// Ultra-minimal matte overlay scrollbar matching Zed/Rex aesthetics (zero Aqua chrome).
-private final class VaporOverlayScroller: NSScroller {
+final class VaporOverlayScroller: NSScroller {
     override class var isCompatibleWithOverlayScrollers: Bool { true }
 
     override init(frame frameRect: NSRect) {
@@ -149,6 +149,18 @@ final class VaporScrollController {
 
     func scrollToTop(animated: Bool = true) {
         scrollTo(y: 0, animated: animated)
+    }
+
+    /// Scrolls just far enough that the band from `top` to `bottom` (document coordinates)
+    /// is visible. Does nothing when it already is.
+    func reveal(top: CGFloat, bottom: CGFloat) {
+        guard let scrollView else { return }
+        let visible = scrollView.contentView.bounds
+        if top < visible.minY {
+            scrollTo(y: top, animated: false)
+        } else if bottom > visible.maxY {
+            scrollTo(y: bottom - visible.height, animated: false)
+        }
     }
 
     func scrollTo(y: CGFloat, animated: Bool = true) {

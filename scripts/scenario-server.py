@@ -191,9 +191,14 @@ class ScenarioState:
                     "session_id": "sess-02",
                     "pid": 4108,
                     "state": "waiting",
-                    "headline": "Waiting for approval on backoff cap",
+                    "headline": "Allow Bash: cargo test --workspace",
                     "created_at_secs": t - 420,
                     "updated_at_secs": t - 45,
+                    "attention": {
+                        "kind": "permission",
+                        "message": "Allow Bash: cargo test --workspace",
+                        "since_secs": t - 45,
+                    },
                 },
             ]
 

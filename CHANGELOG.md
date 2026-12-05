@@ -2,6 +2,14 @@
 
 All notable changes to Vapor for macOS will be documented in this file.
 
+## 0.9.0
+
+- **Needs you** — The menu bar item shows an amber count only for sessions the daemon reports as waiting on a named request (permission, question, sign-in, limit or error), and nothing otherwise. Those sessions are listed first on Home, tinted, with the request in the row. Requires `vapord` 0.4.0; with an older daemon there is no count rather than a guessed one. Sessions started by hand with `vapor claude` are listed too.
+- **Compact Home** — Every session is two lines: a state mark and title, then where it runs, the model and what it last reported. Sessions come first (Needs you, Working, Ready), then accounts as single lines with inline 5h and 7d meters, then finished work folded to six rows.
+- **Prompt field** — Grows with its text up to ten lines, then scrolls. Return and Shift-Return make a new line; Command-Return dispatches. Paste or drop files, folders and images, or use the paperclip; long pasted text becomes an attachment. Attachments are sent to the agent as file paths.
+- **Project picker** — Opens inside the panel with a search field. Repositories show where they live, projects open in Rex are listed first, and git worktrees are folded into their repository unless open, recent, selected or searched for. Long names are cut in the middle, never at the edge.
+- **Chrome** — The header `+` is gone (adding an account is below the account list), Settings is a cog in the footer, and every icon comes from one verified set in the bundled font.
+
 ## 0.8.1
 
 - Share wire models, authenticated networking, secure token storage and visual components with a new iOS 17+ companion.

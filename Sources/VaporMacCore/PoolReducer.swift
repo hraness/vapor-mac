@@ -12,7 +12,8 @@ public enum ConnectionState: Equatable, Hashable, Sendable {
 public enum PoolBadgeState: Equatable, Hashable, Sendable {
     case offline
     case healthy
-    case attention
+    /// This many sessions are stopped on a request only a person can answer.
+    case needsYou(count: Int)
 }
 
 /// Parsed `vapord` endpoint supporting HTTP, WebSocket, and Unix domain sockets.
@@ -122,10 +123,12 @@ public struct NotificationIntent: Equatable, Hashable, Sendable {
 
 /// Cooldown and deduplication policy for user-facing notifications.
 public struct NotificationPolicy: Equatable, Sendable {
+    public static let needsYouCategory = "needs_you"
     public static let limitHitCategory = "limit_hit"
     public static let resetEligibleCategory = "reset_eligible"
     public static let handoffCommittedCategory = "handoff_committed"
 
+    public static let needsYouCooldownSecs: UInt64 = 20
     public static let limitHitCooldownSecs: UInt64 = 60
     public static let resetEligibleCooldownSecs: UInt64 = 300
     public static let handoffCommittedCooldownSecs: UInt64 = 5
@@ -153,6 +156,8 @@ public struct NotificationPolicy: Equatable, Sendable {
 
     public static func cooldownSecs(for category: String) -> UInt64 {
         switch category {
+        case needsYouCategory:
+            return needsYouCooldownSecs
         case limitHitCategory:
             return limitHitCooldownSecs
         case resetEligibleCategory:
@@ -237,6 +242,36 @@ public struct NotificationPolicy: Equatable, Sendable {
              .unknown:
             return nil
         }
+    }
+
+    /// A task started waiting on the person: notify once per request. A redraw of the same
+    /// request (same `sinceSecs`) is the same interruption, and a task that flickers in and
+    /// out of the state is held to one notification per cooldown.
+    public mutating func evaluateNeedsYou(
+        task: TaskRecord,
+        previous: TaskRecord?,
+        hasInitialSnapshot: Bool,
+        nowSecs: UInt64
+    ) -> NotificationIntent? {
+        guard hasInitialSnapshot, task.needsYou, let attention = task.attention else {
+            return nil
+        }
+        if let previous, previous.needsYou, previous.attention?.sinceSecs == attention.sinceSecs {
+            return nil
+        }
+        let key = CooldownKey(category: Self.needsYouCategory, accountId: task.id)
+        guard canEmit(key: key, cooldown: Self.needsYouCooldownSecs, nowSecs: nowSecs) else {
+            return nil
+        }
+        lastEmittedAt[key] = nowSecs
+        let message = attention.message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return NotificationIntent(
+            identifier: "needs_you:\(task.id)",
+            title: "Needs you · \(TaskPresentation.title(task))",
+            body: message.isEmpty ? attention.kind.label : "\(attention.kind.label): \(message)",
+            category: Self.needsYouCategory,
+            accountId: task.accountId ?? ""
+        )
     }
 
     private func canEmit(key: CooldownKey, cooldown: UInt64, nowSecs: UInt64) -> Bool {
@@ -346,15 +381,22 @@ public struct PoolState: Equatable, Sendable {
         return false
     }
 
+    /// Tasks stopped on a request only a person can answer, oldest request first.
+    public var needsYouTasks: [TaskRecord] {
+        tasks.filter(\.needsYou).sorted(by: TaskPresentation.waitedLonger)
+    }
+
     /// High-level badge state for the menu bar icon.
+    ///
+    /// The badge means exactly one thing: a session is waiting on the person. Account
+    /// housekeeping (a signed-out login, a reset to claim) is shown in the panel, never here,
+    /// so the badge can be trusted.
     public var statusBadge: PoolBadgeState {
         guard case .connected = connection else {
             return .offline
         }
-        let needsAttention = accounts.contains { account in
-            account.readiness.needsAttention || (account.usage?.earnedResetAvailable == true)
-        }
-        return needsAttention ? .attention : .healthy
+        let count = tasks.filter(\.needsYou).count
+        return count > 0 ? .needsYou(count: count) : .healthy
     }
 
     public func accountLabel(for accountId: String) -> String {
@@ -616,17 +658,26 @@ public enum PoolReducer {
         case .taskUpdated(let task):
             let existingIdx = state.tasks.firstIndex(where: { $0.id == task.id })
             let previousState: TaskState?
+            let previousTask: TaskRecord?
             if let idx = existingIdx {
                 guard task.updatedAtSecs >= state.tasks[idx].updatedAtSecs else {
                     return []
                 }
+                previousTask = state.tasks[idx]
                 previousState = state.tasks[idx].state
                 state.tasks[idx] = task
             } else {
+                previousTask = nil
                 previousState = nil
                 state.tasks.append(task)
             }
             state.tasks = sortAndCapTasks(state.tasks)
+            let needsYouIntent = state.notificationPolicy.evaluateNeedsYou(
+                task: task,
+                previous: previousTask,
+                hasInitialSnapshot: state.hasInitialSnapshot,
+                nowSecs: nowSecs
+            )
 
             let taskLabel = taskDisplayTitle(task)
             let tag = taskDetailTag(task)
@@ -645,7 +696,7 @@ public enum PoolReducer {
             } else if previousState != task.state {
                 let verb: String? = switch task.state {
                 case .working: "Working"
-                case .waiting: "Waiting"
+                case .waiting: task.needsYou ? "Needs you" : "Waiting"
                 case .exited: "Finished"
                 case .failed: "Failed"
                 case .launching, .idle, .unknown: nil
@@ -664,7 +715,7 @@ public enum PoolReducer {
                     )
                 }
             }
-            return []
+            return needsYouIntent.map { [$0] } ?? []
 
         case .taskRemoved(let taskId):
             if let idx = state.tasks.firstIndex(where: { $0.id == taskId }) {

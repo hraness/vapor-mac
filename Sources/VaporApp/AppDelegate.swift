@@ -42,6 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var globalHotkey: GlobalHotkey?
     private var escapeKeyMonitor: Any?
     private var clickOutsideMonitor: Any?
+    /// The press now held outside the panel has moved: it is a drag, perhaps of a file on
+    /// its way to the prompt, not a click away.
+    private var outsidePressIsDrag = false
+    private var isClosingPanel = false
 
     private static var isWindowMode: Bool {
         ProcessInfo.processInfo.environment["VAPOR_MAC_WINDOW_MODE"] == "1"
@@ -116,11 +120,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NotificationManager.shared.registerDelegateIfBundled()
         }
 
+        // Pasted images and long pasted text are kept as files so agents can read them;
+        // week-old ones are no longer needed.
+        Task.detached(priority: .utility) {
+            ComposerAttachmentStore.pruneOldFiles()
+        }
+
         NotificationManager.shared.onNotificationClick = { [weak self] in
             self?.showPanel(focusPrompt: false)
         }
 
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
             button.target = self
             button.action = #selector(togglePanel(_:))
@@ -152,6 +162,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.handleGlobalHotkey()
         }
 
+        // A menu's search field takes the keyboard; when the menu closes, the prompt gets
+        // it back, so typing and Command-Return keep working.
+        overlayCoordinator.onSearchMenuDismiss = { [weak self] in
+            guard let self, !self.isClosingPanel, self.store.page == .pool else { return }
+            self.store.promptFocusRequest &+= 1
+        }
+
         escapeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else {
                 return event
@@ -161,13 +178,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard isPanelEvent || isDogfoodEvent else {
                 return event
             }
+            // While an input method is composing, Return, Escape and the arrows belong to
+            // it: they confirm, cancel or move through its candidates.
+            if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true {
+                return event
+            }
             if self.overlayCoordinator.handleKeyDown(event) {
                 return nil
             }
-            guard event.keyCode == 53 else {
-                return event
+            // Command-Return dispatches from anywhere in the panel. With the keyboard in
+            // the prompt the prompt handles it itself; this covers focus being elsewhere
+            // (after Tab, after a menu) so the footer's "Dispatch ⌘↩" is always true.
+            let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            if (event.keyCode == 36 || event.keyCode == 76), modifiers == [.command],
+               self.store.page == .pool,
+               !(event.window?.firstResponder is VaporComposerTextView)
+            {
+                if case .connected = self.store.state.connection {
+                    Task { await self.store.dispatchTask() }
+                }
+                return nil
             }
-            if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true {
+            guard event.keyCode == 53 else {
                 return event
             }
             if self.store.page != .pool {
@@ -240,7 +272,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handleGlobalHotkey() {
-        guard let panel else { return }
+        // The file chooser belongs to the open panel; closing the panel under it would
+        // strand it.
+        guard let panel, !store.isChoosingFiles else { return }
         if panel.isVisible && (panel.isKeyWindow || NSApplication.shared.isActive) {
             closePanel()
             return
@@ -250,7 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func togglePanel(_ sender: AnyObject?) {
-        guard let panel else { return }
+        guard let panel, !store.isChoosingFiles else { return }
         if panel.isVisible {
             closePanel()
         } else {
@@ -277,7 +311,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func closePanel() {
+        isClosingPanel = true
         overlayCoordinator.dismiss()
+        isClosingPanel = false
         panel?.orderOut(nil)
         removeClickOutsideMonitor()
         store.setPopoverOpen(false)
@@ -323,9 +359,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func installClickOutsideMonitor() {
         removeClickOutsideMonitor()
-        clickOutsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+        // A click in another app closes the panel. It closes when the button comes up,
+        // not when it goes down: a press that turns into a drag may be a file being
+        // carried to the prompt, and the panel has to be there to receive it.
+        clickOutsideMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown]
+        ) { [weak self] event in
+            let type = event.type
             Task { @MainActor in
-                self?.closePanel()
+                guard let self else { return }
+                switch type {
+                case .leftMouseDown:
+                    self.outsidePressIsDrag = false
+                case .leftMouseDragged:
+                    self.outsidePressIsDrag = true
+                default:
+                    let wasDrag = type == .leftMouseUp && self.outsidePressIsDrag
+                    self.outsidePressIsDrag = false
+                    // A drag that ends on the panel is a drop; one that ends anywhere else
+                    // (selecting text, moving a window) is the person working elsewhere.
+                    let endedOnPanel = self.panel.map { $0.isVisible && $0.frame.contains(NSEvent.mouseLocation) } ?? false
+                    // A file chooser opened from the panel is this app's own window in
+                    // another process; a click in it is not a click away from the panel.
+                    guard !(wasDrag && endedOnPanel), !self.store.isChoosingFiles else { return }
+                    self.closePanel()
+                }
             }
         }
     }
@@ -337,79 +395,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func loadMenuBarIcon(attention: Bool) -> NSImage? {
-        let baseImage: NSImage? = {
-            let candidateBundles: [Bundle] = {
-                var bundles: [Bundle] = [Bundle.main]
-                if let resURL = Bundle.main.resourceURL?.appendingPathComponent("VaporMac_VaporApp.bundle"),
-                   let resBundle = Bundle(url: resURL)
-                {
-                    bundles.append(resBundle)
-                }
-                if let execDir = Bundle.main.executableURL?.deletingLastPathComponent(),
-                   let devBundle = Bundle(url: execDir.appendingPathComponent("VaporMac_VaporApp.bundle"))
-                {
-                    bundles.append(devBundle)
-                }
-                return bundles
-            }()
-            for bundle in candidateBundles {
-                if let url = bundle.url(forResource: "MenuBarIcon@2x", withExtension: "png")
-                    ?? bundle.url(forResource: "MenuBarIcon", withExtension: "png"),
-                   let img = NSImage(contentsOf: url)
-                {
-                    img.size = NSSize(width: 18, height: 18)
-                    return img
-                }
+    private func loadMenuBarIcon() -> NSImage? {
+        let candidateBundles: [Bundle] = {
+            var bundles: [Bundle] = [Bundle.main]
+            if let resURL = Bundle.main.resourceURL?.appendingPathComponent("VaporMac_VaporApp.bundle"),
+               let resBundle = Bundle(url: resURL)
+            {
+                bundles.append(resBundle)
             }
-            return nil
+            if let execDir = Bundle.main.executableURL?.deletingLastPathComponent(),
+               let devBundle = Bundle(url: execDir.appendingPathComponent("VaporMac_VaporApp.bundle"))
+            {
+                bundles.append(devBundle)
+            }
+            return bundles
         }()
-
-        guard let baseImage else { return nil }
-
-        if !attention {
-            baseImage.isTemplate = true
-            return baseImage
+        for bundle in candidateBundles {
+            if let url = bundle.url(forResource: "MenuBarIcon@2x", withExtension: "png")
+                ?? bundle.url(forResource: "MenuBarIcon", withExtension: "png"),
+               let img = NSImage(contentsOf: url)
+            {
+                img.size = NSSize(width: 18, height: 18)
+                img.isTemplate = true
+                return img
+            }
         }
-
-        let size = NSSize(width: 18, height: 18)
-        let badged = NSImage(size: size, flipped: false) { rect in
-            baseImage.draw(in: rect)
-            let dotRect = NSRect(x: rect.width - 5.2, y: rect.height - 5.2, width: 4.4, height: 4.4)
-            NSColor.black.setFill()
-            NSBezierPath(ovalIn: dotRect).fill()
-            return true
-        }
-        badged.isTemplate = true
-        return badged
+        return nil
     }
 
+    /// The menu bar item shows the plain icon, dimmed when the daemon is unreachable, and a
+    /// count badge only while sessions are waiting on the person.
     private func updateStatusIcon(for badge: PoolBadgeState) {
         guard let button = statusItem?.button else { return }
-        let description: String
-        let fallbackSymbol: String
-        switch badge {
-        case .offline:
-            description = "Vapor (Offline)"
-            fallbackSymbol = "cloud.slash"
-        case .healthy:
-            description = "Vapor (Connected)"
-            fallbackSymbol = "cloud.fill"
-        case .attention:
-            description = "Vapor (Needs Attention)"
-            fallbackSymbol = "exclamationmark.icloud.fill"
-        }
+        let description = TaskPresentation.badgeDescription(badge)
 
-        if let custom = loadMenuBarIcon(attention: badge == .attention) {
+        if let custom = loadMenuBarIcon() {
             button.image = custom
         } else {
-            let fallback = NSImage(systemSymbolName: fallbackSymbol, accessibilityDescription: description)
+            let fallback = NSImage(
+                systemSymbolName: badge == .offline ? "cloud.slash" : "cloud.fill",
+                accessibilityDescription: description
+            )
             fallback?.isTemplate = true
             button.image = fallback
         }
         button.image?.accessibilityDescription = description
         button.appearsDisabled = (badge == .offline)
         button.toolTip = description
+        button.setAccessibilityLabel(description)
+
+        if case .needsYou(let count) = badge {
+            button.imagePosition = .imageLeading
+            button.attributedTitle = StatusItemBadge.title(count: count)
+        } else {
+            button.imagePosition = .imageOnly
+            button.attributedTitle = NSAttributedString(string: "")
+        }
     }
 }
 

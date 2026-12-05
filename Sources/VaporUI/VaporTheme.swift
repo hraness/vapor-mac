@@ -49,17 +49,30 @@ public enum VaporFont {
 
 // MARK: - Verified OpenMono Nerd Font Glyphs (Mirrors vapor.town @vaportown/ui NERD_GLYPHS)
 
+/// The icon set, drawn from the bundled OpenMono Nerd font so every icon shares one weight
+/// and grid. Codicons throughout; an Octicon only where Codicons has no equivalent. Every
+/// code point here is verified present in the bundled font.
 public enum VaporGlyph: String, Sendable {
-    case sync = "\u{F46A}"         // oct-sync
+    // Navigation and chrome
+    case gear = "\u{EB51}"         // cod-settings_gear: settings
+    case search = "\u{EA6D}"       // cod-search
+    case send = "\u{EAA1}"         // cod-arrow_up: dispatch
+    case refresh = "\u{EB37}"      // cod-refresh
+    case folder = "\u{EA83}"       // cod-folder: project
+    case branch = "\u{EA68}"       // cod-git_branch: worktree
+    // Task state marks
+    // (needs you uses `warning`)
+    case stateWorking = "\u{EA71}"   // cod-circle_filled
+    case stateLaunching = "\u{EBB5}" // cod-circle_large
+    case stateReady = "\u{EABC}"     // cod-circle_outline
+    // Existing set
     case add = "\u{EA60}"          // cod-add
-    case sliders = "\u{EB52}"      // cod-settings
     case ellipsis = "\u{EA7C}"     // cod-ellipsis
     case check = "\u{EAB2}"        // cod-check
     case close = "\u{EA76}"        // cod-close
     case chevronDown = "\u{EAB4}"  // cod-chevron_down
     case chevronRight = "\u{EAB6}" // cod-chevron_right
     case chevronLeft = "\u{EAB5}"  // cod-chevron_left
-    case arrowDown = "\u{F433}"    // oct-arrow_down
     case key = "\u{F43D}"          // oct-key
     case pause = "\u{EAD1}"        // cod-debug_pause
     case play = "\u{EB2C}"         // cod-play
@@ -68,10 +81,12 @@ public enum VaporGlyph: String, Sendable {
     case error = "\u{EA87}"        // cod-error
     case pass = "\u{EBA4}"         // cod-pass
     case info = "\u{EA74}"         // cod-info
-    case globe = "\u{EB01}"        // cod-globe
     case terminal = "\u{EA85}"     // cod-terminal
     case external = "\u{EB14}"     // cod-link_external
     case copy = "\u{EBCC}"         // cod-copy
+    case file = "\u{EA7B}"         // cod-file
+    case fileMedia = "\u{EAEA}"    // cod-file_media
+    case paperclip = "\u{F4FB}"    // oct-paperclip: attach
 }
 
 public struct VaporGlyphIcon: View {
@@ -359,6 +374,59 @@ public struct VaporPrecisionMeter: View {
                     .frame(width: 46)
             }
         }
+    }
+}
+
+// MARK: - Inline Usage Meter (one account row holds both windows)
+
+/// A quota window in ~70pt: label, a short bar and the percent used. The reset time is in
+/// the tooltip, and replaces the percent once the window is nearly spent, when it is the
+/// number that matters.
+public struct VaporMiniMeter: View {
+    public init(title: String, window: QuotaWindow, nowSecs: UInt64) { self.title = title; self.window = window; self.nowSecs = nowSecs }
+    public let title: String
+    public let window: QuotaWindow
+    public let nowSecs: UInt64
+
+    public var body: some View {
+        let fraction = window.clampedFractionUsed
+        let barColor = VaporTheme.quotaColor(for: fraction)
+        let percent = Int(window.percentUsed.rounded())
+        let reset = window.resetsAtSecs.map {
+            DurationFormatter.formatResetCountdown(resetsAtSecs: $0, nowSecs: nowSecs)
+        }
+        let nearlySpent = fraction >= 0.90
+
+        HStack(spacing: 4) {
+            Text(title)
+                .font(VaporFont.regular(10))
+                .foregroundStyle(VaporTheme.inkSubtle)
+
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(VaporTheme.meterTrack)
+                if fraction > 0 {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(barColor)
+                        .frame(width: max(2.5, 30 * fraction))
+                }
+            }
+            .frame(width: 30, height: 3.5)
+
+            Text(nearlySpent ? (reset ?? "\(percent)%") : "\(percent)%")
+                .font(VaporFont.regular(10))
+                .monospacedDigit()
+                .foregroundStyle(nearlySpent ? VaporTheme.err : VaporTheme.inkMuted)
+                .lineLimit(1)
+                .frame(minWidth: 26, alignment: .trailing)
+        }
+        .help(
+            "\(title) window · \(percent)% used" + (reset.map { " · resets in \($0)" } ?? "")
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "\(title) usage \(percent) percent" + (reset.map { ", resets in \($0)" } ?? "")
+        )
     }
 }
 

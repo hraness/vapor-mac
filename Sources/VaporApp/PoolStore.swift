@@ -57,6 +57,12 @@ final class PoolStore {
     var page: PopoverPage = .pool
     var selectedTab: MainTab = .home
     var dispatchPrompt = ""
+    /// Files, images and long pasted text attached to the prompt being written.
+    var composerAttachments: [ComposerAttachment] = []
+    /// Bumped to ask the prompt field to take keyboard focus.
+    var promptFocusRequest = 0
+    /// A system file chooser is open: the panel must stay up while the person uses it.
+    var isChoosingFiles = false
     var selectedProject: String?
     var selectedProvider: ProviderKind = .claude
     var shouldFocusPrompt = false
@@ -839,6 +845,10 @@ final class PoolStore {
 
             if case .success(let tasks) = tasksRes, self.taskMutationGeneration == startGeneration {
                 PoolReducer.setTasks(state: &self.state, tasks: tasks)
+                // The menu bar count comes from the task list, which only this request
+                // carries in full: sessions already waiting when the app starts or
+                // reconnects must show at once.
+                self.notifyBadgeIfNeeded()
             }
             if case .success(let projects) = projectsRes {
                 PoolReducer.setProjects(state: &self.state, projects: projects)
@@ -853,8 +863,11 @@ final class PoolStore {
     }
 
     func dispatchTask() async {
-        let trimmed = dispatchPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        // A second ⌘↩ while the first is still on its way must not dispatch twice.
+        guard !isBusy,
+              ComposerPrompt.canSubmit(text: dispatchPrompt, attachments: composerAttachments)
+        else { return }
+        let trimmed = ComposerPrompt.assemble(text: dispatchPrompt, attachments: composerAttachments)
 
         let start = Date()
         await performBusyAction(eventName: "dispatch_task") {
@@ -878,6 +891,7 @@ final class PoolStore {
                 ms: elapsedMs
             )
             self.dispatchPrompt = ""
+            self.composerAttachments = []
             self.selectedTab = .home
             self.refreshTasksAndProjects()
         }
@@ -908,6 +922,7 @@ final class PoolStore {
                 self.taskMutationGeneration &+= 1
                 let now = UInt64(Date().timeIntervalSince1970)
                 _ = PoolReducer.reduce(state: &self.state, event: .taskRemoved(taskId: id), nowSecs: now)
+                self.notifyBadgeIfNeeded()
             }
         }
     }

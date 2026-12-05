@@ -2,32 +2,27 @@
   "version": 1,
   "journeys": {
     "home-accounts-and-tasks": {
-      "title": "See quotas alongside dispatched work on Home",
-      "start": "macOS 14+, Swift 6, and the mac-ui host-run lane. Uses real SwiftUI views with synthetic state. The mac-ui scenario harness separately clicks View work, verifies a visible task row, and returns to account usage with Home.",
+      "title": "See sessions that need you, running work and quotas on Home",
+      "start": "macOS 14+, Swift 6, and the mac-ui host-run lane. Uses real SwiftUI views with synthetic state. The mac-ui scenario harness separately dispatches a task, verifies its row and the Needs you section on Home, and expands Add account.",
       "steps": [
         {
-          "action": "Open Home with no tasks and a long selected project name.",
-          "expect": "The project pill truncates, toolbar actions keep their positions, and accounts with quota bars appear first.",
+          "action": "Open Home with no sessions and a long selected project name.",
+          "expect": "The project pill truncates in the middle, the send button keeps its position, and accounts appear directly under the composer, one line each with inline 5h and 7d meters. Settings is a cog in the footer; there is no + button in the header.",
           "image": "01-home-accounts-first.png"
         },
         {
-          "action": "Show a blocked task and a working task in the same Home view.",
-          "expect": "A compact blocked/working summary offers View work; account quota bars remain above detailed tasks, with the composer and bottom navigation visible.",
-          "image": "02-home-with-active-tasks.png"
+          "action": "Show two sessions waiting on the person, two running and one ready.",
+          "expect": "Needs you is the first section, amber, with the oldest request on top; each row is two lines and says the kind of request and its text. Working and Ready follow, then Accounts. The footer Home tab counts live sessions.",
+          "image": "17-home-needs-you.png"
         },
         {
-          "action": "Show eight active tasks, a long project name and a three-line prompt.",
-          "expect": "The compact summary reports four blocked and four working tasks while all three accounts and their quota bars remain visible in the initial viewport.",
+          "action": "Show eight running sessions, a long project name and a three-line prompt.",
+          "expect": "The composer grows to fit all three lines, each session takes two lines, and at least seven rows are visible without scrolling. The footer shows the Dispatch shortcut.",
           "image": "08-home-busy-multiline.png"
         },
         {
-          "action": "Show active work with heavy, standard and light model metadata.",
-          "expect": "Provider artwork and model tier bars remain distinct from status colors, while account usage stays above the task list.",
-          "image": "16-active-tasks-model-tiers.png"
-        },
-        {
-          "action": "Finish all tasks and return to Home.",
-          "expect": "Accounts appear first again. Completed history remains below accounts and browser status, without pushing quotas down the initial viewport.",
+          "action": "Finish all sessions and return to Home.",
+          "expect": "Accounts lead again. Finished sessions are listed under Recent, below accounts and browser status.",
           "image": "06-home-completed-tasks.png"
         }
       ],
@@ -63,6 +58,85 @@
       "sources": [
         "Sources/VaporApp/PoolView.swift",
         "Sources/VaporApp/PoolStore.swift",
+        "Sources/VaporApp/SnapshotRenderer.swift"
+      ]
+    },
+    "project-picker": {
+      "title": "Choose the project a dispatched task runs in",
+      "start": "Same offscreen runner as home-accounts-and-tasks. The daemon reports repositories and many look-alike git worktrees.",
+      "steps": [
+        {
+          "action": "Open the project picker with nothing typed.",
+          "expect": "The menu opens inside the panel with a search field. Auto is first and says how it chooses. Repositories show their location; projects open in Rex are tagged and listed first; worktrees are folded away unless open, recent or selected, and are marked with a branch icon. No name is clipped at the edge: long names are cut in the middle.",
+          "image": "18-project-picker-open.png"
+        },
+        {
+          "action": "Type part of a repository name.",
+          "expect": "The list narrows to the repository and its worktrees, repository first; each worktree says which repository it belongs to when there is room.",
+          "image": "19-project-picker-search.png"
+        }
+      ],
+      "run": [
+        "bash",
+        "scripts/replay-home.sh"
+      ],
+      "sources": [
+        "Sources/VaporApp/PoolView.swift",
+        "Sources/VaporApp/VaporCustomMenu.swift",
+        "Sources/VaporMacCore/ProjectCatalog.swift",
+        "Sources/VaporApp/SnapshotRenderer.swift"
+      ]
+    },
+    "needs-you-badge": {
+      "title": "Notice from the menu bar that a session needs you",
+      "start": "Same offscreen runner. The badge is drawn only for sessions the daemon reports as waiting on a named request (permission, question, sign-in, limit or error).",
+      "steps": [
+        {
+          "action": "Look at the menu bar item with zero, one, three and twelve sessions waiting, on dark and light menu bars.",
+          "expect": "With none waiting the item is the plain icon. Otherwise an amber capsule with the count sits beside it, legible on both bars, capped at 9+.",
+          "image": "20-menu-bar-badge.png"
+        },
+        {
+          "action": "Open the panel while sessions are waiting.",
+          "expect": "The same sessions are at the top of Home under Needs you, with the request text; answering one in its terminal removes it from the section and lowers the count.",
+          "image": "17-home-needs-you.png"
+        }
+      ],
+      "run": [
+        "bash",
+        "scripts/replay-home.sh"
+      ],
+      "sources": [
+        "Sources/VaporApp/StatusItemBadge.swift",
+        "Sources/VaporApp/AppDelegate.swift",
+        "Sources/VaporMacCore/PoolReducer.swift",
+        "Sources/VaporMacCore/TaskPresentation.swift",
+        "Sources/VaporApp/TasksView.swift"
+      ]
+    },
+    "compose-a-prompt": {
+      "title": "Write a prompt with several lines and attached files",
+      "start": "Same offscreen runner as home-accounts-and-tasks. Typing, Return, paste and drop are exercised by the mac-ui scenario harness, which types two lines, checks the field holds both and grew, and dispatches with Command-Return.",
+      "steps": [
+        {
+          "action": "Write a three-line prompt while eight sessions are running.",
+          "expect": "The prompt field grows to show every line and the session list starts right below it. Return makes a new line; the footer says Command-Return dispatches.",
+          "image": "08-home-busy-multiline.png"
+        },
+        {
+          "action": "Attach a screenshot, a source file, a folder and a long pasted text to a two-line prompt.",
+          "expect": "Each attachment is a chip under the text with its kind's icon, a middle-truncated name and a remove button. A paperclip beside the send button opens the file chooser; the send button is enabled.",
+          "image": "21-composer-attachments.png"
+        }
+      ],
+      "run": [
+        "bash",
+        "scripts/replay-home.sh"
+      ],
+      "sources": [
+        "Sources/VaporApp/VaporComposer.swift",
+        "Sources/VaporMacCore/ComposerAttachments.swift",
+        "Sources/VaporApp/PoolView.swift",
         "Sources/VaporApp/SnapshotRenderer.swift"
       ]
     },

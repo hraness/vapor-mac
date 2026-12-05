@@ -375,6 +375,79 @@ enum SnapshotRenderer {
                 store.state.accounts = Array(store.state.accounts.prefix(1))
                 return AnyView(makeRoot(store: store))
             }),
+            ("17-home-needs-you.png", {
+                let store = makeStore(
+                    nowSecs: baseNow,
+                    page: .pool,
+                    tab: .home,
+                    tasks: sampleNeedsYouTasks(nowSecs: baseNow),
+                    selectedProject: "vapor"
+                )
+                return AnyView(makeRoot(store: store))
+            }),
+            ("18-project-picker-open.png", {
+                let store = makeStore(
+                    nowSecs: baseNow,
+                    page: .pool,
+                    tab: .home,
+                    tasks: sampleNeedsYouTasks(nowSecs: baseNow),
+                    selectedProject: nil
+                )
+                store.state.projects = sampleProjectsWithWorktrees()
+                let coordinator = VaporOverlayCoordinator()
+                coordinator.open(
+                    id: "dispatch.project",
+                    anchorRect: CGRect(x: 12, y: 48, width: 64, height: 22),
+                    minWidth: ProjectPickerMenu.minWidth,
+                    maxWidth: ProjectPickerMenu.maxWidth,
+                    alignment: .leading,
+                    items: ProjectPickerMenu.items(store: store, query: ""),
+                    search: ProjectPickerMenu.search(store: store)
+                )
+                return AnyView(makeRoot(store: store, overlayCoordinator: coordinator))
+            }),
+            ("19-project-picker-search.png", {
+                let store = makeStore(
+                    nowSecs: baseNow,
+                    page: .pool,
+                    tab: .home,
+                    tasks: [],
+                    selectedProject: nil
+                )
+                store.state.projects = sampleProjectsWithWorktrees()
+                let coordinator = VaporOverlayCoordinator()
+                coordinator.open(
+                    id: "dispatch.project",
+                    anchorRect: CGRect(x: 12, y: 48, width: 64, height: 22),
+                    minWidth: ProjectPickerMenu.minWidth,
+                    maxWidth: ProjectPickerMenu.maxWidth,
+                    alignment: .leading,
+                    items: ProjectPickerMenu.items(store: store, query: ""),
+                    search: ProjectPickerMenu.search(store: store)
+                )
+                coordinator.query = "mac"
+                return AnyView(makeRoot(store: store, overlayCoordinator: coordinator))
+            }),
+            ("21-composer-attachments.png", {
+                let store = makeStore(
+                    nowSecs: baseNow,
+                    page: .pool,
+                    tab: .home,
+                    tasks: sampleNeedsYouTasks(nowSecs: baseNow),
+                    dispatchPrompt: "Compare the failing screenshot with the design and fix the spacing.\nKeep the change to the header.",
+                    selectedProject: "vapor-mac"
+                )
+                store.composerAttachments = [
+                    ComposerAttachment(kind: .image, path: "/tmp/vapor/Screenshot 2026-01-02 at 10.14.22.png"),
+                    ComposerAttachment(kind: .file, path: "/home/dev/src/vapor-mac/Sources/VaporApp/PoolView.swift"),
+                    ComposerAttachment(kind: .folder, path: "/home/dev/src/vapor-mac/Tests"),
+                    ComposerAttachment(kind: .text, path: "/tmp/vapor/pasted-1.txt", displayName: "Pasted text · 84 lines"),
+                ]
+                return AnyView(makeRoot(store: store))
+            }),
+            ("20-menu-bar-badge.png", {
+                AnyView(menuBarBadgeSheet())
+            }),
         ]
 
         var writtenPaths: [String] = []
@@ -539,6 +612,200 @@ enum SnapshotRenderer {
             ]
         )
         return store
+    }
+
+    /// The menu bar item as it appears on a dark and a light menu bar, idle and with counts.
+    private static func menuBarBadgeSheet() -> some View {
+        func strip(dark: Bool) -> some View {
+            HStack(spacing: 22) {
+                ForEach([0, 1, 3, 12], id: \.self) { count in
+                    HStack(spacing: 2) {
+                        Image(systemName: "cloud.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(dark ? Color.white : Color.black)
+                            .frame(width: 18, height: 18)
+                        if count > 0 {
+                            Image(nsImage: StatusItemBadge.image(count: count))
+                        }
+                    }
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 26)
+            .frame(maxWidth: .infinity)
+            .background(dark ? Color(white: 0.16) : Color(white: 0.90))
+        }
+        return VStack(spacing: 14) {
+            strip(dark: true)
+            strip(dark: false)
+            Spacer()
+        }
+        .padding(.top, 20)
+        .frame(width: VaporTheme.panelWidth, height: VaporTheme.panelHeight)
+        .background(VaporTheme.panelBg)
+    }
+
+    private static func sampleProjectsWithWorktrees() -> [ProjectInfo] {
+        let home = NSHomeDirectory()
+        var projects = [
+            ProjectInfo(name: "vapor", path: "\(home)/src/vapor", activeRexSession: true),
+            ProjectInfo(name: "vapor-mac", path: "\(home)/src/vapor-mac", activeRexSession: true),
+            ProjectInfo(name: "vapor-browser", path: "\(home)/src/vapor-browser", activeRexSession: false),
+            ProjectInfo(name: "rex", path: "\(home)/src/rex", activeRexSession: false),
+            ProjectInfo(name: "acme-marketing-site", path: "\(home)/src/acme-marketing-site", activeRexSession: false),
+            ProjectInfo(
+                name: "vapor-mac-app-activity-riff-native-1202",
+                path: "\(home)/src/vapor-mac-app-activity-riff-native-1202",
+                activeRexSession: true,
+                worktreeOf: "vapor-mac"
+            ),
+        ]
+        for suffix in ["agy-full-1203", "compact-rows-1204", "badge-1204", "composer-1205"] {
+            projects.append(
+                ProjectInfo(
+                    name: "vapor-mac-app-\(suffix)",
+                    path: "\(home)/src/vapor-mac-app-\(suffix)",
+                    activeRexSession: false,
+                    worktreeOf: "vapor-mac"
+                )
+            )
+        }
+        return projects
+    }
+
+    private static func sampleNeedsYouTasks(nowSecs: UInt64) -> [TaskRecord] {
+        [
+            TaskRecord(
+                id: "session-s1",
+                prompt: "",
+                title: "vapor",
+                provider: .claude,
+                cwd: "/home/dev/src/vapor",
+                project: "vapor",
+                rexSession: "vapor",
+                rexBlock: "blk-11",
+                accountId: "claude:work",
+                sessionId: "s1",
+                state: .waiting,
+                headline: "Allow Bash: cargo test --workspace",
+                createdAtSecs: nowSecs - 900,
+                updatedAtSecs: nowSecs - 95,
+                tier: .frontier,
+                model: "claude-opus-4-6",
+                attention: TaskAttention(
+                    kind: .permission,
+                    message: "Allow Bash: cargo test --workspace",
+                    sinceSecs: nowSecs - 95
+                ),
+                origin: .terminal
+            ),
+            TaskRecord(
+                id: "task-q",
+                prompt: "Migrate the session store to the new schema",
+                title: "migrate-session-store",
+                provider: .codex,
+                cwd: "/home/dev/src/vapor-mac",
+                project: "vapor-mac",
+                rexSession: "vapor-mac",
+                rexWindow: "core",
+                rexBlock: "blk-12",
+                accountId: "codex:team",
+                sessionId: "s2",
+                state: .waiting,
+                headline: "Which database should the migration target?",
+                createdAtSecs: nowSecs - 700,
+                updatedAtSecs: nowSecs - 20,
+                tier: .frontier,
+                model: "o3",
+                attention: TaskAttention(
+                    kind: .question,
+                    message: "Which database should the migration target?",
+                    sinceSecs: nowSecs - 20
+                )
+            ),
+            TaskRecord(
+                id: "task-w1",
+                prompt: "Verify WebSocket reconnect backoff under packet loss",
+                title: "ws-reconnect-fuzz",
+                provider: .codex,
+                cwd: "/home/dev/src/vapor",
+                project: "vapor",
+                rexSession: "vapor",
+                rexWindow: "daemon",
+                rexBlock: "blk-07",
+                accountId: "codex:team",
+                sessionId: "s3",
+                state: .working,
+                headline: "Running on team@example.com",
+                createdAtSecs: nowSecs - 480,
+                updatedAtSecs: nowSecs - 30,
+                tier: .frontier,
+                model: "o3"
+            ),
+            TaskRecord(
+                id: "task-w2",
+                prompt: "Update Sparkle appcast release workflow",
+                title: "sparkle-appcast-ci",
+                provider: .claude,
+                cwd: "/home/dev/src/vapor-mac",
+                project: "vapor-mac",
+                rexSession: "vapor-mac",
+                rexWindow: "ci",
+                accountId: "claude:work",
+                sessionId: "s4",
+                state: .working,
+                headline: "Continued on personal@example.com",
+                createdAtSecs: nowSecs - 300,
+                updatedAtSecs: nowSecs - 12,
+                tier: .standard,
+                model: "claude-sonnet-4-6"
+            ),
+            TaskRecord(
+                id: "task-r1",
+                prompt: "Sync CLI changelog and docs examples",
+                title: "sync-cli-docs",
+                provider: .antigravity,
+                cwd: "/home/dev/src/vapor",
+                project: "vapor",
+                rexSession: "vapor",
+                rexWindow: "docs",
+                accountId: "antigravity:local",
+                sessionId: "s5",
+                state: .idle,
+                headline: "Ready",
+                createdAtSecs: nowSecs - 1_900,
+                updatedAtSecs: nowSecs - 640,
+                tier: .hydrogen,
+                model: "gemini-2.5-flash"
+            ),
+            TaskRecord(
+                id: "task-d1",
+                prompt: "Fix flaky login test",
+                title: "fix-flaky-login-test",
+                provider: .claude,
+                cwd: "/home/dev/src/vapor",
+                project: "vapor",
+                rexSession: "vapor",
+                state: .exited,
+                headline: "Exited with status 0",
+                createdAtSecs: nowSecs - 7_000,
+                updatedAtSecs: nowSecs - 3_700
+            ),
+            TaskRecord(
+                id: "task-d2",
+                prompt: "Bump dependencies",
+                title: "bump-dependencies",
+                provider: .codex,
+                cwd: "/home/dev/src/rex",
+                project: "rex",
+                rexSession: "rex",
+                state: .failed,
+                headline: "Exited with status 1",
+                createdAtSecs: nowSecs - 9_000,
+                updatedAtSecs: nowSecs - 8_200
+            ),
+        ]
     }
 
     private static func sampleBrowserTabs() -> [BrowserTab] {

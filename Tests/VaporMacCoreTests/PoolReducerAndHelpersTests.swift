@@ -92,7 +92,8 @@ final class PoolReducerAndHelpersTests: XCTestCase {
         )
         XCTAssertTrue(snapshotIntents.isEmpty)
         XCTAssertTrue(state.hasInitialSnapshot)
-        XCTAssertEqual(state.statusBadge, .attention)
+        // Account housekeeping never raises the menu bar badge; only a waiting session does.
+        XCTAssertEqual(state.statusBadge, .healthy)
     }
 
     func testReducerNotificationCooldownsAndDeterministicIdentifiers() {
@@ -116,7 +117,7 @@ final class PoolReducerAndHelpersTests: XCTestCase {
         XCTAssertEqual(limit1.count, 1)
         XCTAssertEqual(limit1[0].identifier, "limit_hit:claude:work")
         XCTAssertEqual(limit1[0].category, NotificationPolicy.limitHitCategory)
-        XCTAssertEqual(state.statusBadge, .attention)
+        XCTAssertEqual(state.statusBadge, .healthy)
 
         let limit2 = PoolReducer.reduce(
             state: &state,

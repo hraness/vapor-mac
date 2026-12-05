@@ -1,0 +1,1201 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+import VaporMacCore
+import VaporUI
+
+// MARK: - Attachment Store (`~/Library/Application Support/Vapor/Attachments`)
+
+enum ComposerAttachmentError: Error {
+    case unreadableImage
+}
+
+/// What a pasteboard (⌘V or a drop) contributes to the composer.
+struct ComposerPasteboardContents {
+    var attachments: [ComposerAttachment] = []
+    /// Plain text to insert at the caret (line endings normalised to `\n`).
+    var text: String?
+    /// One-line, user-facing problems.
+    var notices: [String] = []
+}
+
+/// Turns files, pasted screenshots and long pasted text into `ComposerAttachment`s.
+/// The user's files are referenced in place; only pasted screenshots, collapsed pasted text and files
+/// promised by a drag source are written, and only into the app's own attachments directory.
+enum ComposerAttachmentStore {
+    /// `~/Library/Application Support/Vapor/Attachments/` (created on demand, `0700`).
+    static var directoryURL: URL {
+        let fm = FileManager.default
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        return base
+            .appendingPathComponent("Vapor", isDirectory: true)
+            .appendingPathComponent("Attachments", isDirectory: true)
+    }
+
+    /// Attachments for existing files and folders, referenced in place (never copied or moved).
+    /// Missing paths and duplicates within `urls` are skipped.
+    static func importFileURLs(_ urls: [URL]) -> [ComposerAttachment] {
+        importFiles(urls).attachments
+    }
+
+    /// Like `importFileURLs`, and also reports the names of paths that do not exist.
+    static func importFiles(_ urls: [URL]) -> (attachments: [ComposerAttachment], missing: [String]) {
+        var attachments: [ComposerAttachment] = []
+        var missing: [String] = []
+        var seen = Set<String>()
+        for url in urls {
+            // Finder can hand out file-reference URLs (`file:///.file/id=…`); resolve them to a path.
+            let resolved = (url as NSURL).filePathURL ?? url
+            guard resolved.isFileURL else { continue }
+            let path = resolved.standardizedFileURL.path
+            var isDirectory: ObjCBool = false
+            guard ComposerPrompt.isSendablePath(path),
+                  FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+            else {
+                missing.append(ComposerPrompt.displayName(forPath: path))
+                continue
+            }
+            guard seen.insert(path).inserted else { continue }
+            attachments.append(
+                ComposerAttachment(
+                    kind: ComposerPrompt.kind(forPath: path, isDirectory: isDirectory.boolValue),
+                    path: path
+                )
+            )
+        }
+        return (attachments, missing)
+    }
+
+    /// Writes `image` as a PNG into the attachments directory (a pasted screenshot has no file of its own).
+    @MainActor
+    static func importImage(_ image: NSImage) throws -> ComposerAttachment {
+        try storeImage(png: pngData(from: image))
+    }
+
+    /// Writes long pasted text to a `.txt` file in the attachments directory, labelled "Pasted text (N lines)".
+    static func importPastedText(_ text: String) throws -> ComposerAttachment {
+        let url = try ComposerAttachmentFiles.write(
+            Data(text.utf8),
+            fileName: ComposerAttachmentFiles.fileName(prefix: "pasted-text", fileExtension: "txt"),
+            in: directoryURL
+        )
+        return ComposerAttachment(
+            kind: .text,
+            path: url.path,
+            displayName: ComposerPrompt.pastedTextDisplayName(for: text)
+        )
+    }
+
+    /// File URLs become attachments; otherwise image data becomes a PNG attachment; otherwise plain text is
+    /// returned for inline insertion, unless it is long enough to collapse into a "Pasted text" attachment.
+    @MainActor
+    static func attachments(from pasteboard: NSPasteboard) -> (attachments: [ComposerAttachment], text: String?) {
+        let contents = contents(of: pasteboard)
+        return (contents.attachments, contents.text)
+    }
+
+    /// `attachments(from:)` plus the problems worth telling the user about.
+    @MainActor
+    static func contents(of pasteboard: NSPasteboard, includingText: Bool = true) -> ComposerPasteboardContents {
+        var result = ComposerPasteboardContents()
+
+        let urls = fileURLs(on: pasteboard)
+        if !urls.isEmpty {
+            let imported = importFiles(urls)
+            result.attachments = imported.attachments
+            if let first = imported.missing.first {
+                result.notices.append(
+                    imported.missing.count == 1 ? "Couldn't attach \(first)" : "Couldn't attach \(imported.missing.count) files"
+                )
+            }
+            return result
+        }
+
+        if offersImage(pasteboard) {
+            do {
+                result.attachments = [try importImage(from: pasteboard)]
+            } catch {
+                result.notices.append("Couldn't attach image")
+            }
+            return result
+        }
+
+        guard includingText, let raw = pasteboard.string(forType: .string), !raw.isEmpty else {
+            return result
+        }
+        let text = normalizedLineEndings(raw)
+        guard ComposerPrompt.shouldCollapsePastedText(text) else {
+            result.text = text
+            return result
+        }
+        do {
+            result.attachments = [try importPastedText(text)]
+        } catch {
+            // Keep the user's text rather than lose it when the file cannot be written.
+            result.text = text
+            result.notices.append("Couldn't save pasted text as a file")
+        }
+        return result
+    }
+
+    /// Deletes screenshots and pasted-text files this app wrote into its attachments directory more than
+    /// `olderThanDays` days ago. Only regular files directly inside that directory are considered; the user's
+    /// original files live elsewhere and are never touched.
+    static func pruneOldFiles(olderThanDays: Int = 7) {
+        guard olderThanDays > 0 else { return }
+        let cutoff = Date().addingTimeInterval(-Double(olderThanDays) * 86_400)
+        ComposerAttachmentFiles.prune(directory: directoryURL, olderThan: cutoff)
+    }
+
+    // MARK: Pasteboard inspection
+
+    @MainActor
+    static func offersFileURLs(_ pasteboard: NSPasteboard) -> Bool {
+        pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+    }
+
+    @MainActor
+    static func fileURLs(on pasteboard: NSPasteboard) -> [URL] {
+        let objects = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        return (objects as? [URL]) ?? []
+    }
+
+    /// True when an item carries image data that is not just the rendered preview of a rich text selection.
+    @MainActor
+    static func offersImage(_ pasteboard: NSPasteboard) -> Bool {
+        guard let items = pasteboard.pasteboardItems else { return false }
+        return items.contains { item in
+            let types = item.types
+            guard types.contains(where: { UTType($0.rawValue)?.conforms(to: .image) == true }) else {
+                return false
+            }
+            // A text selection copied from a spreadsheet or a slide carries a picture of
+            // itself, in whatever order the app lists its types. It is still text.
+            let isText = types.contains(.string)
+                && (types.contains(.html) || types.contains(.rtf) || types.contains(.rtfd))
+            return !isText
+        }
+    }
+
+    static func normalizedLineEndings(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    }
+
+    // MARK: Images
+
+    @MainActor
+    private static func importImage(from pasteboard: NSPasteboard) throws -> ComposerAttachment {
+        // Screenshots arrive as PNG; keep those bytes as they are.
+        if let png = pasteboard.data(forType: .png) {
+            return try storeImage(png: png)
+        }
+        if let tiff = pasteboard.data(forType: .tiff),
+           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            return try storeImage(png: png)
+        }
+        guard let image = NSImage(pasteboard: pasteboard) else {
+            throw ComposerAttachmentError.unreadableImage
+        }
+        return try importImage(image)
+    }
+
+    private static func storeImage(png: Data) throws -> ComposerAttachment {
+        let url = try ComposerAttachmentFiles.write(
+            png,
+            fileName: ComposerAttachmentFiles.fileName(prefix: "pasted-image", fileExtension: "png"),
+            in: directoryURL
+        )
+        return ComposerAttachment(kind: .image, path: url.path, displayName: "Pasted image")
+    }
+
+    @MainActor
+    private static func pngData(from image: NSImage) throws -> Data {
+        // Use the largest bitmap as it is: rendering at the image's point size would halve a Retina screenshot.
+        let bitmaps = image.representations.compactMap { $0 as? NSBitmapImageRep }
+        if let best = bitmaps.max(by: { $0.pixelsWide * $0.pixelsHigh < $1.pixelsWide * $1.pixelsHigh }),
+           let png = best.representation(using: .png, properties: [:]) {
+            return png
+        }
+        if let tiff = image.tiffRepresentation,
+           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            return png
+        }
+        throw ComposerAttachmentError.unreadableImage
+    }
+}
+
+// MARK: - Text Metrics (separate sizing layout pass)
+
+/// Measures prompt text with its own TextKit 1 stack, so the composer's height never depends on reading
+/// the live text view's layout in the middle of an edit.
+@MainActor
+enum VaporComposerMetrics {
+    static let fontSize: CGFloat = 12.5
+    /// Tallest the text area grows before it scrolls inside itself.
+    static let maxTextHeight: CGFloat = 160
+    /// Room either side of the text so the caret at the start of a line is never clipped by the scroll view.
+    /// The live and the sizing container share it, so both wrap at the same column.
+    static let lineFragmentPadding: CGFloat = 2
+
+    static var font: NSFont {
+        NSFont(name: VaporFontRegistry.regularPostScriptName, size: fontSize)
+            ?? .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+    }
+
+    private static let sizingStorage = NSTextStorage()
+    private static let sizingLayout = NSLayoutManager()
+    private static let sizingContainer: NSTextContainer = {
+        let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = lineFragmentPadding
+        sizingStorage.addLayoutManager(sizingLayout)
+        sizingLayout.addTextContainer(container)
+        return container
+    }()
+    private static var cached: (text: String, width: CGFloat, fontName: String, height: CGFloat)?
+
+    /// Height of one line of prompt text.
+    static var lineHeight: CGFloat {
+        ceil(sizingLayout.defaultLineHeight(for: font))
+    }
+
+    /// Height of `text` wrapped to `width`, at least one line and not capped.
+    static func contentHeight(for text: String, width: CGFloat) -> CGFloat {
+        let font = font
+        let oneLine = ceil(sizingLayout.defaultLineHeight(for: font))
+        guard !text.isEmpty, width > lineFragmentPadding * 2 + 1 else {
+            return oneLine
+        }
+        if let cached, cached.width == width, cached.fontName == font.fontName, cached.text == text {
+            return cached.height
+        }
+        sizingContainer.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+        sizingStorage.setAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+        sizingLayout.ensureLayout(for: sizingContainer)
+        // The used rect includes the empty line after a trailing line break.
+        let height = max(oneLine, ceil(sizingLayout.usedRect(for: sizingContainer).height))
+        cached = (text, width, font.fontName, height)
+        return height
+    }
+
+    /// Height of the text area: one line minimum, grows with the content, capped at `maxTextHeight`.
+    static func height(for text: String, width: CGFloat) -> CGFloat {
+        min(contentHeight(for: text, width: width), maxTextHeight)
+    }
+}
+
+// MARK: - Prompt Text View
+
+/// Plain-text prompt editor for the floating panel. The app has no main menu, so the editing key
+/// equivalents (⌘V/⌘C/⌘X/⌘A/⌘Z/⇧⌘Z) and ⌘↩ are handled here.
+final class VaporComposerTextView: NSTextView {
+    var placeholder = "" {
+        didSet {
+            guard oldValue != placeholder else { return }
+            setAccessibilityPlaceholderValue(placeholder)
+            needsDisplay = true
+        }
+    }
+
+    var onSubmit: (() -> Void)?
+    var onFocusChange: ((Bool) -> Void)?
+    var onAttach: (([ComposerAttachment]) -> Void)?
+    var onNotice: ((String) -> Void)?
+    var onDropTargetChange: ((Bool) -> Void)?
+    var onMoveToWindow: (() -> Void)?
+
+    private enum AttachmentDrag {
+        case files
+        case promises
+        case image
+    }
+
+    private var activeAttachmentDrag: AttachmentDrag?
+    private var isDropTargeted = false {
+        didSet {
+            guard oldValue != isDropTargeted else { return }
+            onDropTargetChange?(isDropTargeted)
+        }
+    }
+
+    private static let attachmentDragTypes: [NSPasteboard.PasteboardType] =
+        [.fileURL, .png, .tiff] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+
+    private static let promiseQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    func configureForComposer() {
+        let font = VaporComposerMetrics.font
+        let ink = NSColor(VaporTheme.ink)
+        let accent = NSColor(VaporTheme.accent)
+
+        isRichText = false
+        importsGraphics = false
+        allowsUndo = true
+        drawsBackground = false
+        backgroundColor = .clear
+        textContainerInset = .zero
+        focusRingType = .none
+        self.font = font
+        textColor = ink
+        insertionPointColor = accent
+        selectedTextAttributes = [.backgroundColor: accent.withAlphaComponent(0.34)]
+        typingAttributes = [.font: font, .foregroundColor: ink]
+
+        isAutomaticQuoteSubstitutionEnabled = false
+        isAutomaticDashSubstitutionEnabled = false
+        isAutomaticTextReplacementEnabled = false
+        isAutomaticSpellingCorrectionEnabled = false
+        isContinuousSpellCheckingEnabled = false
+        isGrammarCheckingEnabled = false
+        isAutomaticLinkDetectionEnabled = false
+        isAutomaticDataDetectionEnabled = false
+        isAutomaticTextCompletionEnabled = false
+        smartInsertDeleteEnabled = false
+        displaysLinkToolTips = false
+        usesFindBar = false
+        isIncrementalSearchingEnabled = false
+        usesFontPanel = false
+        usesRuler = false
+        usesInspectorBar = false
+        allowsDocumentBackgroundColorChange = false
+        inlinePredictionType = .no
+        if #available(macOS 15.0, *) {
+            writingToolsBehavior = .none
+        }
+
+        setAccessibilityIdentifier("vapor.dispatch.input")
+        setAccessibilityLabel("Prompt")
+        registerForDraggedTypes(acceptableDragTypes)
+    }
+
+    // MARK: Keys
+
+    private static let commandModifiers: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
+
+    private static func isReturn(_ event: NSEvent) -> Bool {
+        event.keyCode == 36 || event.keyCode == 76
+    }
+
+    /// ⌘↩ and the editing shortcuts an Edit menu would normally route. Returns true when the event was consumed.
+    /// Nothing is handled while an input method is composing: the event then belongs to it.
+    private func handleCommandKey(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, !hasMarkedText() else { return false }
+        let flags = event.modifierFlags.intersection(Self.commandModifiers)
+        if Self.isReturn(event) {
+            guard flags == [.command] else { return false }
+            if isEditable { onSubmit?() }
+            return true
+        }
+        guard flags == [.command] || flags == [.command, .shift] else { return false }
+        // `characters` follows layouts that switch to Latin letters while ⌘ is held.
+        let typed = event.characters.flatMap { $0.isEmpty ? nil : $0 } ?? event.charactersIgnoringModifiers
+        switch (typed?.lowercased(), flags.contains(.shift)) {
+        case ("v", false):
+            paste(nil)
+        case ("c", false):
+            copy(nil)
+        case ("x", false):
+            if isEditable { cut(nil) }
+        case ("a", false):
+            selectAll(nil)
+        case ("z", false):
+            if isEditable, undoManager?.canUndo == true { undoManager?.undo() }
+        case ("z", true):
+            if isEditable, undoManager?.canRedo == true { undoManager?.redo() }
+        default:
+            return false
+        }
+        return true
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder === self, handleCommandKey(event) {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        // A ⌘ key that no key-equivalent pass claimed still arrives here.
+        if handleCommandKey(event) {
+            return
+        }
+        // Return and Shift-Return add a line. While an input method is composing, Return belongs to it.
+        if Self.isReturn(event), !hasMarkedText() {
+            let flags = event.modifierFlags.intersection(Self.commandModifiers)
+            if flags.isEmpty || flags == [.shift] {
+                if isEditable { insertNewline(nil) }
+                return
+            }
+        }
+        super.keyDown(with: event)
+    }
+
+    /// Tab moves keyboard focus instead of typing a tab character.
+    override func insertTab(_ sender: Any?) {
+        window?.selectNextKeyView(self)
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        window?.selectPreviousKeyView(self)
+    }
+
+    /// Escape would otherwise reach `complete(_:)` and open the stock completion list.
+    override func complete(_ sender: Any?) {}
+
+    /// No stock context menu in Vapor surfaces.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        nil
+    }
+
+    // MARK: Paste
+
+    override func paste(_ sender: Any?) {
+        guard isEditable, !hasMarkedText() else { return }
+        deliver(ComposerAttachmentStore.contents(of: .general))
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        paste(sender)
+    }
+
+    override func pasteAsRichText(_ sender: Any?) {
+        paste(sender)
+    }
+
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        [.string]
+    }
+
+    private func deliver(_ contents: ComposerPasteboardContents) {
+        if !contents.attachments.isEmpty {
+            onAttach?(contents.attachments)
+        }
+        if let text = contents.text {
+            insertPlainText(text)
+        }
+        if let notice = contents.notices.first {
+            onNotice?(notice)
+        }
+    }
+
+    private func insertPlainText(_ text: String) {
+        guard isEditable, !hasMarkedText(), !text.isEmpty else { return }
+        // The text input entry point keeps undo, the delegate and caret scrolling in step.
+        insertText(ComposerAttachmentStore.normalizedLineEndings(text), replacementRange: selectedRange())
+    }
+
+    // MARK: Drag and drop
+
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        Self.attachmentDragTypes + [.string]
+    }
+
+    private func attachmentDrag(for pasteboard: NSPasteboard) -> AttachmentDrag? {
+        guard isEditable else { return nil }
+        if ComposerAttachmentStore.offersFileURLs(pasteboard) {
+            return .files
+        }
+        if pasteboard.canReadObject(forClasses: [NSFilePromiseReceiver.self], options: nil) {
+            return .promises
+        }
+        if ComposerAttachmentStore.offersImage(pasteboard) {
+            return .image
+        }
+        return nil
+    }
+
+    private func dropOperation(for sender: NSDraggingInfo) -> NSDragOperation {
+        let mask = sender.draggingSourceOperationMask
+        if mask.contains(.copy) { return .copy }
+        if mask.contains(.link) { return .link }
+        if mask.contains(.generic) { return .generic }
+        return []
+    }
+
+    private func endAttachmentDrag() {
+        activeAttachmentDrag = nil
+        isDropTargeted = false
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        activeAttachmentDrag = attachmentDrag(for: sender.draggingPasteboard)
+        guard activeAttachmentDrag != nil else {
+            // Plain text: the text view shows the insertion point and inserts at the drop location.
+            return super.draggingEntered(sender)
+        }
+        let operation = dropOperation(for: sender)
+        isDropTargeted = !operation.isEmpty
+        return operation
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard activeAttachmentDrag != nil else {
+            return super.draggingUpdated(sender)
+        }
+        return dropOperation(for: sender)
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        if activeAttachmentDrag == nil {
+            super.draggingExited(sender)
+        }
+        endAttachmentDrag()
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard activeAttachmentDrag != nil else {
+            return super.prepareForDragOperation(sender)
+        }
+        return isEditable
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let drag = activeAttachmentDrag else {
+            return super.performDragOperation(sender)
+        }
+        // The drag stays ours until it concludes or ends, so the text view never finishes a drag it did not start.
+        defer { isDropTargeted = false }
+        let pasteboard = sender.draggingPasteboard
+        switch drag {
+        case .files, .image:
+            let contents = ComposerAttachmentStore.contents(of: pasteboard, includingText: false)
+            deliver(contents)
+            return !contents.attachments.isEmpty
+        case .promises:
+            return receivePromisedFiles(from: pasteboard)
+        }
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        if activeAttachmentDrag == nil {
+            super.concludeDragOperation(sender)
+        }
+        endAttachmentDrag()
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        // Optional in the dragging protocol: only forward where NSTextView implements it.
+        if activeAttachmentDrag == nil,
+           NSTextView.instancesRespond(to: #selector(NSDraggingDestination.draggingEnded(_:))) {
+            super.draggingEnded(sender)
+        }
+        endAttachmentDrag()
+    }
+
+    /// Mail, Photos and browsers promise a file instead of naming one; it is written into the attachments directory.
+    private func receivePromisedFiles(from pasteboard: NSPasteboard) -> Bool {
+        let objects = pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil)
+        guard let receivers = objects as? [NSFilePromiseReceiver], !receivers.isEmpty else {
+            return false
+        }
+        let directory = ComposerAttachmentStore.directoryURL
+        do {
+            try ComposerAttachmentFiles.ensureDirectory(directory)
+        } catch {
+            onNotice?("Couldn't attach dropped file")
+            return false
+        }
+        for receiver in receivers {
+            receiver.receivePromisedFiles(atDestination: directory, options: [:], operationQueue: Self.promiseQueue) { @Sendable [weak self] url, error in
+                let failed = error != nil
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if failed {
+                        self.onNotice?("Couldn't attach dropped file")
+                    } else {
+                        // The sending app may keep the original's dates; count the file
+                        // as new from now so the weekly clean-up leaves it alone.
+                        try? FileManager.default.setAttributes(
+                            [.modificationDate: Date()],
+                            ofItemAtPath: url.path
+                        )
+                        let imported = ComposerAttachmentStore.importFiles([url])
+                        self.deliver(ComposerPasteboardContents(attachments: imported.attachments))
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    // MARK: Focus
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocusChange?(true) }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { onFocusChange?(false) }
+        return resigned
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { onMoveToWindow?() }
+    }
+
+    // MARK: Placeholder
+
+    override func didChangeText() {
+        super.didChangeText()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard string.isEmpty, !placeholder.isEmpty else { return }
+        let origin = textContainerOrigin
+        let padding = textContainer?.lineFragmentPadding ?? 0
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let rect = NSRect(
+            x: origin.x + padding,
+            y: origin.y,
+            width: max(0, bounds.width - origin.x - padding * 2),
+            height: VaporComposerMetrics.lineHeight
+        )
+        (placeholder as NSString).draw(
+            in: rect,
+            withAttributes: [
+                .font: font ?? VaporComposerMetrics.font,
+                .foregroundColor: NSColor(VaporTheme.inkSubtle),
+                .paragraphStyle: style,
+            ]
+        )
+    }
+}
+
+// MARK: - Self-Scrolling Container
+
+/// Layer-backed scroll view around the prompt text view. SwiftUI sizes it to the measured text height
+/// (up to `VaporComposerMetrics.maxTextHeight`); past that the text scrolls here under the matte overlay scroller.
+final class VaporComposerScrollView: NSScrollView {
+    let composerTextView: VaporComposerTextView
+    /// The text storage owns the layout manager, container and text view, so it is kept alive here.
+    private let composerStorage: NSTextStorage
+    /// Reports the width the text actually wraps at (the clip view's), which is what the sizing pass must use.
+    var onWidthChange: ((CGFloat) -> Void)?
+    private var lastClipSize = NSSize(width: -1, height: -1)
+
+    init() {
+        let storage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = VaporComposerMetrics.lineFragmentPadding
+        container.widthTracksTextView = true
+        storage.addLayoutManager(layoutManager)
+        layoutManager.addTextContainer(container)
+        composerStorage = storage
+        composerTextView = VaporComposerTextView(frame: .zero, textContainer: container)
+        super.init(frame: .zero)
+
+        contentView = VaporGPUClipView(frame: .zero)
+        wantsLayer = true
+        drawsBackground = false
+        borderType = .noBorder
+        focusRingType = .none
+        automaticallyAdjustsContentInsets = false
+        hasVerticalScroller = true
+        hasHorizontalScroller = false
+        autohidesScrollers = true
+        scrollerStyle = .overlay
+        verticalScroller = VaporOverlayScroller()
+        verticalScrollElasticity = .none
+        horizontalScrollElasticity = .none
+        usesPredominantAxisScrolling = true
+
+        composerTextView.minSize = .zero
+        composerTextView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        composerTextView.isVerticallyResizable = true
+        composerTextView.isHorizontallyResizable = false
+        composerTextView.autoresizingMask = [.width]
+        composerTextView.configureForComposer()
+        documentView = composerTextView
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Always the thin overlay scroller, also when the system prefers legacy scroll bars.
+    override var scrollerStyle: NSScroller.Style {
+        get { .overlay }
+        set { super.scrollerStyle = .overlay }
+    }
+
+    private var contentFits: Bool {
+        composerTextView.frame.height <= contentView.bounds.height + 0.5
+    }
+
+    override func layout() {
+        super.layout()
+        let clipSize = contentView.bounds.size
+        if abs(composerTextView.frame.width - clipSize.width) > 0.01 {
+            composerTextView.setFrameSize(NSSize(width: clipSize.width, height: composerTextView.frame.height))
+        }
+        // The text view fills the viewport, so a click anywhere in the box places the caret.
+        if abs(composerTextView.minSize.height - clipSize.height) > 0.01 {
+            composerTextView.minSize = NSSize(width: 0, height: clipSize.height)
+            composerTextView.sizeToFit()
+        }
+        guard clipSize != lastClipSize else { return }
+        let widthChanged = abs(clipSize.width - lastClipSize.width) > 0.01
+        lastClipSize = clipSize
+        settleScrollPosition()
+        if widthChanged {
+            let width = clipSize.width
+            // Layout can run inside a SwiftUI update; report on the next main-actor turn.
+            Task { @MainActor [weak self] in
+                self?.onWidthChange?(width)
+            }
+        }
+    }
+
+    /// Keeps the caret in view after the box or its text changes size, and rests at the top when everything fits.
+    func settleScrollPosition() {
+        if contentFits {
+            verticalScrollElasticity = .none
+            if contentView.bounds.origin.y != 0 {
+                contentView.scroll(to: .zero)
+                reflectScrolledClipView(contentView)
+            }
+        } else {
+            verticalScrollElasticity = .allowed
+            composerTextView.scrollRangeToVisible(composerTextView.selectedRange())
+        }
+    }
+
+    /// With nothing to scroll, wheel events belong to whatever scrolls around the composer.
+    override func scrollWheel(with event: NSEvent) {
+        if contentFits {
+            nextResponder?.scrollWheel(with: event)
+        } else {
+            super.scrollWheel(with: event)
+        }
+    }
+}
+
+// MARK: - SwiftUI Bridge
+
+private struct VaporComposerTextArea: NSViewRepresentable {
+    @Binding var text: String
+    var placeholder: String
+    var isEnabled: Bool
+    var focusRequest: Int
+    var onFocusChange: (Bool) -> Void
+    var onSubmit: () -> Void
+    var onAttach: ([ComposerAttachment]) -> Void
+    var onNotice: (String) -> Void
+    var onWidthChange: (CGFloat) -> Void
+    var onDropTargetChange: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> VaporComposerScrollView {
+        let scrollView = VaporComposerScrollView()
+        let coordinator = context.coordinator
+        let textView = scrollView.composerTextView
+
+        textView.delegate = coordinator
+        textView.string = text
+        textView.onSubmit = { [weak coordinator] in
+            coordinator?.parent.onSubmit()
+        }
+        textView.onAttach = { [weak coordinator] attachments in
+            coordinator?.parent.onAttach(attachments)
+        }
+        textView.onNotice = { [weak coordinator] message in
+            coordinator?.parent.onNotice(message)
+        }
+        textView.onDropTargetChange = { [weak coordinator] targeted in
+            coordinator?.parent.onDropTargetChange(targeted)
+        }
+        textView.onFocusChange = { [weak coordinator] focused in
+            // First responder changes can happen inside a SwiftUI update (view removal, programmatic focus).
+            Task { @MainActor [weak coordinator] in
+                coordinator?.parent.onFocusChange(focused)
+            }
+        }
+        textView.onMoveToWindow = { [weak coordinator, weak textView] in
+            guard let coordinator, let textView else { return }
+            coordinator.applyPendingFocus(to: textView)
+        }
+        scrollView.onWidthChange = { [weak coordinator] width in
+            coordinator?.parent.onWidthChange(width)
+        }
+
+        coordinator.scrollView = scrollView
+        coordinator.update(scrollView)
+        return scrollView
+    }
+
+    func updateNSView(_ nsView: VaporComposerScrollView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.update(nsView)
+    }
+
+    static func dismantleNSView(_ nsView: VaporComposerScrollView, coordinator: Coordinator) {
+        let textView = nsView.composerTextView
+        textView.delegate = nil
+        textView.onSubmit = nil
+        textView.onAttach = nil
+        textView.onNotice = nil
+        textView.onDropTargetChange = nil
+        textView.onFocusChange = nil
+        textView.onMoveToWindow = nil
+        nsView.onWidthChange = nil
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: VaporComposerTextArea
+        weak var scrollView: VaporComposerScrollView?
+        /// The composer's own undo stack, so ⌘Z never reaches into the rest of the panel.
+        private let composerUndoManager = UndoManager()
+        private var handledFocusRequest = 0
+        private var wantsFocus = false
+        private var hadFocusWhenDisabled = false
+
+        init(_ parent: VaporComposerTextArea) {
+            self.parent = parent
+        }
+
+        func update(_ scrollView: VaporComposerScrollView) {
+            let textView = scrollView.composerTextView
+            textView.placeholder = parent.placeholder
+
+            if textView.isEditable != parent.isEnabled {
+                textView.isEditable = parent.isEnabled
+                textView.isSelectable = parent.isEnabled
+                textView.alphaValue = parent.isEnabled ? 1 : 0.45
+                if !parent.isEnabled {
+                    Task { @MainActor [weak self, weak textView] in
+                        guard let textView, let window = textView.window, window.firstResponder === textView else { return }
+                        window.makeFirstResponder(nil)
+                        // The connection dropped under the cursor; put the cursor back
+                        // when it returns.
+                        self?.hadFocusWhenDisabled = true
+                    }
+                } else if hadFocusWhenDisabled {
+                    hadFocusWhenDisabled = false
+                    Task { @MainActor [weak textView] in
+                        // Only if nothing else took the keyboard in the meantime.
+                        guard let textView, let window = textView.window, window.firstResponder === window else { return }
+                        window.makeFirstResponder(textView)
+                    }
+                }
+            }
+
+            // Only a genuinely different string replaces the text: an echo of what was just typed must not
+            // move the selection, and an input method's marked text is never replaced under it.
+            if !textView.hasMarkedText(), textView.string != parent.text {
+                textView.string = parent.text
+                textView.setSelectedRange(NSRange(location: (parent.text as NSString).length, length: 0))
+                composerUndoManager.removeAllActions()
+                textView.needsDisplay = true
+                scrollView.settleScrollPosition()
+            }
+
+            if parent.focusRequest != handledFocusRequest {
+                handledFocusRequest = parent.focusRequest
+                wantsFocus = true
+            }
+            applyPendingFocus(to: textView)
+        }
+
+        /// Focus waits until the view is in a window and editable, then happens outside the SwiftUI update.
+        func applyPendingFocus(to textView: VaporComposerTextView) {
+            guard wantsFocus, parent.isEnabled, textView.window != nil else { return }
+            wantsFocus = false
+            Task { @MainActor [weak textView] in
+                guard let textView, let window = textView.window, window.firstResponder !== textView else { return }
+                window.makeFirstResponder(textView)
+            }
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else { return }
+            if parent.text != textView.string {
+                parent.text = textView.string
+            }
+            scrollView?.settleScrollPosition()
+        }
+
+        func undoManager(for view: NSTextView) -> UndoManager? {
+            composerUndoManager
+        }
+    }
+}
+
+// MARK: - Attachment Chips
+
+/// Wrapping row: chips flow left to right and continue on the next line when the width runs out.
+private struct ComposerChipFlow: Layout {
+    var spacing: CGFloat = 4
+    var lineSpacing: CGFloat = 4
+
+    private func arrange(maxWidth: CGFloat, subviews: Subviews) -> (frames: [CGRect], size: CGSize) {
+        var frames: [CGRect] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var widest: CGFloat = 0
+        let proposal = ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil)
+        for subview in subviews {
+            let size = subview.sizeThatFits(proposal)
+            if x > 0, x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + lineSpacing
+                rowHeight = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            x += size.width
+            widest = max(widest, x)
+            x += spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return (frames, CGSize(width: widest, height: y + rowHeight))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(maxWidth: proposal.width ?? .infinity, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let frames = arrange(maxWidth: bounds.width, subviews: subviews).frames
+        for (subview, frame) in zip(subviews, frames) {
+            subview.place(
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(frame.size)
+            )
+        }
+    }
+}
+
+private struct ComposerAttachmentChip: View {
+    let attachment: ComposerAttachment
+    let isEnabled: Bool
+    let onRemove: () -> Void
+    @State private var isHovered = false
+    @State private var isRemoveHovered = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            VaporGlyphIcon(glyph: glyph, size: 11)
+                .foregroundStyle(VaporTheme.inkMuted)
+                .accessibilityHidden(true)
+
+            Text(attachment.displayName)
+                .font(VaporFont.regular(10.5))
+                .foregroundStyle(isHovered ? VaporTheme.ink : VaporTheme.inkMuted)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            Button(action: onRemove) {
+                VaporGlyphIcon(glyph: .close, size: 9)
+                    .foregroundStyle(isRemoveHovered ? VaporTheme.ink : VaporTheme.inkSubtle)
+                    .frame(width: 14, height: 14)
+                    .background(
+                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                            .fill(isRemoveHovered ? VaporTheme.hoverFill : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!isEnabled)
+            .onHover { hovering in
+                isRemoveHovered = hovering
+            }
+            .help("Remove attachment")
+            .accessibilityLabel("Remove \(attachment.displayName)")
+            .accessibilityIdentifier("vapor.dispatch.attachment.remove")
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 3)
+        .frame(height: 20)
+        .background(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(VaporTheme.tabActiveBg)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(isHovered ? VaporTheme.rule : VaporTheme.ruleSubtle, lineWidth: 0.5)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .help(attachment.path)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(kindLabel) attachment: \(attachment.displayName)")
+        .accessibilityIdentifier("vapor.dispatch.attachment")
+    }
+
+    private var glyph: VaporGlyph {
+        switch attachment.kind {
+        case .image: return .fileMedia
+        case .folder: return .folder
+        case .file, .text: return .file
+        }
+    }
+
+    private var kindLabel: String {
+        switch attachment.kind {
+        case .image: return "Image"
+        case .folder: return "Folder"
+        case .file: return "File"
+        case .text: return "Pasted text"
+        }
+    }
+}
+
+// MARK: - Composer
+
+/// Multi-line prompt input for the floating panel: grows with its text, pastes and drops files and
+/// screenshots as attachment chips, and submits on ⌘↩. The parent draws the field background and border.
+struct VaporComposer: View {
+    @Binding var text: String
+    @Binding var attachments: [ComposerAttachment]
+    var placeholder: String
+    var isEnabled: Bool
+    /// Incremented by the parent to request keyboard focus (the panel is shown via a global hotkey).
+    /// Any value other than the last one acted on (starting at 0) focuses the text once it is in a window
+    /// and enabled, so a composer created after the parent incremented the counter takes focus when it appears.
+    var focusRequest: Int
+    var onFocusChange: (Bool) -> Void
+    /// ⌘↩ (and ⌘ keypad Enter).
+    var onSubmit: () -> Void
+    /// User-facing one-line problem, e.g. "Couldn't attach image".
+    var onNotice: (String) -> Void
+    /// True while a file or image drag is over the composer, for a parent that styles its own container.
+    var onDropTargetChange: (Bool) -> Void
+    /// Draws the composer's own accent outline while a file or image drag is over it.
+    var showsDropHighlight: Bool
+
+    @State private var textWidth: CGFloat = 0
+    @State private var isTextDropTargeted = false
+    @State private var isChipDropTargeted = false
+
+    init(
+        text: Binding<String>,
+        attachments: Binding<[ComposerAttachment]>,
+        placeholder: String,
+        isEnabled: Bool,
+        focusRequest: Int,
+        onFocusChange: @escaping (Bool) -> Void,
+        onSubmit: @escaping () -> Void,
+        onNotice: @escaping (String) -> Void,
+        onDropTargetChange: @escaping (Bool) -> Void = { _ in },
+        showsDropHighlight: Bool = true
+    ) {
+        _text = text
+        _attachments = attachments
+        self.placeholder = placeholder
+        self.isEnabled = isEnabled
+        self.focusRequest = focusRequest
+        self.onFocusChange = onFocusChange
+        self.onSubmit = onSubmit
+        self.onNotice = onNotice
+        self.onDropTargetChange = onDropTargetChange
+        self.showsDropHighlight = showsDropHighlight
+    }
+
+    private var isDropTargeted: Bool {
+        isTextDropTargeted || isChipDropTargeted
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            VaporComposerTextArea(
+                text: $text,
+                placeholder: placeholder,
+                isEnabled: isEnabled,
+                focusRequest: focusRequest,
+                onFocusChange: onFocusChange,
+                onSubmit: onSubmit,
+                onAttach: { VaporComposer.append($0, to: $attachments) },
+                onNotice: onNotice,
+                onWidthChange: { width in
+                    if textWidth != width { textWidth = width }
+                },
+                onDropTargetChange: { isTextDropTargeted = $0 }
+            )
+            .frame(height: VaporComposerMetrics.height(for: text, width: textWidth))
+            // The box follows the text in one step; an ambient animation would lag the caret.
+            .transaction { $0.animation = nil }
+
+            if !attachments.isEmpty {
+                ComposerChipFlow(spacing: 4, lineSpacing: 4) {
+                    ForEach(attachments) { attachment in
+                        ComposerAttachmentChip(attachment: attachment, isEnabled: isEnabled) {
+                            attachments.removeAll { $0.id == attachment.id }
+                        }
+                    }
+                }
+                .opacity(isEnabled ? 1 : 0.45)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Attachments")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay {
+            if showsDropHighlight, isDropTargeted {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(VaporTheme.accent.opacity(0.07))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(VaporTheme.accent.opacity(0.60), lineWidth: 1)
+                    )
+                    .padding(.horizontal, -5)
+                    .padding(.vertical, -4)
+                    .allowsHitTesting(false)
+            }
+        }
+        // Inside the text view AppKit delivers the drag to the text view itself; this covers the chip row.
+        .onDrop(of: [UTType.fileURL], isTargeted: $isChipDropTargeted) { providers in
+            guard isEnabled else { return false }
+            let target = $attachments
+            for provider in providers {
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    Task { @MainActor in
+                        VaporComposer.append(ComposerAttachmentStore.importFileURLs([url]), to: target)
+                    }
+                }
+            }
+            return !providers.isEmpty
+        }
+        .onChange(of: isDropTargeted) { _, targeted in
+            onDropTargetChange(targeted)
+        }
+    }
+
+    /// Appends attachments whose path is not attached yet.
+    @MainActor
+    private static func append(_ new: [ComposerAttachment], to target: Binding<[ComposerAttachment]>) {
+        var current = target.wrappedValue
+        let before = current.count
+        for attachment in new where !current.contains(where: { $0.path == attachment.path }) {
+            current.append(attachment)
+        }
+        if current.count != before {
+            target.wrappedValue = current
+        }
+    }
+}

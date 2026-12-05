@@ -143,34 +143,61 @@ if [[ -z "$INPUT_REF" ]]; then
   echo "error: could not locate dispatch input" >&2
   exit 1
 fi
-ad set-value "$INPUT_REF" "Verify Home dogfood dispatch"
+# Type two lines the way a person does: text, Return, more text. Return has to make a new
+# line (it used to select everything instead) and the field has to grow to show both.
+input_ref() {
+  find_ref "$(ad snapshot --app Vapor -i --compact)" 'vapor\.dispatch\.input|Dispatch a task'
+}
+input_property() {
+  ad get "$(input_ref)" --property "$1" | python3 -c '
+import json, sys
+response = json.load(sys.stdin)
+if response.get("ok") is not True:
+    sys.exit("error: could not read the prompt field: %r" % (response,))
+data = response.get("data", {})
+value = data.get("value", data.get("result", data.get(sys.argv[1])))
+print(json.dumps(value))
+' "$1"
+}
+HEIGHT_EMPTY="$(input_property bounds | python3 -c 'import json,sys; b=json.load(sys.stdin); print(b.get("height", b.get("h", 0)))')"
+ad focus "$INPUT_REF"
+ad type "$INPUT_REF" "Verify Home dogfood dispatch"
+sleep 0.2
+ad press return --app Vapor
+sleep 0.2
+ad type "$(input_ref)" "and keep the second line"
 sleep 0.3
+VALUE_JSON="$(input_property value)"
+if [[ "$VALUE_JSON" != '"Verify Home dogfood dispatch\nand keep the second line"' ]]; then
+  echo "error: Return did not make a new line in the prompt; the field holds $VALUE_JSON" >&2
+  exit 1
+fi
+HEIGHT_TWO_LINES="$(input_property bounds | python3 -c 'import json,sys; b=json.load(sys.stdin); print(b.get("height", b.get("h", 0)))')"
+if ! python3 -c 'import sys; sys.exit(0 if float(sys.argv[2]) > float(sys.argv[1]) + 6 else 1)' "$HEIGHT_EMPTY" "$HEIGHT_TWO_LINES"; then
+  echo "error: the prompt did not grow for a second line ($HEIGHT_EMPTY -> $HEIGHT_TWO_LINES)" >&2
+  exit 1
+fi
+ad screenshot --app Vapor "$OUT_DIR/01b-two-line-prompt.png"
 SNAP_READY="$(ad snapshot --app Vapor -i --compact)"
+if [[ -z "$(find_ref "$SNAP_READY" 'vapor\.dispatch\.attach')" ]]; then
+  echo "error: the attach button is missing beside the prompt" >&2
+  exit 1
+fi
 SEND_REF="$(find_ref "$SNAP_READY" 'vapor\.dispatch\.send')"
 if [[ -z "$SEND_REF" ]]; then
   echo "error: dispatch action did not appear after entering the prompt" >&2
   exit 1
 fi
-ad click "$SEND_REF"
+# Command-Return dispatches from the keyboard.
+ad press cmd+return --app Vapor
 sleep 0.6
 
 SNAP_DISPATCHED="$(ad snapshot --app Vapor -i --compact)"
 echo "$SNAP_DISPATCHED" >"$OUT_DIR/02-dispatched.snapshot.txt"
-VIEW_WORK_REF="$(find_ref "$SNAP_DISPATCHED" 'vapor\.home\.viewWork|View work')"
-if [[ -z "$VIEW_WORK_REF" ]]; then
-  echo "error: active work summary did not appear after dispatch" >&2
-  exit 1
-fi
-ad screenshot --app Vapor "$OUT_DIR/02-dispatched.png"
-
-echo "==> Jumping from account usage to active work..."
-ad click "$VIEW_WORK_REF"
-sleep 0.4
-SNAP_WORK="$(ad snapshot --app Vapor -i --compact)"
-echo "$SNAP_WORK" >"$OUT_DIR/02-work.snapshot.txt"
-TASK_REF="$(find_ref "$SNAP_WORK" 'vapor\.task\.')"
-if [[ -z "$TASK_REF" ]] || ! echo "$SNAP_WORK" | grep -qi "dogfood"; then
-  echo "error: dispatched task missing after View work" >&2
+# Sessions are listed first on Home, so the dispatched task is visible without navigating.
+TASK_REF="$(find_ref "$SNAP_DISPATCHED" 'vapor\.task\.')"
+if [[ -z "$TASK_REF" ]] || ! echo "$SNAP_DISPATCHED" | grep -qi "dogfood"; then
+  echo "error: dispatched task missing from Home after dispatch" >&2
   exit 1
 fi
 ad is "$TASK_REF" --property visible | python3 -c '
@@ -180,17 +207,13 @@ data = response.get("data", {})
 if (response.get("ok") is not True or response.get("command") != "is"
         or data.get("property") != "visible" or data.get("result") is not True
         or data.get("ref") != sys.argv[1]):
-    sys.exit("error: View work did not reveal a task row")
+    sys.exit("error: Home did not show a task row after dispatch")
 ' "$TASK_REF"
-ad screenshot --app Vapor "$OUT_DIR/02-work.png"
-HOME_REF="$(find_ref "$SNAP_WORK" 'vapor\.tab\.home|Home')"
-if [[ -z "$HOME_REF" ]]; then
-  echo "error: Home tab missing after View work" >&2
+if ! echo "$SNAP_DISPATCHED" | grep -q "Needs you"; then
+  echo "error: the session waiting on a permission request is not listed under Needs you" >&2
   exit 1
 fi
-ad click "$HOME_REF"
-sleep 0.4
-ad screenshot --app Vapor "$OUT_DIR/02-return-home.png"
+ad screenshot --app Vapor "$OUT_DIR/02-dispatched.png"
 
 echo "==> Closing 1 browser tab on Home..."
 SNAP_POOL="$(ad snapshot --app Vapor -i --compact)"
@@ -216,19 +239,24 @@ ad click "$ACTIVITY_TAB_REF"
 sleep 0.4
 ad screenshot --app Vapor "$OUT_DIR/04-activity.png"
 
-echo "==> Opening Add Account view..."
+echo "==> Expanding Add account below the account list on Home..."
 SNAP_ACTIVITY="$(ad snapshot --app Vapor -i --compact)"
-ADD_REF="$(find_ref "$SNAP_ACTIVITY" 'vapor\.header\.addAccount|Add account')"
+HOME_REF="$(find_ref "$SNAP_ACTIVITY" 'vapor\.tab\.home|Home')"
+if [[ -z "$HOME_REF" ]]; then
+  echo "error: Home tab missing on Activity" >&2
+  exit 1
+fi
+ad click "$HOME_REF"
+sleep 0.4
+SNAP_HOME="$(ad snapshot --app Vapor -i --compact)"
+ADD_REF="$(find_ref "$SNAP_HOME" 'vapor\.accounts\.inlineAdd|Add account')"
 if [[ -n "$ADD_REF" ]]; then
+  ad scroll-to "$ADD_REF"
+  SNAP_HOME="$(ad snapshot --app Vapor -i --compact)"
+  ADD_REF="$(find_ref "$SNAP_HOME" 'vapor\.accounts\.inlineAdd|Add account')"
   ad click "$ADD_REF"
   sleep 0.4
   ad screenshot --app Vapor "$OUT_DIR/05-add-account.png"
-  SNAP_ADD="$(ad snapshot --app Vapor -i --compact)"
-  BACK_REF="$(find_ref "$SNAP_ADD" 'vapor\.addAccount\.back|Back')"
-  if [[ -n "$BACK_REF" ]]; then
-    ad click "$BACK_REF"
-    sleep 0.3
-  fi
 fi
 
 echo "==> Opening Settings view..."
