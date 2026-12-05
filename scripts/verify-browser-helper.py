@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reject bundled browser helpers that predate the fixed visible browser window."""
+"""Reject helpers that predate visible handoff completion and the fixed footer."""
 from __future__ import annotations
 
 import os
@@ -8,7 +8,7 @@ import plistlib
 import re
 import sys
 
-MINIMUM_VERSION = (0, 3, 1)
+MINIMUM_VERSION = (0, 3, 3)
 
 
 def verify(app: pathlib.Path) -> None:
@@ -27,7 +27,7 @@ def verify(app: pathlib.Path) -> None:
     raw_version = info.get("CFBundleShortVersionString", "")
     stable = re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?", str(raw_version))
     if stable is None or tuple(map(int, stable.groups())) < MINIMUM_VERSION:
-        raise ValueError(f"VaporBrowser {raw_version!r} at {app} is unsupported. Use stable VaporBrowser 0.3.1 or newer with the visible-window fix.")
+        raise ValueError(f"VaporBrowser {raw_version!r} at {app} is unsupported. Use stable VaporBrowser 0.3.3 or newer with visible handoff completion.")
 
 
 def main() -> int:

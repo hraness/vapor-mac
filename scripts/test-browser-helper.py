@@ -30,28 +30,28 @@ class BrowserHelperTests(unittest.TestCase):
 
     def test_fixed_and_future_stable_versions(self):
         with tempfile.TemporaryDirectory() as root:
-            for version in ["0.3.1", "0.3.10", "0.4.0", "1.0.0", "0.3.1+build.12"]:
+            for version in ["0.3.3", "0.3.10", "0.4.0", "1.0.0", "0.3.3+build.12"]:
                 with self.subTest(version=version):
                     GUARD.verify(self.fixture(root, version))
 
     def test_old_prerelease_and_invalid_versions(self):
         with tempfile.TemporaryDirectory() as root:
-            for version in ["0.3.0", "0.2.99", "0.3.1-rc.1", "1.0.0-beta", "", "v0.3.1", "0.3"]:
-                with self.subTest(version=version), self.assertRaisesRegex(ValueError, "stable VaporBrowser 0.3.1"):
+            for version in ["0.3.0", "0.3.1", "0.3.2", "0.2.99", "0.3.3-rc.1", "1.0.0-beta", "", "v0.3.3", "0.3"]:
+                with self.subTest(version=version), self.assertRaisesRegex(ValueError, "stable VaporBrowser 0.3.3"):
                     GUARD.verify(self.fixture(root, version))
 
     def test_missing_or_wrong_helper(self):
         with tempfile.TemporaryDirectory() as root:
             with self.assertRaises(ValueError):
                 GUARD.verify(pathlib.Path(root) / "Missing.app")
-            app = self.fixture(root, "0.3.1")
+            app = self.fixture(root, "0.3.3")
             (app / "Contents/MacOS/vapor-browser").unlink()
             with self.assertRaisesRegex(ValueError, "executable"):
                 GUARD.verify(app)
 
     def test_explicit_old_artifact_fails_before_build_or_output_mutation(self):
         with tempfile.TemporaryDirectory() as root:
-            app = self.fixture(root, "0.3.0")
+            app = self.fixture(root, "0.3.2")
             output = pathlib.Path(root) / "Vapor.app"
             output.mkdir()
             sentinel = output / "preserved"
@@ -60,7 +60,7 @@ class BrowserHelperTests(unittest.TestCase):
                                      "--binary", str(pathlib.Path(root) / "missing-binary"), "--out", str(output)],
                                     capture_output=True, text=True, check=False)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("stable VaporBrowser 0.3.1", result.stderr)
+            self.assertIn("stable VaporBrowser 0.3.3", result.stderr)
             self.assertEqual(sentinel.read_text(), "existing artifact")
 
 
