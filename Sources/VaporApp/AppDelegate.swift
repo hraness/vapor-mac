@@ -340,8 +340,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// With its window closed the app is a menu bar app again and has nothing in front.
     /// Hand the screen back to the app the person was last in, as closing the panel does.
     private func mainWindowDidClose() {
+        let statusWindow = statusItem?.button?.window
         let otherWindowVisible = NSApp.windows.contains { win in
-            win.isVisible && win !== panel && win !== mainWindowController?.window
+            win.isVisible
+                && win !== panel
+                && win !== mainWindowController?.window
+                && win !== statusWindow
+                && (win.canBecomeKey || win.canBecomeMain)
         }
         guard NSApp.isActive, panel?.isVisible != true, !otherWindowVisible,
               let app = lastOtherFrontmostApp, !app.isTerminated, !app.isHidden else { return }

@@ -336,7 +336,7 @@
         },
         {
           "action": "Open the window before any provider account has been added.",
-          "expect": "New session explains that Vapor needs a signed-in Claude, Codex or Antigravity account first, with Import Local Sign-Ins and Add an Account leading directly to Settings.",
+          "expect": "New session says Add an account first, explains that sessions run on your Claude or Codex logins and Vapor has none yet, and offers Add Account leading directly to Settings.",
           "image": "43-main-no-accounts.png"
         },
         {

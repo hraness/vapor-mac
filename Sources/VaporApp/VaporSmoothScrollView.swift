@@ -206,6 +206,8 @@ final class VaporScrollController {
 
     func scrollTo(y: CGFloat, animated: Bool = true) {
         guard let scrollView else { return }
+        scrollView.needsLayout = true
+        scrollView.layoutSubtreeIfNeeded()
         let clipView = scrollView.contentView
         let docHeight = scrollView.documentView?.bounds.height ?? 0
         let maxY = max(0, docHeight - clipView.bounds.height)

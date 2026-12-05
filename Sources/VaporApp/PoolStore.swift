@@ -1051,7 +1051,8 @@ final class PoolStore {
     /// Ejects an editable copy of a built-in extension into `~/.config/vapor/plugins/<shortName>`,
     /// reloads `vapord`'s extensions list, and reveals the script in Finder.
     func ejectBuiltinPlugin(_ shortName: String) async {
-        guard allowConnections, connectionMode.isLocalLoopback else { return }
+        guard allowConnections, !isLoadingPlugins, connectionMode.isLocalLoopback else { return }
+        pluginsError = nil
         let home = NSHomeDirectory()
         guard let vaporPath = LocalVaporCLIDiscovery.findExecutable(homeDirectory: home) else {
             pluginsError = "Local vapor CLI not found in ~/.local/bin, /opt/homebrew/bin or /usr/local/bin."

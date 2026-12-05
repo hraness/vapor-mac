@@ -130,6 +130,11 @@ struct MainSidebarView: View {
                 model.pane = .sessions
             }
         }
+        .onChange(of: model.pane) { _, pane in
+            if pane != .sessions, filterFocused {
+                filterFocused = false
+            }
+        }
     }
 
     // MARK: - Sessions

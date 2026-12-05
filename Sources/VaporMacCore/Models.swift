@@ -916,7 +916,6 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
 
 /// Request payload for `POST /v1/tasks/{id}/rename`. A `nil` title hands the name back to
 /// the automatic namer; it is sent as an explicit `null`.
-/// Request payload for `POST /v1/tasks/{id}/rename`. `nil` unpins and returns to automatic naming.
 public struct RenameTaskRequest: Codable, Equatable, Sendable {
     public let title: String?
 
