@@ -3,7 +3,7 @@ import Foundation
 /// Build and distribution metadata for Vapor for macOS.
 public enum VaporMacVersion {
     public static let current = "0.10.0"
-    public static let buildNumber = "21"
+    public static let buildNumber = "22"
     public static let sparklePublicKey = "q3Sn8WkrC5wZWxnaTYiCt/EMw2ioJXjHJ+vm21jgf2Q="
 }
 
@@ -798,6 +798,10 @@ extension TaskOrigin: Codable {
 }
 
 public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
+    /// Task IDs are only unique per Mac (`task-<secs>-<counter>`); with Cloud Relay the
+    /// same ID can arrive from two Macs. Lists, updates and notifications key on this.
+    public var hostIdentity: String { hostId.map { "\($0):\(id)" } ?? id }
+
     public let id: String
     public let prompt: String
     public let title: String
@@ -814,7 +818,9 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
     public let headline: String
     public let createdAtSecs: UInt64
     public let updatedAtSecs: UInt64
-    public let hostId: String?
+    /// The Mac running the task. The relay may stamp it on the event envelope instead of
+    /// the record; the reducer copies it in, so every stored relay task knows its Mac.
+    public var hostId: String?
     public let tier: ModelTier?
     public let model: String?
     /// Set only while the task waits on a person. Daemons before 0.4 never send it.
@@ -1125,6 +1131,17 @@ public struct ProjectInfo: Codable, Equatable, Hashable, Identifiable, Sendable 
         self.activeRexSession = activeRexSession
         self.worktreeOf = worktreeOf
         self.hostId = hostId
+    }
+}
+
+/// The relay stamps each event with the Mac it came from, beside the event's own fields.
+public struct PoolEventOrigin: Decodable, Sendable {
+    public let hostId: String?
+    private enum CodingKeys: String, CodingKey { case hostId = "host_id" }
+
+    /// The sending Mac's id, or nil for a local daemon (which sends none).
+    public static func hostId(in data: Data) -> String? {
+        (try? JSONDecoder().decode(PoolEventOrigin.self, from: data))?.hostId
     }
 }
 
@@ -1774,6 +1791,18 @@ public enum RelayConnectionMode: Equatable, Hashable, Sendable {
         case .cloudRelay(let baseURL, _):
             return baseURL.absoluteString
         }
+    }
+
+    /// The relay that receives the account's bearer token. Release builds always use
+    /// vapor.town; a stored override is honored only when `allowCustom` (debug builds,
+    /// for testing a local Worker) and only over HTTPS or loopback HTTP.
+    public static func trustedRelayURL(stored: String?, allowCustom: Bool) -> URL {
+        guard allowCustom,
+              let raw = stored?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+              let url = URL(string: raw), isSecureCloudURL(url) else {
+            return defaultCloudRelayURL
+        }
+        return url
     }
 
     public static func isSecureCloudURL(_ url: URL) -> Bool {

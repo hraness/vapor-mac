@@ -43,6 +43,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var inAppClickMonitor: Any?
     private var lastNotificationClick = Date.distantPast
     private var pendingReopen: DispatchWorkItem?
+    /// Read from the bundle once; the badge changes far more often than the icon.
+    private lazy var menuBarIcon: NSImage? = loadMenuBarIcon()
+    private var shownBadge: PoolBadgeState?
     private var dogfoodWindow: NSWindow?
     private var sigusr1Source: DispatchSourceSignal?
     private var updaterController: SPUStandardUpdaterController?
@@ -421,7 +424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func menuDismissSelected(_ sender: Any?) {
         guard let task = selectedSessionInMainWindow else { return }
-        Task { await store.dismissTask(id: task.id) }
+        Task { await store.dismissTask(task) }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -549,10 +552,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         panel?.orderOut(nil)
         removeClickOutsideMonitor()
         store.setPopoverOpen(false)
-        // With the main window open this app is the one in front; closing the panel must
-        // not send the person to whatever was in front before it.
+        // The panel never activates Vapor, so the app the person was using is still
+        // active, or they just clicked into another one. Hand focus back only if Vapor
+        // took it (a file chooser, an alert) and the main window is not up in front.
         let mainWindowIsUp = mainWindowController?.isVisible == true && NSApp.isActive
-        if restoreFocus, !mainWindowIsUp, let prev = previousFrontmostApp, !prev.isTerminated {
+        if restoreFocus, NSApp.isActive, !mainWindowIsUp,
+           let prev = previousFrontmostApp, !prev.isTerminated
+        {
             prev.activate()
         }
         previousFrontmostApp = nil
@@ -664,10 +670,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// The menu bar item shows the plain icon, dimmed when the daemon is unreachable, and a
     /// count badge only while sessions are waiting on the person.
     private func updateStatusIcon(for badge: PoolBadgeState) {
-        guard let button = statusItem?.button else { return }
+        guard let button = statusItem?.button, badge != shownBadge else { return }
+        shownBadge = badge
         let description = TaskPresentation.badgeDescription(badge)
 
-        if let custom = loadMenuBarIcon() {
+        if let custom = menuBarIcon {
             button.image = custom
         } else {
             let fallback = NSImage(

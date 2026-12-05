@@ -52,7 +52,7 @@ jobs:
             echo "run_mac=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [[ -n "$(git diff --name-only "$BASE_SHA"...HEAD -- Sources ios Package.swift Package.resolved scripts)" ]]; then
+          if [[ -n "$(git diff --name-only "$BASE_SHA"...HEAD -- Sources Tests Resources ios Package.swift Package.resolved scripts .github)" ]]; then
             echo "run_mac=true" >> "$GITHUB_OUTPUT"
           else
             echo "run_mac=false" >> "$GITHUB_OUTPUT"

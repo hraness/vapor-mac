@@ -6,7 +6,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 python3 - <<'PY'
-import pathlib, re, sys
+import json, pathlib, re, sys
 
 root = pathlib.Path(".")
 errors = []
@@ -39,13 +39,35 @@ for swift_file in sorted((root / "Sources").rglob("*.swift")):
     if "/Users/" in text:
         errors.append(f"{swift_file}: contains hardcoded `/Users/` path")
 
+# 4. The iOS companion ships the same version and build as the Mac app.
+models = (root / "Sources" / "VaporMacCore" / "Models.swift").read_text(encoding="utf-8")
+ios_project = (root / "ios" / "project.yml").read_text(encoding="utf-8")
+mac_version = re.search(r'static let current = "([^"]+)"', models)
+mac_build = re.search(r'static let buildNumber = "([^"]+)"', models)
+ios_version = re.search(r'MARKETING_VERSION: "([^"]+)"', ios_project)
+ios_build = re.search(r'CURRENT_PROJECT_VERSION: "([^"]+)"', ios_project)
+if not all((mac_version, mac_build, ios_version, ios_build)):
+    errors.append("could not read app versions from Models.swift and ios/project.yml")
+elif (mac_version[1], mac_build[1]) != (ios_version[1], ios_build[1]):
+    errors.append(f"ios/project.yml is {ios_version[1]} ({ios_build[1]}) but VaporMacVersion is {mac_version[1]} ({mac_build[1]})")
+
+# 5. Install commands use immutable release tags, and the browser one matches the bundled pin.
+helpers = (root / "Sources" / "VaporMacCore" / "AccountHelpers.swift").read_text(encoding="utf-8")
+pin = json.loads((root / "Resources" / "Builtins" / "browser-release.json").read_text(encoding="utf-8"))
+browser_installer = re.search(r'pinnedVersion = "([^"]+)"', helpers)
+if not browser_installer or browser_installer[1] != pin["version"]:
+    errors.append(f"LocalBrowserDiscovery.pinnedVersion must equal browser-release.json version {pin['version']}")
+for swift_file in sorted((root / "Sources").rglob("*.swift")):
+    if "raw.githubusercontent.com/hraness/" in swift_file.read_text(encoding="utf-8") and "/main/scripts/" in swift_file.read_text(encoding="utf-8"):
+        errors.append(f"{swift_file}: installs from the mutable main branch; use a release tag")
+
 if errors:
     print("verify-repo FAILED:", file=sys.stderr)
     for err in errors:
         print(f"  - {err}", file=sys.stderr)
     sys.exit(1)
 
-print("verify-repo OK (workflows SHA-pinned with permissions; VaporMacCore pure; no personal paths).")
+print("verify-repo OK (workflows SHA-pinned with permissions; VaporMacCore pure; no personal paths; iOS version matches).")
 PY
 
 python3 scripts/test-browser-helper.py

@@ -20,7 +20,7 @@ struct DaemonRecoveryView: View {
         }
     }
 
-    private static let installCommand = "curl -fsSL https://raw.githubusercontent.com/hraness/vapor/main/scripts/install.sh | sh"
+    private static let installCommand = LocalDaemonDiscovery.installCommand
 
     var body: some View {
         disconnectedView

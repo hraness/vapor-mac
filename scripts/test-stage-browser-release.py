@@ -92,6 +92,36 @@ class AdmissionTests(unittest.TestCase):
         self.assertNotIn("Authorization", api.headers)
         self.assertIsNone(download.get_header("Authorization"))
 
+    def test_transient_errors_are_retried_and_permanent_ones_are_not(self):
+        from unittest import mock
+        import urllib.error
+        failures = [urllib.error.HTTPError("u", 503, "busy", {}, None), urllib.error.URLError("reset")]
+
+        class Flaky:
+            calls = 0
+            def open(self, request, timeout):
+                Flaky.calls += 1
+                if failures:
+                    raise failures.pop(0)
+                return io.BytesIO(b"ok")
+
+        with mock.patch.object(ADMISSION.urllib.request, "build_opener", return_value=Flaky()), \
+                mock.patch("time.sleep") as sleep:
+            self.assertEqual(ADMISSION.fetch_bytes(ADMISSION.API + "/x", 16), b"ok")
+            self.assertEqual(Flaky.calls, 3)
+            self.assertEqual(sleep.call_count, 2)
+
+        class Missing:
+            calls = 0
+            def open(self, request, timeout):
+                Missing.calls += 1
+                raise urllib.error.HTTPError("u", 404, "missing", {}, None)
+
+        with mock.patch.object(ADMISSION.urllib.request, "build_opener", return_value=Missing()), \
+                mock.patch("time.sleep"), self.assertRaises(urllib.error.HTTPError):
+            ADMISSION.fetch_bytes(ADMISSION.API + "/x", 16)
+        self.assertEqual(Missing.calls, 1, "A 404 is not transient.")
+
     def test_metadata_and_tag_mismatch_fail_before_output_creation(self):
         pin, release, _ = self.fixture()
         for field, value in [("draft", True), ("prerelease", True), ("immutable", False), ("immutable", None), ("tag_name", "v0.3.2")]:

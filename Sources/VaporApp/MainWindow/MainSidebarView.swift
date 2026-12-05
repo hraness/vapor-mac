@@ -220,7 +220,7 @@ struct MainSidebarView: View {
         .accessibilityIdentifier("vapor.main.section.\(section.rawValue)")
 
         VStack(spacing: 1) {
-            ForEach(shown) { task in
+            ForEach(shown, id: \.hostIdentity) { task in
                 MainSessionRow(
                     task: task,
                     store: store,
@@ -586,7 +586,7 @@ enum SessionActions {
             glyph: .close,
             isDestructive: true,
             isDividerBefore: true,
-            action: { Task { await store.dismissTask(id: task.id) } }
+            action: { Task { await store.dismissTask(task) } }
         ))
         return items
     }

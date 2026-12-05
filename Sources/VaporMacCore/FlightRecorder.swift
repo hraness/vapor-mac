@@ -228,7 +228,13 @@ public final class FlightRecorder: @unchecked Sendable {
             if let attrs = try? fm.attributesOfItem(atPath: url.path),
                let size = attrs[.size] as? UInt64,
                size + UInt64(line.count) > maxFileBytes {
-                try? Data().write(to: url, options: .atomic)
+                // Keep the previous file as `<name>.1` rather than losing the history that
+                // led up to a problem; at most two files of `maxFileBytes` each.
+                let previous = url.appendingPathExtension("1")
+                try? fm.removeItem(at: previous)
+                if (try? fm.moveItem(at: url, to: previous)) == nil {
+                    try? Data().write(to: url, options: .atomic)
+                }
             }
             if let handle = try? FileHandle(forWritingTo: url) {
                 defer { try? handle.close() }

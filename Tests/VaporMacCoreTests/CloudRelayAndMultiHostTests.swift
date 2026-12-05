@@ -10,6 +10,39 @@ final class CloudRelayAndMultiHostTests: XCTestCase {
     private let encoder = JSONEncoder()
 
     /// Exact bytes from vaportown's real Worker/SQLite cloud-contract integration test.
+    func testReleaseBuildsSendTheTokenOnlyToTheBuiltInRelay() {
+        let fallback = RelayConnectionMode.defaultCloudRelayURL
+        XCTAssertEqual(RelayConnectionMode.trustedRelayURL(stored: "https://evil.example/api/relay", allowCustom: false), fallback)
+        XCTAssertEqual(RelayConnectionMode.trustedRelayURL(stored: nil, allowCustom: true), fallback)
+        XCTAssertEqual(RelayConnectionMode.trustedRelayURL(stored: "http://evil.example/api/relay", allowCustom: true), fallback)
+        XCTAssertEqual(RelayConnectionMode.trustedRelayURL(stored: "http://127.0.0.1:8787/api/relay", allowCustom: true).host, "127.0.0.1")
+    }
+
+    func testDismissRemovesOnlyTheTaskOnItsOwnMac() {
+        func task(_ host: String) -> TaskRecord {
+            TaskRecord(id: "task-100-0", prompt: host, title: host, provider: .claude, cwd: "/\(host)",
+                       project: host, rexSession: host, state: .idle, headline: "", createdAtSecs: 1,
+                       updatedAtSecs: 1, hostId: host)
+        }
+        var state = PoolState()
+        PoolReducer.setTasks(state: &state, tasks: [task("studio"), task("mini")])
+        XCTAssertEqual(Set(state.tasks.map(\.hostIdentity)), ["studio:task-100-0", "mini:task-100-0"],
+                       "Two Macs' tasks with one ID both stay listed.")
+        let update = TaskRecord(id: "task-100-0", prompt: "mini", title: "mini", provider: .claude, cwd: "/mini",
+                                project: "mini", rexSession: "mini", state: .working, headline: "busy",
+                                createdAtSecs: 1, updatedAtSecs: 2, hostId: nil)
+        _ = PoolReducer.reduce(state: &state, event: .taskUpdated(update), nowSecs: 3, hostId: "mini")
+        XCTAssertEqual(state.tasks.first { $0.hostId == "studio" }?.state, .idle, "An update from one Mac leaves the other alone.")
+        XCTAssertEqual(state.tasks.count, 2)
+        XCTAssertEqual(state.tasks.first { $0.state == .working }?.hostId, "mini",
+                       "The envelope's host is kept on the stored task, not just used to match it.")
+        PoolReducer.setTasks(state: &state, tasks: [task("studio"), task("mini")])
+        PoolReducer.removeDismissedTask(state: &state, taskId: "task-100-0", hostId: "mini", nowSecs: 5)
+        XCTAssertEqual(state.tasks.map(\.hostId), ["studio"], "Task IDs repeat across Macs; the host decides.")
+        PoolReducer.removeDismissedTask(state: &state, taskId: "task-100-0", hostId: "elsewhere", nowSecs: 6)
+        XCTAssertEqual(state.tasks.count, 1)
+    }
+
     func testActualWorkerCloudContractFixture() throws {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "cloud-contract-v1", withExtension: "json", subdirectory: "Fixtures"))
         let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])

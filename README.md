@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://vapor.town/dispatch">
+  <a href="https://vapor.town/app">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://vapor.town/brand/vapor-mark-dark.svg" />
       <source media="(prefers-color-scheme: light)" srcset="https://vapor.town/brand/vapor-mark-light.svg" />
@@ -25,7 +25,7 @@
   ·
   <a href="https://vapor.town/docs/mac-app">Docs</a>
   ·
-  <a href="https://vapor.town/dispatch">vapor.town</a>
+  <a href="https://vapor.town/app">vapor.town/app</a>
 </p>
 
 <p align="center">

@@ -13,6 +13,8 @@ enum IOSTab: String, CaseIterable, Hashable, Sendable {
 @MainActor
 @Observable
 final class IOSPoolStore {
+    /// The shown error, when it came from the relay being unreachable.
+    private var connectionErrorMessage: String?
     var state = PoolState()
     var selectedTab: IOSTab = .tasks
     var pushTaskId: String?
@@ -65,7 +67,9 @@ final class IOSPoolStore {
     init() {
         self.isPreview = false
         let config = URLSessionConfiguration.default
-        config.waitsForConnectivity = true
+        // Fail fast offline: waiting for connectivity holds the request (and the busy
+        // spinner) until the resource timeout, which defaults to seven days.
+        config.waitsForConnectivity = false
         config.timeoutIntervalForRequest = 15
         self.session = URLSession(configuration: config)
         self.recorder = FlightRecorder(logFileURL: FlightRecorder.defaultLogFileURL())
@@ -147,7 +151,7 @@ final class IOSPoolStore {
             let startResp = try await client.startDeviceAuth(deviceName: UIDevice.current.name, kind: "ios")
             guard !Task.isCancelled, authGeneration == generation else { return nil }
             deviceAuth = startResp
-            recorder.record(level: .info, event: "ios_auth_started", detail: startResp.userCode)
+            recorder.record(level: .info, event: "ios_auth_started")
             let interval = max(2, startResp.interval)
             let deadline = Date(timeIntervalSince1970: Double(startResp.expiresAtMs) / 1_000)
             authPollTask = Task { [weak self] in
@@ -245,7 +249,7 @@ final class IOSPoolStore {
                         cloudToken = token
                         isSigningIn = false
                         deviceAuth = nil
-                        recorder.record(level: .info, event: "ios_auth_approved", detail: poll.email)
+                        recorder.record(level: .info, event: "ios_auth_approved")
                         await refreshBilling()
                         guard !Task.isCancelled, authGeneration == generation, cloudToken == token else { return }
                         await registerPushTokenIfReady()
@@ -346,13 +350,22 @@ final class IOSPoolStore {
             }
 
             activeSocket = socket
+            let connectStart = Date()
+            var receivedMessage = false
             socket.resume()
+            let heartbeat = VaporClient.startHeartbeat(on: socket)
+            defer { heartbeat.cancel() }
 
             do {
                 while !Task.isCancelled {
                     let message = try await socket.receive()
-                    attempt = 0
-                    errorMessage = nil
+                    // Action errors stay until the person acts; only one caused by the
+                    // relay being unreachable clears once updates flow again.
+                    if !receivedMessage, let shown = errorMessage, shown == connectionErrorMessage {
+                        errorMessage = nil
+                        connectionErrorMessage = nil
+                    }
+                    receivedMessage = true
                     let data: Data
                     switch message {
                     case .string(let text):
@@ -376,7 +389,7 @@ final class IOSPoolStore {
                             shouldRefresh = true
                         }
                         let now = UInt64(Date().timeIntervalSince1970)
-                        let eventHost = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["host_id"] as? String
+                        let eventHost = PoolEventOrigin.hostId(in: data)
                         _ = PoolReducer.reduce(state: &state, event: event, nowSecs: now, hostId: eventHost)
                         if shouldRefresh {
                             refreshAll()
@@ -389,12 +402,15 @@ final class IOSPoolStore {
                 if activeSocket === socket {
                     activeSocket = nil
                 }
+                if receivedMessage, Date().timeIntervalSince(connectStart) > 30 {
+                    attempt = 0
+                }
                 attempt += 1
                 await refreshBilling()
                 guard isSignedIn, !Task.isCancelled else { return }
                 let delay = PoolReducer.markReconnecting(state: &state, attempt: attempt)
                 recorder.record(level: .warn, event: "ios_ws_disconnected", detail: "attempt=\(attempt)")
-                try? await Task.sleep(for: .seconds(delay))
+                try? await Task.sleep(for: .seconds(delay * Double.random(in: 0.8...1.2)))
             }
         }
     }
@@ -483,16 +499,15 @@ final class IOSPoolStore {
         }
     }
 
-    func dismissTask(id: String) async {
+    func dismissTask(_ task: TaskRecord) async {
         beginBusy()
         defer { endBusy() }
         do {
-            let hostId = state.tasks.first(where: { $0.id == id })?.hostId
-            let resp = try await client.dismissTask(id: id, hostId: hostId)
+            let resp = try await client.dismissTask(id: task.id, hostId: task.hostId)
             if resp.dismissed {
                 taskMutationGeneration &+= 1
                 let now = UInt64(Date().timeIntervalSince1970)
-                _ = PoolReducer.reduce(state: &state, event: .taskRemoved(taskId: id), nowSecs: now)
+                PoolReducer.removeDismissedTask(state: &state, taskId: task.id, hostId: task.hostId, nowSecs: now)
             }
         } catch {
             handleActionError(error)
@@ -502,11 +517,24 @@ final class IOSPoolStore {
     func probeNow() async {
         beginBusy()
         defer { endBusy() }
-        do {
-            try await client.probeNow(hostId: state.selectedHostId)
-            refreshAll()
-        } catch {
-            handleActionError(error)
+        // "All Macs" probes every online Mac; the relay would otherwise pick one.
+        let targets: [String?] = state.selectedHostId.map { [$0] } ?? {
+            let online = state.hosts.filter(\.online).map { Optional($0.hostId) }
+            return online.isEmpty ? [nil] : online
+        }()
+        var firstError: Error?
+        for hostId in targets {
+            do {
+                try await client.probeNow(hostId: hostId)
+            } catch {
+                firstError = firstError ?? error
+                if case VaporClientError.unauthorized = error { break }
+                if case VaporClientError.subscriptionRequired = error { break }
+            }
+        }
+        refreshAll()
+        if let firstError {
+            handleActionError(firstError)
         }
     }
 
@@ -601,6 +629,7 @@ final class IOSPoolStore {
             signOut()
         } else {
             errorMessage = error.localizedDescription
+            connectionErrorMessage = error is URLError ? errorMessage : nil
         }
     }
 

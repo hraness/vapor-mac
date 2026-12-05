@@ -51,7 +51,7 @@ jobs:
     needs: plan
     permissions:
       contents: write
-    uses: hraness/.github/.github/workflows/macos-swiftpm-release.yml@main
+    uses: hraness/.github/.github/workflows/macos-swiftpm-release.yml@663ac2727d14a67b649cc7c745a658ce632e0ef5 # main
     with:
       app_name: Vapor
       bundle_script: scripts/release-bundle-app.sh

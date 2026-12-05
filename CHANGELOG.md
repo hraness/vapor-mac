@@ -22,6 +22,20 @@ All notable changes to Vapor for macOS will be documented in this file.
 - A minimised, hidden or covered window no longer keeps usage checks running.
 - A list that loads or grows after it appears (extensions, accounts) no longer slides its first lines out of reach.
 
+## 0.9.3
+
+- **Reset sign-in for accounts pinned to this Mac** — Accounts added with `vapor accounts add --host` keep their reset **Sign in** button on the Mac they belong to. Vapor now asks the local daemon which Mac it is, instead of only learning host IDs from Cloud Relay.
+- **Dismiss the right task** — Task IDs can repeat across Macs. Dismissing a session now targets the Mac of the row you clicked, on both Mac and iOS.
+- **Refresh all Macs on iOS** — With **All Macs** selected, refresh probes every online Mac instead of whichever one the relay picked first.
+- **Cloud Relay stays on vapor.town** — Release builds send the account token only to the built-in `vapor.town` relay; a relay address left in preferences is ignored outside debug builds.
+- **An expired vapor.town sign-in no longer stops your sessions** — A rejected token is checked again a few seconds later before Vapor acts on it. When it really has expired, Vapor signs this app out and says so, but leaves the local daemon linked and its running sessions alone. Only **Sign out** in Settings unlinks this Mac.
+- **Focus stays where you clicked** — Closing the panel by clicking into another app no longer pulls focus back to the app you were in before.
+- **Attachments only go to this Mac** — Attachments are files on this Mac, so Vapor refuses to send them to another Mac through Cloud Relay and keeps your draft.
+- **Steadier connection** — The live connection sends a heartbeat, reconnects after sleep, and backs off with jitter instead of retrying a failing server every second. Device sign-in uses your Mac's name.
+- **Lighter Home** — Countdowns and relative times update on their own, so the whole Home list is no longer redrawn every second. The menu bar icon is read once.
+- Install commands for `vapor` and Vapor Browser use immutable release tags instead of the `main` branch. Daemon commands time out after 30 seconds. The diagnostics log keeps its previous file when it rolls over. iOS no longer logs the device code or account email.
+- The release workflow is pinned to a reviewed commit of the shared Hraness release workflow, and Browser admission authenticates its GitHub API reads so a busy runner can't fail a release.
+
 ## 0.9.2
 
 - **The panel stays open.** Clicking the menu bar icon opened the panel and then closed it again. On current macOS the icon is drawn by a system process, so the release of that same click was read as a click somewhere else. The panel now closes only for a click that both starts and ends outside it, or a click on the icon. Dragging a file onto the panel still works. Copy Diagnostics now records why the panel opened or closed.

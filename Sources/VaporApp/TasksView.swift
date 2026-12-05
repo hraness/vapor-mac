@@ -57,7 +57,7 @@ struct TasksView: View {
         .accessibilityIdentifier("vapor.tasks.section.\(section.rawValue)")
 
         VStack(spacing: 1) {
-            ForEach(shown) { task in
+            ForEach(shown, id: \.hostIdentity) { task in
                 TaskRowView(task: task, store: store, showHostBadge: showHostBadges, overlayCoordinator: overlayCoordinator)
             }
         }
@@ -130,11 +130,13 @@ private struct TaskRowView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Text(VaporTheme.relativeTime(since: since, nowSecs: store.nowSecs))
-                        .font(VaporFont.regular(10.5))
-                        .monospacedDigit()
-                        .foregroundStyle(mark == .needsYou ? VaporTheme.warn : VaporTheme.inkSubtle)
-                        .opacity(isHovering ? 0 : 1)
+                    LiveClock(store: store) { now in
+                        Text(VaporTheme.relativeTime(since: since, nowSecs: now))
+                            .font(VaporFont.regular(10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(mark == .needsYou ? VaporTheme.warn : VaporTheme.inkSubtle)
+                            .opacity(isHovering ? 0 : 1)
+                    }
                 }
                 .padding(.leading, 8)
                 .padding(.trailing, 8)
@@ -149,7 +151,7 @@ private struct TaskRowView: View {
 
             // Sibling of the row button (never nested inside it), revealed on hover.
             Button {
-                Task { await store.dismissTask(id: task.id) }
+                Task { await store.dismissTask(task) }
             } label: {
                 VaporGlyphIcon(glyph: .close, size: 12)
                     .foregroundStyle(VaporTheme.inkMuted)
@@ -211,7 +213,7 @@ private struct TaskRowView: View {
                     glyph: .close,
                     isDestructive: true,
                     isDividerBefore: !items.isEmpty,
-                    action: { Task { await store.dismissTask(id: task.id) } }
+                    action: { Task { await store.dismissTask(task) } }
                 )
             )
             return items

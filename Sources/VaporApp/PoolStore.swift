@@ -1,4 +1,5 @@
 import AppKit
+import SystemConfiguration
 import Foundation
 import Observation
 import VaporMacCore
@@ -52,6 +53,11 @@ final class PoolStore {
     private static let notificationsKey = "vapor.notificationsEnabled"
     private static let useCloudRelayKey = "vapor.useCloudRelay"
     private static let cloudRelayURLKey = "vapor.cloudRelayURL"
+    #if DEBUG
+    private static let allowsCustomRelay = true
+    #else
+    private static let allowsCustomRelay = false
+    #endif
 
     var state = PoolState()
     var page: PopoverPage = .pool
@@ -197,6 +203,7 @@ final class PoolStore {
     private let keychain = KeychainTokenStore()
     private var wsLoopTask: Task<Void, Never>?
     private var activeSocket: URLSessionWebSocketTask?
+    private var wakeObserver: NSObjectProtocol?
     private var tickTask: Task<Void, Never>?
     private var refreshTasksTask: Task<Void, Never>?
     private var refreshBrowserTask: Task<Void, Never>?
@@ -205,6 +212,12 @@ final class PoolStore {
     private var cloudHostLinkOperation: UUID?
     private var cloudAuthGeneration = UUID()
     private var cloudCleanupTask: Task<Void, Never>?
+    private var cloudExpiryCheck: Task<Void, Never>?
+    private var cloudExpiryOperation: UUID?
+    private var lastExpiryCatchUp: Date?
+    /// The shown error, when it came from the daemon being unreachable.
+    private var connectionErrorMessage: String?
+    var cloudExpiryConfirmDelay: Duration = .seconds(3)
     private var syncUsageTask: Task<Void, Never>?
     private var lastUsageSyncAttemptSecs: UInt64 = 0
     private var usageSyncOperation: UUID?
@@ -220,7 +233,7 @@ final class PoolStore {
     var connectionMode: RelayConnectionMode {
         if let connectionModeOverride { return connectionModeOverride }
         if useCloudRelay, !hasDaemonURLEnvOverride, let token = cloudToken, !token.isEmpty {
-            let baseURL = URL(string: cloudRelayURLString) ?? RelayConnectionMode.defaultCloudRelayURL
+            let baseURL = RelayConnectionMode.trustedRelayURL(stored: cloudRelayURLString, allowCustom: Self.allowsCustomRelay)
             return .cloudRelay(baseURL: baseURL, token: token)
         }
         return .local(endpoint)
@@ -432,6 +445,16 @@ final class PoolStore {
         wsLoopTask = Task { [weak self] in
             await self?.runWebSocketLoop()
         }
+        if wakeObserver == nil {
+            // After sleep the socket can look open while the peer is gone; reconnect now.
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.activeSocket?.cancel(with: .goingAway, reason: nil)
+                }
+            }
+        }
     }
 
     /// Notes why the panel opened or closed, so a panel that closes when it should not
@@ -511,7 +534,7 @@ final class PoolStore {
             }
             pendingCloudHostId = hostId
             let startResp = try await client.startDeviceAuth(
-                deviceName: Host.current().localizedName ?? "Vapor for Mac", kind: "mac", hostId: hostId
+                deviceName: Self.computerName(), kind: "mac", hostId: hostId
             )
             guard !Task.isCancelled, cloudAuthGeneration == generation else { return }
             cloudAuthSession = startResp
@@ -577,7 +600,7 @@ final class PoolStore {
                 PoolReducer.clearSubscriptionRequired(state: &state)
             }
         } catch VaporClientError.unauthorized {
-            if cloudToken == token { signOutOfCloud() }
+            if cloudToken == token { handleCloudUnauthorized() }
         } catch {
             recorder.record(level: .warn, event: "cloud_billing_failed", detail: error.localizedDescription)
         }
@@ -591,7 +614,60 @@ final class PoolStore {
         reconnect()
     }
 
+    /// A 401 from vapor.town. One can be a deploy or edge glitch, so confirm it once before
+    /// acting. An expired session signs this app out but leaves the local daemon's relay
+    /// link and running sessions alone: only an explicit sign-out unlinks and restarts it.
+    func handleCloudUnauthorized() {
+        guard let token = cloudToken, cloudExpiryCheck == nil else { return }
+        let checkClient = client
+        let delay = cloudExpiryConfirmDelay
+        let operation = UUID()
+        cloudExpiryOperation = operation
+        cloudExpiryCheck = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            var expired = false
+            var stillValid = false
+            if !Task.isCancelled {
+                do { _ = try await checkClient.fetchBillingStatus(token: token); stillValid = true }
+                catch VaporClientError.unauthorized { expired = true }
+                catch {}
+            }
+            // A sign-out or a newer check may have replaced this one; leave theirs alone.
+            guard let self, self.cloudExpiryOperation == operation else { return }
+            self.cloudExpiryCheck = nil
+            self.cloudExpiryOperation = nil
+            guard !Task.isCancelled, self.cloudToken == token else { return }
+            if expired {
+                self.expireCloudSession()
+            } else if stillValid {
+                // The refresh that saw the 401 applied nothing; catch up now, but at most
+                // once a minute so a relay that keeps refusing data can't start a loop.
+                let now = Date()
+                if self.lastExpiryCatchUp.map({ now.timeIntervalSince($0) > 60 }) ?? true {
+                    self.lastExpiryCatchUp = now
+                    self.refreshTasksAndProjects()
+                }
+            }
+        }
+    }
+
+    private func expireCloudSession() {
+        cloudHostLinkError = nil
+        clearCloudToken()
+        cloudToken = nil
+        cloudBilling = nil
+        useCloudRelay = false
+        state = PoolState()
+        PoolReducer.clearSubscriptionRequired(state: &state)
+        recorder.record(level: .warn, event: "cloud_session_expired")
+        reconnect()
+        showNotice(VaporNotice(tone: .error, message: "Your vapor.town sign-in expired. Sign in again in Settings to reconnect this Mac."))
+    }
+
     func signOutOfCloud() {
+        cloudExpiryCheck?.cancel()
+        cloudExpiryCheck = nil
+        cloudExpiryOperation = nil
         cancelCloudSignIn()
         let generation = cloudAuthGeneration
         cloudHostLinkError = nil
@@ -761,14 +837,19 @@ final class PoolStore {
             let connectStart = Date()
             var loggedConnect = false
             socket.resume()
+            let heartbeat = VaporClient.startHeartbeat(on: socket)
+            defer { heartbeat.cancel() }
 
             do {
                 while !Task.isCancelled {
                     let message = try await socket.receive()
-                    attempt = 0
-                    errorMessage = nil
+                    // Action errors stay until the person acts; live updates don't clear them.
                     if !loggedConnect {
                         loggedConnect = true
+                        // A failure that was only the daemon being unreachable is over now;
+                        // other action errors stay until the person reads them.
+                        if let shown = errorMessage, shown == connectionErrorMessage { errorMessage = nil }
+                        connectionErrorMessage = nil
                         let elapsedMs = Int(Date().timeIntervalSince(connectStart) * 1000)
                         recorder.record(level: .info, event: "ws_connected", detail: wsURL.absoluteString, ms: elapsedMs)
                     }
@@ -800,7 +881,7 @@ final class PoolStore {
                             taskMutationGeneration &+= 1
                         }
                         let now = UInt64(Date().timeIntervalSince1970)
-                        let eventHost = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["host_id"] as? String
+                        let eventHost = PoolEventOrigin.hostId(in: data)
                         let intents = PoolReducer.reduce(state: &state, event: event, nowSecs: now, hostId: eventHost)
                         notifyBadgeIfNeeded()
                         if shouldFetchTasksAndProjects {
@@ -831,6 +912,11 @@ final class PoolStore {
                 if activeSocket === socket {
                     activeSocket = nil
                 }
+                // Back off from scratch only after a connection that held; a server that
+                // accepts and drops at once must not cause a one-second reconnect loop.
+                if loggedConnect, Date().timeIntervalSince(connectStart) > 30 {
+                    attempt = 0
+                }
                 attempt += 1
                 recorder.record(
                     level: .warn,
@@ -840,7 +926,8 @@ final class PoolStore {
                 let delay = PoolReducer.markReconnecting(state: &state, attempt: attempt)
                 notifyBadgeIfNeeded()
                 refreshLocalDaemonPath()
-                try? await Task.sleep(for: .seconds(delay))
+                // Jitter spreads reconnects when the relay restarts under many clients.
+                try? await Task.sleep(for: .seconds(delay * Double.random(in: 0.8...1.2)))
             }
         }
     }
@@ -862,9 +949,9 @@ final class PoolStore {
             async let healthResult: Result<HealthResponse, Error> = {
                 do { return .success(try await activeClient.fetchHealth()) } catch { return .failure(error) }
             }()
-            async let hostsResult: [HostSummary]? = activeClient.mode.isCloudRelay
-                ? (try? await activeClient.fetchHosts())
-                : nil
+            // Local vapord answers with this Mac alone; account actions need its host ID to
+            // recognize accounts pinned here (`vapor accounts add --host`).
+            async let hostsResult: [HostSummary]? = try? await activeClient.fetchHosts()
 
             let (tasksRes, projectsRes, healthRes, hosts) = await (tasksResult, projectsResult, healthResult, hostsResult)
             guard !Task.isCancelled else { return }
@@ -872,8 +959,8 @@ final class PoolStore {
             for err in [tasksRes.failureError, projectsRes.failureError, healthRes.failureError].compactMap({ $0 }) {
                 if case VaporClientError.subscriptionRequired(let upgradeURL, _) = err {
                     PoolReducer.markSubscriptionRequired(state: &self.state, upgradeURL: upgradeURL)
-                } else if case VaporClientError.unauthorized = err {
-                    self.signOutOfCloud()
+                } else if case VaporClientError.unauthorized = err, activeClient.mode.isCloudRelay {
+                    self.handleCloudUnauthorized()
                     return
                 }
             }
@@ -903,21 +990,37 @@ final class PoolStore {
               ComposerPrompt.canSubmit(text: dispatchPrompt, attachments: composerAttachments)
         else { return }
         let trimmed = ComposerPrompt.assemble(text: dispatchPrompt, attachments: composerAttachments)
+        let hasAttachments = !composerAttachments.isEmpty
 
         let start = Date()
+        // Everything after the guard runs busy, so a second ⌘↩ during the host check is ignored.
         await performBusyAction(eventName: "dispatch_task") {
+            // With one Mac the picker is hidden and nothing is selected: that Mac is the target.
+            var target = self.state.selectedHostId
+                ?? (self.state.hosts.count == 1 ? self.state.hosts[0].hostId : nil)
+            if hasAttachments, self.client.mode.isCloudRelay {
+                // Attachments are sent as paths on this Mac; another Mac can't open them.
+                let thisMac = try? await VaporClient(mode: .local(self.endpoint), session: self.session)
+                    .fetchHosts().first?.hostId
+                guard let thisMac, target == nil || target == thisMac,
+                      self.state.hosts.contains(where: { $0.hostId == thisMac }) else {
+                    self.errorMessage = "Attachments are files on this Mac. Choose this Mac in the Mac picker to send them, or remove them."
+                    return
+                }
+                target = thisMac
+            }
             let req = DispatchRequest(
                 prompt: trimmed,
                 project: self.selectedProject,
                 cwd: nil,
                 provider: self.selectedProvider,
-                hostId: self.state.selectedHostId
+                hostId: target
             )
             let resp = try await self.client.dispatchTask(req)
             let taskId = resp.task.id
             self.taskMutationGeneration &+= 1
             let now = UInt64(Date().timeIntervalSince1970)
-            _ = PoolReducer.reduce(state: &self.state, event: .taskUpdated(resp.task), nowSecs: now)
+            _ = PoolReducer.reduce(state: &self.state, event: .taskUpdated(resp.task), nowSecs: now, hostId: target)
             let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
             self.recorder.record(
                 level: .info,
@@ -976,14 +1079,13 @@ final class PoolStore {
         }
     }
 
-    func dismissTask(id: String) async {
+    func dismissTask(_ task: TaskRecord) async {
         await performBusyAction {
-            let hostId = self.state.tasks.first(where: { $0.id == id })?.hostId
-            let resp = try await self.client.dismissTask(id: id, hostId: hostId)
+            let resp = try await self.client.dismissTask(id: task.id, hostId: task.hostId)
             if resp.dismissed {
                 self.taskMutationGeneration &+= 1
                 let now = UInt64(Date().timeIntervalSince1970)
-                _ = PoolReducer.reduce(state: &self.state, event: .taskRemoved(taskId: id), nowSecs: now)
+                PoolReducer.removeDismissedTask(state: &self.state, taskId: task.id, hostId: task.hostId, nowSecs: now)
                 self.notifyBadgeIfNeeded()
             }
         }
@@ -1003,7 +1105,7 @@ final class PoolStore {
             let updated = try await client.renameTask(id: task.id, title: wanted, hostId: task.hostId)
             taskMutationGeneration &+= 1
             let now = UInt64(Date().timeIntervalSince1970)
-            _ = PoolReducer.reduce(state: &state, event: .taskUpdated(updated), nowSecs: now)
+            _ = PoolReducer.reduce(state: &state, event: .taskUpdated(updated), nowSecs: now, hostId: task.hostId)
             recorder.record(level: .info, event: "rename_task", detail: "id=\(task.id) pinned=\(wanted != nil)")
             renamed = true
         } catch VaporClientError.httpError(let statusCode, _) where statusCode == 404 || statusCode == 405 {
@@ -1301,6 +1403,12 @@ final class PoolStore {
             }
         }
         return changedAny
+    }
+
+    /// The name from Sharing settings. `Host.current().localizedName` can block the main
+    /// thread for seconds on name resolution.
+    nonisolated static func computerName() -> String {
+        (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "Vapor for Mac"
     }
 
     func canManageLocalAccount(hostId: String?) -> Bool {
@@ -1879,13 +1987,17 @@ final class PoolStore {
             }
         } catch {
             errorMessage = error.localizedDescription
+            connectionErrorMessage = error is URLError ? errorMessage : nil
             if let eventName {
                 recorder.record(level: .error, event: "\(eventName)_failed", detail: error.localizedDescription)
             }
         }
     }
 
-    private nonisolated static func runProcess(executable: String, arguments: [String]) -> (status: Int32, stderr: String) {
+    /// Runs a short daemon command. A hung command is terminated after `timeout` so the
+    /// busy state (and the disabled buttons) can't stick.
+    nonisolated static func runProcess(executable: String, arguments: [String],
+                                       timeout: TimeInterval = 30) -> (status: Int32, stderr: String) {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = arguments
@@ -1894,8 +2006,33 @@ final class PoolStore {
         proc.standardError = errPipe
         do {
             try proc.run()
-            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            let timedOut = ProcessTimeoutFlag()
+            let pid = proc.processIdentifier
+            let watchdog = DispatchWorkItem {
+                guard proc.isRunning else { return }
+                timedOut.set()
+                proc.terminate()
+                // A process that ignores SIGTERM gets SIGKILL a few seconds later.
+                DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
+                    if proc.isRunning { kill(pid, SIGKILL) }
+                }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
+            // Read stderr off this thread: a grandchild that inherited it could keep the
+            // pipe open after the command itself exits.
+            let errBox = ProcessTimeoutFlag.DataBox()
+            let readDone = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async {
+                errBox.data = errPipe.fileHandleForReading.readDataToEndOfFile()
+                readDone.signal()
+            }
             proc.waitUntilExit()
+            watchdog.cancel()
+            _ = readDone.wait(timeout: .now() + 1)
+            if timedOut.isSet {
+                return (-1, "\(URL(fileURLWithPath: executable).lastPathComponent) \(arguments.joined(separator: " ")) did not finish within \(Int(timeout)) seconds")
+            }
+            let errData = errBox.data
             let errText = String(data: errData, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let firstLine = errText.split(separator: "\n").first.map(String.init) ?? ""
@@ -1937,5 +2074,22 @@ private extension Result {
     var failureError: Failure? {
         if case .failure(let err) = self { return err }
         return nil
+    }
+}
+
+/// Thread-safe flag and buffer for `PoolStore.runProcess`'s watchdog and stderr reader.
+private final class ProcessTimeoutFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.withLock { value = true } }
+    var isSet: Bool { lock.withLock { value } }
+
+    final class DataBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored = Data()
+        var data: Data {
+            get { lock.withLock { stored } }
+            set { lock.withLock { stored = newValue } }
+        }
     }
 }

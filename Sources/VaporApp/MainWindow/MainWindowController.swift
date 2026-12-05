@@ -390,7 +390,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             }
         case .dismissSelected:
             if let task = model.selectedTask(store) {
-                Task { await store.dismissTask(id: task.id) }
+                Task { await store.dismissTask(task) }
             }
         case .dispatch:
             if store.isConnected {

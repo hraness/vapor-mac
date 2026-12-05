@@ -259,14 +259,14 @@ public struct NotificationPolicy: Equatable, Sendable {
         if let previous, previous.needsYou, previous.attention?.sinceSecs == attention.sinceSecs {
             return nil
         }
-        let key = CooldownKey(category: Self.needsYouCategory, accountId: task.id)
+        let key = CooldownKey(category: Self.needsYouCategory, accountId: task.hostIdentity)
         guard canEmit(key: key, cooldown: Self.needsYouCooldownSecs, nowSecs: nowSecs) else {
             return nil
         }
         lastEmittedAt[key] = nowSecs
         let message = attention.message.trimmingCharacters(in: .whitespacesAndNewlines)
         return NotificationIntent(
-            identifier: "needs_you:\(task.id)",
+            identifier: "needs_you:\(task.hostIdentity)",
             title: "Needs you · \(TaskPresentation.title(task))",
             body: message.isEmpty ? attention.kind.label : "\(attention.kind.label): \(message)",
             category: Self.needsYouCategory,
@@ -427,18 +427,18 @@ public enum PoolReducer {
 
     /// Replaces the tracked task list with deterministic sorting and cap (`maxTrackedTasks`).
     public static func setTasks(state: inout PoolState, tasks: [TaskRecord]) {
-        var dedupedById: [String: TaskRecord] = [:]
-        dedupedById.reserveCapacity(tasks.count)
+        var deduped: [String: TaskRecord] = [:]
+        deduped.reserveCapacity(tasks.count)
         for task in tasks {
-            if let existing = dedupedById[task.id] {
+            if let existing = deduped[task.hostIdentity] {
                 if task.updatedAtSecs >= existing.updatedAtSecs {
-                    dedupedById[task.id] = task
+                    deduped[task.hostIdentity] = task
                 }
             } else {
-                dedupedById[task.id] = task
+                deduped[task.hostIdentity] = task
             }
         }
-        state.tasks = sortAndCapTasks(Array(dedupedById.values))
+        state.tasks = sortAndCapTasks(Array(deduped.values))
     }
 
     /// Replaces the known project list, ordering active Rex sessions first then alphabetically.
@@ -453,6 +453,39 @@ public enum PoolReducer {
             }
             return lhs.path < rhs.path
         }
+    }
+
+    /// Removes a task the person dismissed. Task IDs are only unique per Mac, so the
+    /// host must match too: another Mac may have a task with the same ID.
+    public static func removeDismissedTask(state: inout PoolState, taskId: String, hostId: String?, nowSecs: UInt64) {
+        // An exact match first; a row captured before its host was known matches leniently.
+        if let idx = state.tasks.firstIndex(where: { $0.id == taskId && $0.hostId == hostId })
+            ?? state.tasks.firstIndex(where: { sameTask($0, id: taskId, hostId: hostId) }) {
+            removeTask(state: &state, at: idx, nowSecs: nowSecs)
+        }
+    }
+
+    /// Matches by host as well as ID when both sides know the host (Cloud Relay); a local
+    /// daemon reports no host, and then the ID alone identifies the task.
+    private static func sameTask(_ task: TaskRecord, id: String, hostId: String?) -> Bool {
+        guard task.id == id else { return false }
+        guard let hostId, let taskHost = task.hostId else { return true }
+        return taskHost == hostId
+    }
+
+    private static func removeTask(state: inout PoolState, at idx: Int, nowSecs: UInt64) {
+        let removed = state.tasks.remove(at: idx)
+        appendActivity(
+            to: &state,
+            entry: ActivityEntry(
+                id: "task_removed:\(removed.id):\(nowSecs)",
+                timestampSecs: nowSecs,
+                kind: "task_removed",
+                category: .tasks,
+                summary: "Dismissed \(taskDisplayTitle(removed))",
+                detail: taskDetailTag(removed)
+            )
+        )
     }
 
     /// Replaces the connected Mac host list, ordering online hosts first then alphabetically.
@@ -655,8 +688,10 @@ public enum PoolReducer {
                 )
             )
 
-        case .taskUpdated(let task):
-            let existingIdx = state.tasks.firstIndex(where: { $0.id == task.id })
+        case .taskUpdated(var task):
+            let eventHost = task.hostId ?? hostId
+            task.hostId = eventHost
+            let existingIdx = state.tasks.firstIndex(where: { sameTask($0, id: task.id, hostId: eventHost) })
             let previousState: TaskState?
             let previousTask: TaskRecord?
             if let idx = existingIdx {
@@ -718,21 +753,8 @@ public enum PoolReducer {
             return needsYouIntent.map { [$0] } ?? []
 
         case .taskRemoved(let taskId):
-            if let idx = state.tasks.firstIndex(where: { $0.id == taskId }) {
-                let removed = state.tasks.remove(at: idx)
-                let taskLabel = taskDisplayTitle(removed)
-                let tag = taskDetailTag(removed)
-                appendActivity(
-                    to: &state,
-                    entry: ActivityEntry(
-                        id: "task_removed:\(taskId):\(nowSecs)",
-                        timestampSecs: nowSecs,
-                        kind: "task_removed",
-                        category: .tasks,
-                        summary: "Dismissed \(taskLabel)",
-                        detail: tag
-                    )
-                )
+            if let idx = state.tasks.firstIndex(where: { sameTask($0, id: taskId, hostId: hostId) }) {
+                removeTask(state: &state, at: idx, nowSecs: nowSecs)
             }
             return []
 

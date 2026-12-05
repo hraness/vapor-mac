@@ -8,7 +8,7 @@ final class WireContractTests: XCTestCase {
 
     func testVaporMacVersionConstants() {
         XCTAssertEqual(VaporMacVersion.current, "0.10.0")
-        XCTAssertEqual(VaporMacVersion.buildNumber, "21")
+        XCTAssertEqual(VaporMacVersion.buildNumber, "22")
         XCTAssertEqual(
             VaporMacVersion.sparklePublicKey,
             "q3Sn8WkrC5wZWxnaTYiCt/EMw2ioJXjHJ+vm21jgf2Q="
@@ -860,5 +860,11 @@ final class WireContractTests: XCTestCase {
         XCTAssertFalse(errorEnvelope.ok)
         XCTAssertNil(errorEnvelope.data)
         XCTAssertEqual(errorEnvelope.error, "Tab not found")
+    }
+
+    func testEventOriginReadsTheRelayHostStamp() {
+        XCTAssertEqual(PoolEventOrigin.hostId(in: Data(#"{"type":"task_removed","task_id":"t1","host_id":"host_a"}"#.utf8)), "host_a")
+        XCTAssertNil(PoolEventOrigin.hostId(in: Data(#"{"type":"task_removed","task_id":"t1"}"#.utf8)))
+        XCTAssertNil(PoolEventOrigin.hostId(in: Data("not json".utf8)))
     }
 }
