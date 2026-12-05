@@ -61,11 +61,12 @@ private final class VaporOverlayScroller: NSScroller {
 /// sizes its document cleanly to the viewport width, and maintains scroll position
 /// across SwiftUI state updates with zero layout jitter.
 private final class VaporHostingScrollView<Content: View>: NSScrollView {
-    private let hostingView: NSHostingView<Content>
+    private let hostingController: NSHostingController<Content>
+    private var hostingView: NSView { hostingController.view }
     private var lastScrollResetToken: Int = 0
 
     init(rootView: Content) {
-        self.hostingView = NSHostingView(rootView: rootView)
+        self.hostingController = NSHostingController(rootView: rootView)
         super.init(frame: .zero)
 
         let clipView = VaporGPUClipView(frame: .zero)
@@ -98,7 +99,7 @@ private final class VaporHostingScrollView<Content: View>: NSScrollView {
     }
 
     func update(rootView: Content, scrollToTopTrigger: Int) {
-        hostingView.rootView = rootView
+        hostingController.rootView = rootView
         syncDocumentFrame()
 
         if scrollToTopTrigger != lastScrollResetToken {
@@ -117,15 +118,19 @@ private final class VaporHostingScrollView<Content: View>: NSScrollView {
         let viewportWidth = max(contentView.bounds.width, bounds.width)
         guard viewportWidth > 0 else { return }
 
-        if abs(hostingView.frame.width - viewportWidth) > 0.5 {
-            hostingView.setFrameSize(NSSize(width: viewportWidth, height: max(hostingView.frame.height, contentView.bounds.height)))
+        let fitted = hostingController.sizeThatFits(
+            in: NSSize(width: viewportWidth, height: .greatestFiniteMagnitude)
+        )
+        let targetHeight = max(ceil(fitted.height), 1)
+        let newSize = NSSize(width: viewportWidth, height: targetHeight)
+        if abs(hostingView.frame.origin.x) > 0.5
+            || abs(hostingView.frame.origin.y) > 0.5
+            || abs(hostingView.frame.width - newSize.width) > 0.5
+            || abs(hostingView.frame.height - newSize.height) > 0.5
+        {
+            hostingView.frame = NSRect(origin: .zero, size: newSize)
         }
         hostingView.layoutSubtreeIfNeeded()
-        let targetHeight = max(hostingView.fittingSize.height, 1)
-        let newSize = NSSize(width: viewportWidth, height: targetHeight)
-        if abs(hostingView.frame.width - newSize.width) > 0.5 || abs(hostingView.frame.height - newSize.height) > 0.5 {
-            hostingView.setFrameSize(newSize)
-        }
     }
 }
 

@@ -163,7 +163,7 @@ enum SnapshotRenderer {
             ("08-home-busy-multiline.png", {
                 let sample = sampleActiveTasks(nowSecs: baseNow)
                 let tasks = (0..<8).map { index in
-                    let task = sample[index % sample.count]
+                    let task = sample[index % 2]
                     return TaskRecord(
                         id: "busy-\(index)",
                         prompt: task.prompt,
@@ -190,6 +190,8 @@ enum SnapshotRenderer {
                     dispatchPrompt: "Inspect the router\nCheck the recovery path\nSummarize the findings",
                     selectedProject: "0thernet-oh-pin-20261119"
                 )
+                precondition(tasks.filter { $0.state == .waiting || $0.state == .failed }.count == 4)
+                precondition(tasks.filter { $0.state == .working || $0.state == .launching }.count == 4)
                 return AnyView(makeRoot(store: store))
             }),
             ("09-custom-provider-menu-open.png", {
