@@ -146,7 +146,7 @@ class AdmissionTests(unittest.TestCase):
                 self.assertEqual(sentinel.read_text(), "existing parent artifact")
 
     def test_embedded_verification_detects_resigning_and_link_or_mode_changes(self):
-        for mutation in ["binary", "signature", "link", "mode", "extra", None]:
+        for mutation in ["binary", "signature", "link", "mode", "root-mode", "extra", None]:
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
                 source = Path(directory) / "source.app"
                 binary = source / "Contents/MacOS/vapor-browser"
@@ -165,6 +165,7 @@ class AdmissionTests(unittest.TestCase):
                     (embedded / "Current").unlink()
                     (embedded / "Current").symlink_to("Contents/MacOS")
                 elif mutation == "mode": (embedded / "Contents/MacOS/vapor-browser").chmod(0o644)
+                elif mutation == "root-mode": embedded.chmod(0o700)
                 elif mutation == "extra": (embedded / "unadmitted").write_text("extra file")
                 if mutation is None:
                     EMBEDDED.verify(source, embedded)

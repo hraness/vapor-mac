@@ -10,7 +10,7 @@ import sys
 def manifest(app):
     if not app.is_dir() or app.is_symlink():
         raise ValueError("Browser app must be a physical directory")
-    entries = {}
+    entries = {".": ("directory", stat.S_IMODE(app.stat().st_mode))}
     for path in sorted(app.rglob("*")):
         name = path.relative_to(app).as_posix()
         mode = path.lstat().st_mode
