@@ -9,8 +9,8 @@ All notable changes to Vapor for macOS will be documented in this file.
 - Add APNs signing configuration, push registration and host-aware notification navigation. The iOS app includes the canonical icon and fonts; signed distribution and physical-device delivery require separate release qualification.
 - Pin the Apple client to a contract fixture produced by the actual Worker integration test, and cover auth races and native subprocess cancellation.
 - Integrate the current obsidian native design with cloud subscription recovery. Open the local browser from the menu, preserve local-only reset recovery and wait for cancelled cloud linking before sign-out cleanup.
-- Stage the explicitly admitted Browser helper (`v0.4.1`) for signed releases, preserving exact source, checksums, Developer ID and notarization evidence.
-- Preserve vector provider artwork, model tier badges and usage freshness, with authenticated refresh scoped to the selected Mac and fenced across reconnects, and size smooth scroll documents at constrained viewport width so busy Home work summaries never clip.
+- Stage the explicitly admitted Browser helper (`v0.4.2`) for signed releases, preserving exact source, checksums, Developer ID and notarization evidence. It keeps handoff pages open after **Return to agent** and no longer crashes when Vapor lists browser profiles before any tab is open.
+- Preserve vector provider artwork, model tier badges and usage freshness, with authenticated refresh scoped to the selected Mac and fenced across reconnects, and size smooth scroll documents at constrained viewport width so busy Home work summaries never clip. Keep the matte scroller overlaid on Macs without a trackpad so Home keeps its full width.
 
 ## 0.8.0
 
