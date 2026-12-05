@@ -98,6 +98,14 @@ private final class VaporHostingScrollView<Content: View>: NSScrollView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// AppKit resets the style to the system preference (legacy on Macs without a
+    /// trackpad or with "Show scroll bars: Always"), which reserves a gutter and
+    /// narrows the document. The matte scroller always floats over the content.
+    override var scrollerStyle: NSScroller.Style {
+        get { .overlay }
+        set { super.scrollerStyle = .overlay }
+    }
+
     func update(rootView: Content, scrollToTopTrigger: Int) {
         hostingController.rootView = rootView
         syncDocumentFrame()

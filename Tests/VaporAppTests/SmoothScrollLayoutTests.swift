@@ -52,5 +52,14 @@ final class SmoothScrollLayoutTests: XCTestCase {
             doc.fittingSize.height + 80,
             "Document height must use width-constrained SwiftUI layout so wrapped content is never vertically centered and clipped at the top"
         )
+
+        // Macs without a trackpad prefer legacy scrollers; the matte scroller must
+        // still overlay the content instead of reserving a gutter.
+        scroll.scrollerStyle = .legacy
+        NotificationCenter.default.post(name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
+        scroll.needsLayout = true
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(scroll.scrollerStyle, .overlay)
+        XCTAssertEqual(doc.frame.width, 320, accuracy: 0.5)
     }
 }
