@@ -120,16 +120,13 @@ enum VaporGlyph: String {
     case stateLaunching = "\u{EBB5}" // cod-circle_large
     case stateReady = "\u{EABC}"     // cod-circle_outline
     // Existing set
-    case sync = "\u{F46A}"         // oct-sync
     case add = "\u{EA60}"          // cod-add
-    case sliders = "\u{EB52}"      // cod-settings
     case ellipsis = "\u{EA7C}"     // cod-ellipsis
     case check = "\u{EAB2}"        // cod-check
     case close = "\u{EA76}"        // cod-close
     case chevronDown = "\u{EAB4}"  // cod-chevron_down
     case chevronRight = "\u{EAB6}" // cod-chevron_right
     case chevronLeft = "\u{EAB5}"  // cod-chevron_left
-    case arrowDown = "\u{F433}"    // oct-arrow_down
     case key = "\u{F43D}"          // oct-key
     case pause = "\u{EAD1}"        // cod-debug_pause
     case play = "\u{EB2C}"         // cod-play
@@ -138,14 +135,12 @@ enum VaporGlyph: String {
     case error = "\u{EA87}"        // cod-error
     case pass = "\u{EBA4}"         // cod-pass
     case info = "\u{EA74}"         // cod-info
-    case globe = "\u{EB01}"        // cod-globe
     case terminal = "\u{EA85}"     // cod-terminal
     case external = "\u{EB14}"     // cod-link_external
     case copy = "\u{EBCC}"         // cod-copy
     case file = "\u{EA7B}"         // cod-file
     case fileMedia = "\u{EAEA}"    // cod-file_media
-    case folder = "\u{EA83}"       // cod-folder
-    case paperclip = "\u{F440}"    // oct-paperclip
+    case paperclip = "\u{F4FB}"    // oct-paperclip: attach
 }
 
 struct VaporGlyphIcon: View {

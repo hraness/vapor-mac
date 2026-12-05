@@ -5,7 +5,7 @@ import VaporMacCore
 struct PoolView: View {
     @Bindable var store: PoolStore
     let overlayCoordinator: VaporOverlayCoordinator
-    @FocusState private var isPromptFocused: Bool
+    @State private var isPromptFocused = false
     @State private var pendingForceRemove: (id: String, activeSessions: UInt32)?
     @State private var copiedInstall = false
     @State private var copiedBrowserInstall = false
@@ -89,25 +89,18 @@ struct PoolView: View {
                         .foregroundStyle(isPromptFocused || canDispatch ? VaporTheme.accent : VaporTheme.inkSubtle)
                         .padding(.top, 2)
 
-                    TextField(
-                        "Dispatch a task to Rex...",
+                    // Grows with its text, takes ⌘V of files, images and long text, and
+                    // accepts drops; Return makes a new line and ⌘↩ dispatches.
+                    VaporComposer(
                         text: $store.dispatchPrompt,
-                        axis: .vertical
+                        attachments: $store.composerAttachments,
+                        placeholder: "Dispatch a task to Rex...",
+                        isEnabled: isConnected,
+                        focusRequest: store.promptFocusRequest,
+                        onFocusChange: { isPromptFocused = $0 },
+                        onSubmit: { submitDispatch() },
+                        onNotice: { store.showNotice(VaporNotice(tone: .warning, message: $0)) }
                     )
-                    .textFieldStyle(.plain)
-                    .font(VaporFont.regular(12.5))
-                    .foregroundStyle(VaporTheme.ink)
-                    .lineLimit(1...3)
-                    .focused($isPromptFocused)
-                    .disabled(!isConnected)
-                    .onKeyPress(keys: [.return]) { press in
-                        if press.modifiers.contains(.command) {
-                            submitDispatch()
-                            return .handled
-                        }
-                        return .ignored
-                    }
-                    .accessibilityIdentifier("vapor.dispatch.input")
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 7)
@@ -233,6 +226,17 @@ struct PoolView: View {
 
                     HStack(spacing: 2) {
                         Button {
+                            chooseAttachments()
+                        } label: {
+                            VaporGlyphIcon(glyph: .paperclip, size: 14)
+                        }
+                        .buttonStyle(VaporToolButtonStyle())
+                        .disabled(!isConnected)
+                        .help("Attach files or images (or paste, or drop them on the prompt)")
+                        .accessibilityLabel("Attach files")
+                        .accessibilityIdentifier("vapor.dispatch.attach")
+
+                        Button {
                             submitDispatch()
                         } label: {
                             VaporGlyphIcon(glyph: .send, size: 14)
@@ -245,7 +249,6 @@ struct PoolView: View {
                                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                         .buttonStyle(.plain)
-                        .keyboardShortcut(.return, modifiers: .command)
                         .disabled(!canDispatch)
                         .help("Dispatch (⌘↩)")
                         .accessibilityLabel("Dispatch")
@@ -376,16 +379,40 @@ struct PoolView: View {
     }
 
     private var canDispatch: Bool {
-        isConnected && !store.isBusy && !store.dispatchPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        isConnected && !store.isBusy
+            && ComposerPrompt.canSubmit(text: store.dispatchPrompt, attachments: store.composerAttachments)
+    }
+
+    /// Opens the system file chooser and attaches what was picked. The panel is kept open
+    /// while the chooser is up, and the prompt takes focus again afterwards.
+    private func chooseAttachments() {
+        let chooser = NSOpenPanel()
+        chooser.canChooseFiles = true
+        chooser.canChooseDirectories = true
+        chooser.allowsMultipleSelection = true
+        chooser.prompt = "Attach"
+        chooser.message = "Attach files, images or folders to the prompt"
+        store.isChoosingFiles = true
+        NSApp.activate(ignoringOtherApps: true)
+        chooser.begin { response in
+            Task { @MainActor in
+                store.isChoosingFiles = false
+                if response == .OK {
+                    let picked = ComposerAttachmentStore.importFileURLs(chooser.urls)
+                    for attachment in picked
+                    where !store.composerAttachments.contains(where: { $0.path == attachment.path }) {
+                        store.composerAttachments.append(attachment)
+                    }
+                }
+                store.promptFocusRequest &+= 1
+            }
+        }
     }
 
     private func focusPromptIfNeeded() {
         guard store.shouldFocusPrompt, isConnected else { return }
-        Task { @MainActor in
-            await Task.yield()
-            isPromptFocused = true
-            store.shouldFocusPrompt = false
-        }
+        store.promptFocusRequest &+= 1
+        store.shouldFocusPrompt = false
     }
 
     private func submitDispatch() {

@@ -92,6 +92,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NotificationManager.shared.registerDelegateIfBundled()
         }
 
+        // Pasted images and long pasted text are kept as files so agents can read them;
+        // week-old ones are no longer needed.
+        Task.detached(priority: .utility) {
+            ComposerAttachmentStore.pruneOldFiles()
+        }
+
         NotificationManager.shared.onNotificationClick = { [weak self] in
             self?.showPanel(focusPrompt: false)
         }
@@ -301,7 +307,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         removeClickOutsideMonitor()
         clickOutsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor in
-                self?.closePanel()
+                // A file chooser opened from the panel is this app's own window in another
+                // process; a click in it is not a click away from the panel.
+                guard let self, !self.store.isChoosingFiles else { return }
+                self.closePanel()
             }
         }
     }

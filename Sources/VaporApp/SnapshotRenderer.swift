@@ -356,6 +356,23 @@ enum SnapshotRenderer {
                 coordinator.query = "mac"
                 return AnyView(makeRoot(store: store, overlayCoordinator: coordinator))
             }),
+            ("21-composer-attachments.png", {
+                let store = makeStore(
+                    nowSecs: baseNow,
+                    page: .pool,
+                    tab: .home,
+                    tasks: sampleNeedsYouTasks(nowSecs: baseNow),
+                    dispatchPrompt: "Compare the failing screenshot with the design and fix the spacing.\nKeep the change to the header.",
+                    selectedProject: "vapor-mac"
+                )
+                store.composerAttachments = [
+                    ComposerAttachment(kind: .image, path: "/tmp/vapor/Screenshot 2026-01-02 at 10.14.22.png"),
+                    ComposerAttachment(kind: .file, path: "/home/dev/src/vapor-mac/Sources/VaporApp/PoolView.swift"),
+                    ComposerAttachment(kind: .folder, path: "/home/dev/src/vapor-mac/Tests"),
+                    ComposerAttachment(kind: .text, path: "/tmp/vapor/pasted-1.txt", displayName: "Pasted text · 84 lines"),
+                ]
+                return AnyView(makeRoot(store: store))
+            }),
             ("20-menu-bar-badge.png", {
                 AnyView(menuBarBadgeSheet())
             }),
