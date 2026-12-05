@@ -5,6 +5,7 @@ All notable changes to Vapor for macOS will be documented in this file.
 ## 0.9.1
 
 - Bundle Vapor Browser `v0.4.3` in place of `v0.4.2`. The bundled browser now refuses requests that come from a web page (a cross-origin or DNS-rebinding call to its local port), and can require a token for callers on other machines. Admitted through the same source, checksum, Developer ID and notarization checks. A browser that is already running keeps running the old version: run `vapor-browser service install` once, or log out and back in, to restart it on the new one.
+- Menus are wide enough for their longest item again. In 0.9.0 the widest title was cut in the middle, so an account's menu read "Connect R…et Browser".
 
 ## 0.9.0
 
