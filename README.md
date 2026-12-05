@@ -32,7 +32,7 @@
   <img alt="The Vapor menu: a task typed into the prompt, project and agent pickers, and four subscriptions with 5-hour and weekly usage bars. One Claude account is at its limit and one Codex account has a Claim Reset button." src="docs/images/dispatch.png" width="396" />
 </p>
 
-Free, signed, notarized, and it updates itself. macOS 14 or later. The screenshots on this page are made by the app's own views with sample data.
+Free, signed, notarized, and it updates itself. Apple silicon, macOS 14 or later. The screenshots on this page are made by the app's own views with sample data.
 
 ## Install
 
@@ -42,18 +42,20 @@ curl -fsSL https://raw.githubusercontent.com/hraness/vapor-mac/main/scripts/inst
 
 That installs `Vapor.app` and the [`vapor`](https://github.com/hraness/vapor) command with its local service. Leave off `-s -- --with-vapor` to install only the app. You can also take the `.dmg` or `.zip` from [Releases](https://github.com/hraness/vapor-mac/releases/latest) and drag `Vapor.app` into Applications.
 
-Then open Vapor, choose **Sync Local Logins**, and press `⌘⇧V` from anywhere.
+Then open Vapor. The first time, the menu says the local service is offline: press **Start Daemon** (it then starts at login). Choose **Sync Local Logins**, and press `⌘⇧V` from anywhere.
+
+The download holds the menu bar app only. [Vapor Browser](https://github.com/hraness/vapor-browser) and the [Claude reset helper](https://github.com/hraness/vapor-plugin-claude-reset) are separate, optional installs; the menu has a button that installs the browser.
 
 ## What the menu does
 
 <table>
   <tr>
-    <td width="33%"><img alt="Four tasks: one waiting for approval to run a migration, three working. Each shows its agent, model and account." src="docs/images/tasks.png" /></td>
+    <td width="33%"><img alt="The Home tab: a summary reading 1 blocked, 3 working, one account's usage bars, then tasks grouped under Blocked and Working, each with its model, project and window." src="docs/images/tasks.png" /></td>
     <td width="33%"><img alt="Four accounts with 5-hour and weekly usage bars and reset times." src="docs/images/accounts.png" /></td>
     <td width="33%"><img alt="The Activity tab: a limit hit, a switch to the next account, an available reset, sessions starting and ending." src="docs/images/activity.png" /></td>
   </tr>
   <tr>
-    <td><strong>Send a task.</strong> Type a prompt, choose a project or leave it on Auto, choose Claude or Codex, press <code>⌘↩</code>. Each task gets its own pane in <a href="https://www.superlogical.com/rex">Rex</a>. Tasks waiting on you are listed first; click one to jump to its pane.</td>
+    <td><strong>Send a task.</strong> Type a prompt, choose a project or leave it on Auto, choose Claude or Codex, press <code>⌘↩</code>. Each task gets its own pane in <a href="https://www.superlogical.com/rex">Rex</a>, a terminal other programs can drive. Tasks waiting on you are listed first; click one to jump to its pane.</td>
     <td><strong>Watch every subscription.</strong> One row per account: 5-hour and weekly usage, the time until each resets, and the sessions running on it. The numbers come from Claude Code, Codex and Antigravity themselves.</td>
     <td><strong>See what happened.</strong> Activity lists limits, switches between accounts, resets and sessions. Notifications are off until you turn them on, and repeats are held back.</td>
   </tr>
@@ -63,9 +65,9 @@ Then open Vapor, choose **Sync Local Logins**, and press `⌘⇧V` from anywhere
     <td><img alt="The Vapor Browser section listing three open tabs across the work and staging profiles." src="docs/images/browser.png" /></td>
   </tr>
   <tr>
-    <td><strong>Add an account.</strong> <em>Sync local</em> finds the accounts you are signed in to. <em>Add account</em> makes a separate sign-in for a second or third Claude or Codex subscription and opens the vendor's own sign-in. Credentials stay in that vendor's folder.</td>
-    <td><strong>Claim a reset, pause an account.</strong> When an account has a free reset waiting, its row shows <em>Claim Reset</em>. Codex resets are also claimed on their own at a limit. <em>Pause Routing</em> keeps new work off an account.</td>
-    <td><strong>Keep an eye on the browser.</strong> If <a href="https://github.com/hraness/vapor-browser">Vapor Browser</a> is running, the menu lists the tabs your agents have open and lets you close them.</td>
+    <td><strong>Add an account.</strong> <em>Sync local</em> finds the accounts you are signed in to. <em>Add account</em> makes a separate sign-in for a second or third Claude or Codex subscription and opens the vendor's own sign-in. Credentials stay where the vendor's CLI keeps them.</td>
+    <td><strong>Claim a reset, pause an account.</strong> When a Codex account has a reset banked, or a Claude account looks eligible for one, its row shows <em>Claim Reset</em>. Codex resets are also claimed on their own at a limit. <em>Pause Routing</em> keeps new work off an account.</td>
+    <td><strong>Keep an eye on the browser.</strong> If <a href="https://github.com/hraness/vapor-browser">Vapor Browser</a> is running, the menu lists the tabs your agents have open and lets you close them. If it is not installed, the menu offers to install it.</td>
   </tr>
 </table>
 
@@ -80,16 +82,16 @@ Also in the menu:
 
 | | |
 | --- | --- |
-| **macOS 14 or later** | The app is dark; there is no light theme yet. |
+| **An Apple silicon Mac, macOS 14 or later** | The app is dark; there is no light theme yet. |
 | **Claude Code, Codex or Antigravity** | At least one, signed in the way you already use it. |
 | **[`vapor`](https://github.com/hraness/vapor)** | The local service the menu talks to. The install command above includes it. |
-| **[Rex](https://www.superlogical.com/rex), to send tasks** | The menu opens each task in a Rex pane. Without Rex the menu still shows your accounts, usage and activity, and `vapor claude` works in any terminal. |
+| **[Rex](https://www.superlogical.com/rex), to send tasks** | Rex is a terminal that other programs can drive, so the menu can open a pane for each task. Without Rex the menu still shows your accounts, usage and activity, and `vapor claude` works in any terminal. |
 
 Claiming a Claude reset from the menu also needs the small [Claude reset helper](https://github.com/hraness/vapor-plugin-claude-reset). Codex resets need nothing extra.
 
 ## What happens at a limit
 
-When a Claude Code or Codex session started by Vapor hits its 5-hour or weekly limit, Vapor starts a new session on the account with the most room, in the same pane, and hands it the last 20 turns and a copy of the transcript. The menu records the switch in Activity. Antigravity does not report a limit, so its sessions stay on the account they started on. [How switching works](https://vapor.town/docs/in-place-rotation).
+When a Claude Code or Codex session started by Vapor hits its 5-hour or weekly limit, Vapor starts a new session on the account with the most room, in the same pane, and points it at a handoff file with the last 20 turns and a copy of the transcript. The menu records the switch in Activity. Antigravity does not report a limit, so its sessions stay on the account they started on. [How switching works](https://vapor.town/docs/in-place-rotation).
 
 ## Architecture
 
