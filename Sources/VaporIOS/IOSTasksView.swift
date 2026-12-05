@@ -203,7 +203,9 @@ struct IOSTasksView: View {
             Text(label)
                 .font(VaporFont.regular(11.5))
                 .foregroundStyle(VaporTheme.inkMuted)
+                .lineLimit(1)
         }
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
