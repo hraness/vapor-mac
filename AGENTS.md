@@ -55,3 +55,13 @@ host-run --lane=mac-native --mode=heavy --label=vapor-home-recovery -- bunx --pa
 ```
 
 These journeys require macOS and render offscreen with activation prohibited. They inspect long project labels, active tasks, completed-only history, and daemon-offline recovery affordances; they do not exercise network or click behavior. Run the existing scenario-server + `agent-desktop` harness above in the `mac-ui` lane for interactive dispatch, tab closing, and navigation. No native UI harness may run directly on the owner's screen.
+
+## iOS View Journey
+
+Replay the real companion screens with Debug-only synthetic state through the required UI lane:
+
+```bash
+host-run --lane=mac-ui --mode=heavy --label=vapor-ios-journey --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk ios-cloud-state-recovery
+```
+
+The dedicated runner needs Xcode, XcodeGen and an available iOS simulator runtime. The script creates a fresh owned simulator, verifies app-exported projection assertions before each screenshot, then terminates the app and shuts down/deletes only that simulator. It fails outside a `mac-ui` lease. Preview initialization skips Keychain and lifecycle networking, blocks accidental HTTP, disables interaction and never requests APNs permissions. The checkpoints cover onboarding, selected-host tasks/quotas and subscription/login recovery; they are layout/state evidence, not a real auth interaction or live APNs qualification. Inspect every PNG and `runner.json` cleanup evidence. Never add `--local` to bypass placement.

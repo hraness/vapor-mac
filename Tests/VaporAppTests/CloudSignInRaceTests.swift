@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import VaporMacCore
 @testable import VaporApp
 
 private final class DeferredAuthProtocol: URLProtocol, @unchecked Sendable {
@@ -12,15 +13,19 @@ private final class DeferredAuthProtocol: URLProtocol, @unchecked Sendable {
         func at(_ index: Int) -> DeferredAuthProtocol { lock.withLock { items[index] } }
     }
     static let requests = Requests()
-    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "vapor.town" }
+    override class func canInit(with request: URLRequest) -> Bool { ["vapor.town", "127.0.0.1"].contains(request.url?.host ?? "") }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() { Self.requests.append(self) }
     override func stopLoading() { }
 
-    func reply(code: String, status: Int = 200) throws {
+    func reply(code: String, status: Int = 200, interval: Int = 30) throws {
         let body: [String: Any] = ["deviceCode": code, "userCode": code,
             "verificationUrl": "https://vapor.town/device?code=\(code)",
-            "expiresAtMs": UInt64(Date().timeIntervalSince1970 * 1000) + 600_000, "intervalSecs": 30]
+            "expiresAtMs": UInt64(Date().timeIntervalSince1970 * 1000) + 600_000, "intervalSecs": interval]
+        try replyJSON(body, status: status)
+    }
+
+    func replyJSON(_ body: Any, status: Int = 200) throws {
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: try JSONSerialization.data(withJSONObject: body))
@@ -29,6 +34,39 @@ private final class DeferredAuthProtocol: URLProtocol, @unchecked Sendable {
 }
 
 final class CloudSignInRaceTests: XCTestCase {
+    @MainActor
+    func testHostLinkFailureSurvivesSuccessfulAuthAndReconnect() async throws {
+        DeferredAuthProtocol.requests.reset()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [DeferredAuthProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let store = PoolStore(session: session, environment: ["VAPOR_DAEMON_URL": "http://127.0.0.1:7845"],
+            openVerificationURL: { _ in }, allowConnections: false, storeCloudToken: { _ in },
+            linkCloudHost: { _, _ in throw VaporClientError.httpError(statusCode: 0, message: "Fixture CLI unavailable") },
+            clearCloudToken: {}, unlinkCloudHost: { _, _ in })
+        defer { store.cancelCloudSignIn() }
+        let signIn = Task { await store.startCloudSignIn() }
+        try await waitForRequests(1)
+        try DeferredAuthProtocol.requests.at(0).replyJSON([["host_id": "fixture-host", "name": "Fixture Mac", "online": true,
+            "last_seen_secs": 1, "project_count": 1, "active_tasks": 0]])
+        try await waitForRequests(2)
+        try DeferredAuthProtocol.requests.at(1).reply(code: "NEW-CODE", interval: 2)
+        await signIn.value
+        try await waitForRequests(3)
+        try DeferredAuthProtocol.requests.at(2).replyJSON(["status": "approved", "token": "fixture-token"])
+        try await waitForRequests(4)
+        try DeferredAuthProtocol.requests.at(3).replyJSON(["plan": "pro", "active": true])
+        let deadline = Date().addingTimeInterval(1)
+        while store.cloudBilling == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertNotNil(store.cloudBilling)
+        XCTAssertTrue(store.isSignedInToCloud)
+        XCTAssertEqual(store.cloudHostLinkError, "Fixture CLI unavailable")
+        XCTAssertFalse(store.isLinkingCloudHost)
+        store.reconnect()
+        XCTAssertEqual(store.cloudHostLinkError, "Fixture CLI unavailable")
+    }
+
     @MainActor
     func testLateSuccessCannotReplaceANewerSignIn() async throws { try await race(oldStatus: 200) }
 
@@ -62,7 +100,7 @@ final class CloudSignInRaceTests: XCTestCase {
 
     @MainActor
     private func waitForRequests(_ count: Int) async throws {
-        let deadline = Date().addingTimeInterval(2)
+        let deadline = Date().addingTimeInterval(4)
         while DeferredAuthProtocol.requests.count < count && Date() < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }

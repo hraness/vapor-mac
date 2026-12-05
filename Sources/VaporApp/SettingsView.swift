@@ -226,6 +226,17 @@ struct SettingsView: View {
                             .font(VaporFont.regular(12))
                             .foregroundStyle(VaporTheme.inkMuted)
                     }
+                    if let error = store.cloudHostLinkError {
+                        Text(error)
+                            .font(VaporFont.regular(12))
+                            .foregroundStyle(VaporTheme.err)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Retry Connecting This Mac") {
+                            Task { await store.retryCloudHostLink() }
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                        .disabled(store.isLinkingCloudHost)
+                    }
                     if let email = store.cloudBilling?.email, !email.isEmpty {
                         Text(email)
                             .font(VaporFont.regular(12.5))

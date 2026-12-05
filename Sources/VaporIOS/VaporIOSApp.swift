@@ -7,9 +7,21 @@ import VaporUI
 struct VaporIOSApp: App {
     @UIApplicationDelegateAdaptor(PushNotificationDelegate.self) private var pushDelegate
     @Environment(\.scenePhase) private var scenePhase
-    @State private var store = IOSPoolStore()
+    @State private var store: IOSPoolStore
 
     init() {
+        #if DEBUG
+        if let raw = ProcessInfo.processInfo.environment["VAPOR_IOS_PREVIEW_SCENARIO"] {
+            guard let scenario = IOSPreviewScenario(rawValue: raw) else {
+                preconditionFailure("Unknown iOS preview scenario")
+            }
+            _store = State(initialValue: IOSPoolStore(preview: scenario))
+        } else {
+            _store = State(initialValue: IOSPoolStore())
+        }
+        #else
+        _store = State(initialValue: IOSPoolStore())
+        #endif
         VaporFontRegistry.setAvailable(
             regular: UIFont(name: VaporFontRegistry.regularPostScriptName, size: 12) != nil,
             bold: UIFont(name: VaporFontRegistry.boldPostScriptName, size: 12) != nil
@@ -27,13 +39,22 @@ struct VaporIOSApp: App {
             }
             .preferredColorScheme(.dark)
             .tint(VaporTheme.accent)
+            .allowsHitTesting(!store.isPreview)
             .onAppear {
                 pushDelegate.store = store
                 store.handleSceneBecameActive()
-                if store.isSignedIn { pushDelegate.requestAuthorizationAndRegister() }
+                if store.isSignedIn && !store.isPreview { pushDelegate.requestAuthorizationAndRegister() }
             }
             .onChange(of: store.isSignedIn) { _, signedIn in
-                if signedIn { pushDelegate.requestAuthorizationAndRegister() }
+                if signedIn && !store.isPreview { pushDelegate.requestAuthorizationAndRegister() }
+            }
+            .task {
+                #if DEBUG
+                if store.isPreview {
+                    try? await Task.sleep(for: .milliseconds(400))
+                    IOSPreview.writeCheckpoint(store)
+                }
+                #endif
             }
             .onChange(of: scenePhase) { _, newPhase in
                 switch newPhase {

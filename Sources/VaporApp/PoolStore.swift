@@ -56,6 +56,7 @@ final class PoolStore {
     var cloudAuthSession: DeviceAuthStartResponse?
     var isSigningInToCloud = false
     var isLinkingCloudHost = false
+    var cloudHostLinkError: String?
     private var pendingCloudHostId: String?
 
     var isSignedInToCloud: Bool {
@@ -102,6 +103,11 @@ final class PoolStore {
 
     private let session: URLSession
     private let openVerificationURL: (URL) -> Void
+    private let allowConnections: Bool
+    private let storeCloudToken: (String) throws -> Void
+    private let clearCloudToken: () -> Void
+    private let linkCloudHost: (String, DaemonEndpoint) async throws -> Void
+    private let unlinkCloudHost: (String, DaemonEndpoint) async throws -> Void
     private let keychain = KeychainTokenStore()
     private var wsLoopTask: Task<Void, Never>?
     private var activeSocket: URLSessionWebSocketTask?
@@ -132,7 +138,10 @@ final class PoolStore {
         VaporClient(mode: connectionMode, session: session)
     }
 
-    init(session: URLSession? = nil, environment: [String: String]? = nil, openVerificationURL: ((URL) -> Void)? = nil) {
+    init(session: URLSession? = nil, environment: [String: String]? = nil, openVerificationURL: ((URL) -> Void)? = nil,
+         allowConnections: Bool = true, storeCloudToken: ((String) throws -> Void)? = nil,
+         linkCloudHost: ((String, DaemonEndpoint) async throws -> Void)? = nil,
+         clearCloudToken: (() -> Void)? = nil, unlinkCloudHost: ((String, DaemonEndpoint) async throws -> Void)? = nil) {
         let env = environment ?? ProcessInfo.processInfo.environment
         let defaults = UserDefaults.standard
         let homeDir = NSHomeDirectory()
@@ -183,6 +192,11 @@ final class PoolStore {
         config.timeoutIntervalForRequest = 15
         self.session = session ?? URLSession(configuration: config)
         self.openVerificationURL = openVerificationURL ?? { NSWorkspace.shared.open($0) }
+        self.allowConnections = allowConnections
+        self.storeCloudToken = storeCloudToken ?? { try KeychainTokenStore().save(token: $0) }
+        self.clearCloudToken = clearCloudToken ?? { KeychainTokenStore().delete() }
+        self.linkCloudHost = linkCloudHost ?? { try await CloudHostLinker.link(token: $0, endpoint: $1) }
+        self.unlinkCloudHost = unlinkCloudHost ?? { try await CloudHostLinker.unlink(token: $0, endpoint: $1) }
         self.localDaemonPath = LocalDaemonDiscovery.findExecutable(homeDirectory: homeDir)
 
         self.recorder.record(
@@ -255,6 +269,7 @@ final class PoolStore {
     }
 
     func start() {
+        guard allowConnections else { return }
         guard wsLoopTask == nil else { return }
         if isSignedInToCloud {
             Task { [weak self] in
@@ -302,6 +317,7 @@ final class PoolStore {
         let generation = cloudAuthGeneration
         isSigningInToCloud = true
         errorMessage = nil
+        cloudHostLinkError = nil
         await cloudCleanupTask?.value
         guard cloudAuthGeneration == generation, !Task.isCancelled else { return }
 
@@ -377,9 +393,11 @@ final class PoolStore {
         cancelCloudSignIn()
         let generation = cloudAuthGeneration
         isLinkingCloudHost = false
+        cloudHostLinkError = nil
         if let token = cloudToken {
             let previousClient = client
             let localEndpoint = endpoint
+            let unlink = unlinkCloudHost
             cloudCleanupTask = Task { [weak self] in
                 do { try await previousClient.revokeCurrentDevice(token: token) }
                 catch {
@@ -388,16 +406,17 @@ final class PoolStore {
                     }
                 }
                 await previousPoll?.value
-                do { try await CloudHostLinker.unlink(token: token, endpoint: localEndpoint) }
+                do { try await unlink(token, localEndpoint) }
                 catch {
                     if self?.cloudAuthGeneration == generation { self?.errorMessage = error.localizedDescription }
                 }
             }
         }
-        keychain.delete()
+        clearCloudToken()
         cloudToken = nil
         cloudBilling = nil
         useCloudRelay = false
+        state = PoolState()
         PoolReducer.clearSubscriptionRequired(state: &state)
         recorder.record(level: .info, event: "cloud_signed_out")
         reconnect()
@@ -414,7 +433,7 @@ final class PoolStore {
                 switch poll.status {
                 case "approved", "complete", "authorized":
                     if let token = poll.accessToken, !token.isEmpty {
-                        try keychain.save(token: token)
+                        try storeCloudToken(token)
                         cloudToken = token
                         isSigningInToCloud = false
                         cloudAuthSession = nil
@@ -422,9 +441,9 @@ final class PoolStore {
                         recorder.record(level: .info, event: "cloud_auth_approved", detail: poll.email)
                         if pendingCloudHostId != nil {
                             isLinkingCloudHost = true
-                            do { try await CloudHostLinker.link(token: token, endpoint: endpoint) }
+                            do { try await linkCloudHost(token, endpoint) }
                             catch {
-                                if cloudAuthGeneration == generation, !Task.isCancelled { errorMessage = error.localizedDescription }
+                                if cloudAuthGeneration == generation, !Task.isCancelled { cloudHostLinkError = error.localizedDescription }
                             }
                             guard cloudAuthGeneration == generation, cloudToken == token, !Task.isCancelled else { return }
                             isLinkingCloudHost = false
@@ -462,6 +481,20 @@ final class PoolStore {
             cloudAuthSession = nil
             errorMessage = "Cloud sign-in timed out. Please try again."
         }
+    }
+
+    func retryCloudHostLink() async {
+        guard let token = cloudToken, !isLinkingCloudHost else { return }
+        let generation = cloudAuthGeneration
+        isLinkingCloudHost = true
+        cloudHostLinkError = nil
+        do { try await linkCloudHost(token, endpoint) }
+        catch {
+            if cloudAuthGeneration == generation, cloudToken == token { cloudHostLinkError = error.localizedDescription }
+        }
+        guard cloudAuthGeneration == generation, cloudToken == token else { return }
+        isLinkingCloudHost = false
+        reconnect()
     }
 
     func refreshLocalDaemonPath() {

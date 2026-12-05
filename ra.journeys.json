@@ -92,6 +92,55 @@
         "Sources/VaporApp/SnapshotRenderer.swift",
         "Tests/VaporMacCoreTests/CloudRelayAndMultiHostTests.swift"
       ]
+    },
+    "ios-cloud-state-recovery": {
+      "title": "Inspect iPhone cloud control and access recovery",
+      "start": "Debug-only synthetic state in the real iOS SwiftUI app on a fresh task-owned iPhone simulator. Requires Xcode, XcodeGen, an installed iOS runtime, and the host-run mac-ui lane. No Keychain, network or push registration is used; this previews state and layout rather than replaying real sign-in or APNs delivery.",
+      "steps": [
+        {
+          "action": "Open the companion before signing in.",
+          "expect": "The sign-in action and Pro requirement are readable above the phone edge.",
+          "image": "01-ios-onboarding.png"
+        },
+        {
+          "action": "Show work on the selected Mac Studio with another host offline.",
+          "expect": "Two Studio tasks appear with host context; the other host remains available in the picker.",
+          "image": "02-ios-multi-host-tasks.png"
+        },
+        {
+          "action": "Open Pool for Mac Studio when both hosts share a profile name.",
+          "expect": "Only the selected host account and its quota windows appear.",
+          "image": "03-ios-selected-host-pool.png"
+        },
+        {
+          "action": "Expire the subscription using the production reducer transition.",
+          "expect": "The upgrade affordance appears and prior cloud accounts, leases and tasks are cleared.",
+          "image": "04-ios-subscription-recovery.png"
+        },
+        {
+          "action": "Expire the fixture login.",
+          "expect": "Sign-in is offered again with recovery guidance and no previous account state.",
+          "image": "05-ios-sign-in-recovery.png"
+        },
+        {
+          "action": "Begin a new synthetic device approval.",
+          "expect": "The short confirmation code, browser action and Cancel fit the phone.",
+          "image": "06-ios-device-approval.png"
+        }
+      ],
+      "run": [
+        "bash",
+        "scripts/replay-ios.sh"
+      ],
+      "sources": [
+        "Sources/VaporIOS/VaporIOSApp.swift",
+        "Sources/VaporIOS/IOSPoolStore.swift",
+        "Sources/VaporIOS/IOSPreview.swift",
+        "Sources/VaporIOS/OnboardingSignInView.swift",
+        "Sources/VaporIOS/IOSTasksView.swift",
+        "Sources/VaporIOS/IOSPoolView.swift",
+        "scripts/replay-ios.sh"
+      ]
     }
   }
 }

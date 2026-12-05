@@ -32,6 +32,7 @@ final class IOSPoolStore {
     var pushError: String?
 
     let recorder: FlightRecorder
+    let isPreview: Bool
     private let keychain = KeychainTokenStore()
     private let session: URLSession
     private var wsLoopTask: Task<Void, Never>?
@@ -62,6 +63,7 @@ final class IOSPoolStore {
     }
 
     init() {
+        self.isPreview = false
         let config = URLSessionConfiguration.default
         config.waitsForConnectivity = true
         config.timeoutIntervalForRequest = 15
@@ -71,9 +73,22 @@ final class IOSPoolStore {
         self.recorder.record(level: .info, event: "ios_app_initialized", detail: "signedIn=\(self.cloudToken != nil)")
     }
 
+    #if DEBUG
+    init(preview scenario: IOSPreviewScenario) {
+        self.isPreview = true
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [IOSPreviewNetworkBlocker.self]
+        self.session = URLSession(configuration: config)
+        self.recorder = FlightRecorder()
+        self.cloudToken = nil
+        IOSPreview.configure(self, scenario: scenario)
+    }
+    #endif
+
     // MARK: - Lifecycle
 
     func handleSceneBecameActive() {
+        guard !isPreview else { return }
         nowSecs = UInt64(Date().timeIntervalSince1970)
         startTickTimer()
         guard isSignedIn else { return }
@@ -94,6 +109,7 @@ final class IOSPoolStore {
     }
 
     func start() {
+        guard !isPreview else { return }
         guard isSignedIn, wsLoopTask == nil else { return }
         wsLoopTask = Task { [weak self] in
             await self?.runWebSocketLoop()
@@ -121,6 +137,7 @@ final class IOSPoolStore {
     // MARK: - Sign In / Sign Out (`vapor.town`)
 
     func startSignIn() async -> URL? {
+        guard !isPreview else { return nil }
         cancelSignIn()
         let generation = authGeneration
         isSigningIn = true
@@ -161,6 +178,14 @@ final class IOSPoolStore {
     }
 
     func signOut() {
+        guard !isPreview else {
+            cloudToken = nil
+            billing = nil
+            registeredDevice = nil
+            state = PoolState()
+            errorMessage = nil
+            return
+        }
         cancelSignIn()
         stopConnection()
         if let token = cloudToken {
@@ -183,6 +208,7 @@ final class IOSPoolStore {
     }
 
     func refreshBilling() async {
+        guard !isPreview else { return }
         guard let token = cloudToken, !token.isEmpty else {
             billing = nil
             return
@@ -280,6 +306,7 @@ final class IOSPoolStore {
     }
 
     func registerPushTokenIfReady() async {
+        guard !isPreview else { return }
         guard let token = cloudToken, !token.isEmpty,
               let apnsTokenHex, !apnsTokenHex.isEmpty else {
             return
@@ -373,6 +400,7 @@ final class IOSPoolStore {
     }
 
     func refreshAll() {
+        guard !isPreview else { return }
         guard isSignedIn else { return }
         refreshTask?.cancel()
         let activeClient = client
