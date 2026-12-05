@@ -146,6 +146,35 @@ enum SnapshotRenderer {
                 )
                 return AnyView(makeRoot(store: store, overlayCoordinator: coordinator))
             }),
+            ("10-onboarding-no-daemon.png", {
+                let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: [])
+                store.state.connection = .disconnected
+                store.localDaemonPath = nil
+                return AnyView(makeRoot(store: store))
+            }),
+            ("11-onboarding-empty-pool.png", {
+                let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: [], browserTabs: [])
+                store.state.accounts = []
+                return AnyView(makeRoot(store: store))
+            }),
+            ("12-recovery-claim-reset-signin.png", {
+                let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: [], browserTabs: [])
+                store.showNotice(
+                    VaporNotice(
+                        tone: .warning,
+                        message: "Sign in to Claude in the Vapor Reset window, then retry.",
+                        primaryAction: VaporNoticeAction(label: "Open Sign-In") {},
+                        secondaryAction: VaporNoticeAction(label: "Retry") {}
+                    )
+                )
+                return AnyView(makeRoot(store: store))
+            }),
+            ("13-recovery-remote-offline.png", {
+                let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: [])
+                store.daemonURLString = "https://mac-studio.tailnet.ts.net:7845"
+                store.state.connection = .disconnected
+                return AnyView(makeRoot(store: store))
+            }),
         ]
 
         var writtenPaths: [String] = []

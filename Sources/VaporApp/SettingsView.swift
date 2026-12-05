@@ -125,6 +125,10 @@ struct SettingsView: View {
                             .foregroundStyle(VaporTheme.inkMuted)
 
                         HStack(spacing: 8) {
+                            let isConnected: Bool = {
+                                if case .connected = store.state.connection { return true }
+                                return false
+                            }()
                             Button("Import Local Accounts") {
                                 Task {
                                     await store.importLocalAccounts()
@@ -132,7 +136,7 @@ struct SettingsView: View {
                                 }
                             }
                             .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
-                            .disabled(store.isBusy)
+                            .disabled(store.isBusy || !isConnected)
 
                             Button("Copy Diagnostics") {
                                 copyDiagnostics()
@@ -156,11 +160,32 @@ struct SettingsView: View {
                             .buttonStyle(VaporActionButtonStyle(variant: .destructive, compact: true))
                         }
 
+                        // Runtime & Built-in Helpers summary
+                        HStack(spacing: 10) {
+                            Text("vapord \(store.daemonVersion ?? "offline")")
+                            Text("·")
+                            Text("Reset \(store.localClaudeResetPath != nil ? "ready" : "missing")")
+                            Text("·")
+                            Text("Browser \(store.localBrowserPath != nil ? "ready" : "missing")")
+                        }
+                        .font(VaporFont.regular(11))
+                        .foregroundStyle(VaporTheme.inkSubtle)
+
                         if let statusNote {
-                            Text(statusNote)
-                                .font(VaporFont.regular(11.5))
-                                .foregroundStyle(VaporTheme.inkMuted)
-                                .fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 8) {
+                                Text(statusNote)
+                                    .font(VaporFont.regular(11.5))
+                                    .foregroundStyle(VaporTheme.inkMuted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if statusNote.localizedCaseInsensitiveContains("System Settings") {
+                                    Button("Open Settings") {
+                                        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                                            NSWorkspace.shared.open(url)
+                                        }
+                                    }
+                                    .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                                }
+                            }
                         }
                     }
                 }

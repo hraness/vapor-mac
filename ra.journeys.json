@@ -22,6 +22,26 @@
       ],
       "run": ["bash", "scripts/replay-home.sh"],
       "sources": ["Sources/VaporApp/PoolView.swift", "Sources/VaporApp/PoolStore.swift", "Sources/VaporApp/SnapshotRenderer.swift"]
+    },
+    "onboarding-first-run": {
+      "title": "First-run onboarding from fresh install to populated account pool",
+      "start": "Same offscreen mac-native runner. Inspects fresh-install no-vapord onboarding and connected empty-pool account import/add flows.",
+      "steps": [
+        {"action": "Launch Vapor on a Mac without vapord installed.", "expect": "Home offers a 1-click Install in Terminal button, Copy, and Recheck without dead-end text.", "image": "10-onboarding-no-daemon.png"},
+        {"action": "Connect to a fresh vapord with zero accounts.", "expect": "Home presents Import Local Accounts and Add Account right below the composer.", "image": "11-onboarding-empty-pool.png"}
+      ],
+      "run": ["bash", "scripts/replay-home.sh"],
+      "sources": ["Sources/VaporApp/PoolView.swift", "Sources/VaporApp/PoolStore.swift", "Sources/VaporApp/SnapshotRenderer.swift"]
+    },
+    "recovery-actionable-errors": {
+      "title": "Actionable inline recovery for Claim Reset sign-in and remote daemon failures",
+      "start": "Same offscreen mac-native runner. Verifies that error/warning banners always surface clear inline recovery buttons.",
+      "steps": [
+        {"action": "Trigger Claim Reset on a Claude account whose isolated WebKit store needs sign-in.", "expect": "An amber warning banner surfaces inline Open Sign-In and Retry actions above the account rows.", "image": "12-recovery-claim-reset-signin.png"},
+        {"action": "Open Home while configured for an unreachable remote daemon.", "expect": "Home shows the remote daemon URL with Reconnect, Settings, and Use Local recovery buttons.", "image": "13-recovery-remote-offline.png"}
+      ],
+      "run": ["bash", "scripts/replay-home.sh"],
+      "sources": ["Sources/VaporApp/PoolView.swift", "Sources/VaporApp/PoolStore.swift", "Sources/VaporApp/SnapshotRenderer.swift"]
     }
   }
 }

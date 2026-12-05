@@ -23,13 +23,22 @@ struct PoolView: View {
                 banner(
                     icon: "exclamationmark.triangle.fill",
                     tint: VaporTheme.warn,
-                    text: "Move Vapor.app to /Applications to enable updates and Launch at Login."
+                    text: "Move Vapor.app to /Applications to enable updates, built-in helpers, and Launch at Login.",
+                    primaryAction: VaporNoticeAction(label: "Reveal in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                    }
                 )
             }
 
-            if let error = store.errorMessage {
-                banner(icon: "xmark.circle.fill", tint: VaporTheme.err, text: error) {
-                    store.errorMessage = nil
+            if let notice = store.notice {
+                banner(
+                    icon: iconForNotice(notice.tone),
+                    tint: tintForNotice(notice.tone),
+                    text: notice.message,
+                    primaryAction: notice.primaryAction,
+                    secondaryAction: notice.secondaryAction
+                ) {
+                    store.dismissNotice()
                 }
             }
 
@@ -37,7 +46,13 @@ struct PoolView: View {
                 banner(
                     icon: "checkmark.circle.fill",
                     tint: VaporTheme.ok,
-                    text: count == 0 ? "No new local accounts found." : "Imported \(count) local account\(count == 1 ? "" : "s")."
+                    text: count == 0 ? "No new local accounts found." : "Imported \(count) local account\(count == 1 ? "" : "s").",
+                    primaryAction: count == 0 && store.state.accounts.isEmpty
+                        ? VaporNoticeAction(label: "Add Account") {
+                            store.lastImportedCount = nil
+                            store.page = .addAccount
+                        }
+                        : nil
                 ) {
                     store.lastImportedCount = nil
                 }
@@ -900,12 +915,17 @@ struct PoolView: View {
                                     .fill(VaporTheme.calloutBg)
                             )
                         HStack(spacing: 8) {
-                            Button(copiedInstall ? "Copied" : "Copy Install Command") {
+                            Button("Install in Terminal") {
+                                store.installLocalDaemon()
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .inverted))
+
+                            Button(copiedInstall ? "Copied" : "Copy") {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(Self.installCommand, forType: .string)
                                 copiedInstall = true
                             }
-                            .buttonStyle(VaporActionButtonStyle(variant: .inverted))
+                            .buttonStyle(VaporActionButtonStyle(variant: .secondary))
 
                             Button("Recheck") {
                                 store.reconnect()
@@ -917,10 +937,23 @@ struct PoolView: View {
                     Text("Remote daemon: \(store.endpoint.rawString)")
                         .font(VaporFont.regular(12))
                         .foregroundStyle(VaporTheme.inkMuted)
-                    Button("Reconnect") {
-                        store.reconnect()
+                    HStack(spacing: 8) {
+                        Button("Reconnect") {
+                            store.reconnect()
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .inverted))
+
+                        Button("Settings") {
+                            store.page = .settings
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .secondary))
+
+                        Button("Use Local") {
+                            store.daemonURLString = DaemonEndpoint.defaultLocal.rawString
+                            store.reconnect()
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .secondary))
                     }
-                    .buttonStyle(VaporActionButtonStyle(variant: .inverted))
                 }
             }
         }
@@ -952,24 +985,66 @@ struct PoolView: View {
         .padding(.vertical, 6)
     }
 
-    private func banner(icon: String, tint: Color, text: String, onDismiss: (() -> Void)? = nil) -> some View {
+    private func iconForNotice(_ tone: VaporNoticeTone) -> String {
+        switch tone {
+        case .error: return "xmark.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        case .info: return "info.circle.fill"
+        case .success: return "checkmark.circle.fill"
+        }
+    }
+
+    private func tintForNotice(_ tone: VaporNoticeTone) -> Color {
+        switch tone {
+        case .error: return VaporTheme.err
+        case .warning: return VaporTheme.warn
+        case .info: return VaporTheme.rexBlue
+        case .success: return VaporTheme.ok
+        }
+    }
+
+    private func banner(
+        icon: String,
+        tint: Color,
+        text: String,
+        primaryAction: VaporNoticeAction? = nil,
+        secondaryAction: VaporNoticeAction? = nil,
+        onDismiss: (() -> Void)? = nil
+    ) -> some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: icon)
-                    .foregroundStyle(tint)
-                    .font(.system(size: 12))
-                    .padding(.top, 2)
-                Text(text)
-                    .font(VaporFont.regular(12))
-                    .foregroundStyle(VaporTheme.ink)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let onDismiss {
-                    Button(action: onDismiss) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(VaporTheme.inkMuted)
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: icon)
+                        .foregroundStyle(tint)
+                        .font(.system(size: 12))
+                        .padding(.top, 2)
+                    Text(text)
+                        .font(VaporFont.regular(12))
+                        .foregroundStyle(VaporTheme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let onDismiss {
+                        Button(action: onDismiss) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(VaporTheme.inkMuted)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                }
+
+                if primaryAction != nil || secondaryAction != nil {
+                    HStack(spacing: 6) {
+                        if let primaryAction {
+                            Button(primaryAction.label, action: primaryAction.perform)
+                                .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                        }
+                        if let secondaryAction {
+                            Button(secondaryAction.label, action: secondaryAction.perform)
+                                .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                        }
+                    }
+                    .padding(.leading, 20)
                 }
             }
             .padding(.horizontal, VaporTheme.horizontalMargin)
