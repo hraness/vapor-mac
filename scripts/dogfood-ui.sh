@@ -156,21 +156,10 @@ sleep 0.6
 
 SNAP_DISPATCHED="$(ad snapshot --app Vapor -i --compact)"
 echo "$SNAP_DISPATCHED" >"$OUT_DIR/02-dispatched.snapshot.txt"
-VIEW_WORK_REF="$(find_ref "$SNAP_DISPATCHED" 'vapor\.home\.viewWork|View work')"
-if [[ -z "$VIEW_WORK_REF" ]]; then
-  echo "error: active work summary did not appear after dispatch" >&2
-  exit 1
-fi
-ad screenshot --app Vapor "$OUT_DIR/02-dispatched.png"
-
-echo "==> Jumping from account usage to active work..."
-ad click "$VIEW_WORK_REF"
-sleep 0.4
-SNAP_WORK="$(ad snapshot --app Vapor -i --compact)"
-echo "$SNAP_WORK" >"$OUT_DIR/02-work.snapshot.txt"
-TASK_REF="$(find_ref "$SNAP_WORK" 'vapor\.task\.')"
-if [[ -z "$TASK_REF" ]] || ! echo "$SNAP_WORK" | grep -qi "dogfood"; then
-  echo "error: dispatched task missing after View work" >&2
+# Sessions are listed first on Home, so the dispatched task is visible without navigating.
+TASK_REF="$(find_ref "$SNAP_DISPATCHED" 'vapor\.task\.')"
+if [[ -z "$TASK_REF" ]] || ! echo "$SNAP_DISPATCHED" | grep -qi "dogfood"; then
+  echo "error: dispatched task missing from Home after dispatch" >&2
   exit 1
 fi
 ad is "$TASK_REF" --property visible | python3 -c '
@@ -180,17 +169,13 @@ data = response.get("data", {})
 if (response.get("ok") is not True or response.get("command") != "is"
         or data.get("property") != "visible" or data.get("result") is not True
         or data.get("ref") != sys.argv[1]):
-    sys.exit("error: View work did not reveal a task row")
+    sys.exit("error: Home did not show a task row after dispatch")
 ' "$TASK_REF"
-ad screenshot --app Vapor "$OUT_DIR/02-work.png"
-HOME_REF="$(find_ref "$SNAP_WORK" 'vapor\.tab\.home|Home')"
-if [[ -z "$HOME_REF" ]]; then
-  echo "error: Home tab missing after View work" >&2
+if ! echo "$SNAP_DISPATCHED" | grep -q "Needs you"; then
+  echo "error: the session waiting on a permission request is not listed under Needs you" >&2
   exit 1
 fi
-ad click "$HOME_REF"
-sleep 0.4
-ad screenshot --app Vapor "$OUT_DIR/02-return-home.png"
+ad screenshot --app Vapor "$OUT_DIR/02-dispatched.png"
 
 echo "==> Closing 1 browser tab on Home..."
 SNAP_POOL="$(ad snapshot --app Vapor -i --compact)"
@@ -216,19 +201,24 @@ ad click "$ACTIVITY_TAB_REF"
 sleep 0.4
 ad screenshot --app Vapor "$OUT_DIR/04-activity.png"
 
-echo "==> Opening Add Account view..."
+echo "==> Expanding Add account below the account list on Home..."
 SNAP_ACTIVITY="$(ad snapshot --app Vapor -i --compact)"
-ADD_REF="$(find_ref "$SNAP_ACTIVITY" 'vapor\.header\.addAccount|Add account')"
+HOME_REF="$(find_ref "$SNAP_ACTIVITY" 'vapor\.tab\.home|Home')"
+if [[ -z "$HOME_REF" ]]; then
+  echo "error: Home tab missing on Activity" >&2
+  exit 1
+fi
+ad click "$HOME_REF"
+sleep 0.4
+SNAP_HOME="$(ad snapshot --app Vapor -i --compact)"
+ADD_REF="$(find_ref "$SNAP_HOME" 'vapor\.accounts\.inlineAdd|Add account')"
 if [[ -n "$ADD_REF" ]]; then
+  ad scroll-to "$ADD_REF"
+  SNAP_HOME="$(ad snapshot --app Vapor -i --compact)"
+  ADD_REF="$(find_ref "$SNAP_HOME" 'vapor\.accounts\.inlineAdd|Add account')"
   ad click "$ADD_REF"
   sleep 0.4
   ad screenshot --app Vapor "$OUT_DIR/05-add-account.png"
-  SNAP_ADD="$(ad snapshot --app Vapor -i --compact)"
-  BACK_REF="$(find_ref "$SNAP_ADD" 'vapor\.addAccount\.back|Back')"
-  if [[ -n "$BACK_REF" ]]; then
-    ad click "$BACK_REF"
-    sleep 0.3
-  fi
 fi
 
 echo "==> Opening Settings view..."
