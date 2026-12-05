@@ -32,7 +32,7 @@ class AdmissionTests(unittest.TestCase):
         pin = {"version": "0.3.3", "build": "6", "sourceCommit": "a" * 40, "assetId": 123,
                "sha256": hashlib.sha256(body).hexdigest(), "teamId": "TESTTEAM01"}
         url = ADMISSION.release_url("0.3.3", "VaporBrowser-0.3.3-macos.zip")
-        release = {"tag_name": "v0.3.3", "draft": False, "prerelease": False, "published_at": "2026-12-05T00:00:00Z",
+        release = {"tag_name": "v0.3.3", "draft": False, "prerelease": False, "immutable": True, "published_at": "2026-12-05T00:00:00Z",
                    "assets": [{"id": 123, "name": "VaporBrowser-0.3.3-macos.zip", "state": "uploaded",
                                "digest": "sha256:" + pin["sha256"], "size": len(body), "browser_download_url": url},
                               {"name": "SHA256SUMS", "browser_download_url": ADMISSION.release_url("0.3.3", "SHA256SUMS")}]}
@@ -72,7 +72,7 @@ class AdmissionTests(unittest.TestCase):
 
     def test_metadata_and_tag_mismatch_fail_before_output_creation(self):
         pin, release, _ = self.fixture()
-        for field, value in [("draft", True), ("prerelease", True), ("tag_name", "v0.3.2")]:
+        for field, value in [("draft", True), ("prerelease", True), ("immutable", False), ("immutable", None), ("tag_name", "v0.3.2")]:
             changed = copy.deepcopy(release)
             changed[field] = value
             with self.subTest(field=field), self.assertRaises(ValueError):
@@ -144,6 +144,51 @@ class AdmissionTests(unittest.TestCase):
         for changed in [dict(pin, version="0.3.3-rc.1"), dict(pin, sha256="pending"), dict(pin, assetId=True), dict(pin, extra="override")]:
             with self.assertRaises(ValueError):
                 ADMISSION.validate_pin(changed)
+
+    def test_chained_links_and_writes_through_links_are_rejected(self):
+        cases = [
+            {"VaporBrowser.app/Contents/x/y": "..", "VaporBrowser.app/Contents/x/z": "y/../../../escaped"},
+            {"VaporBrowser.app/Contents/a": "b", "VaporBrowser.app/Contents/b": "a"},
+            {"VaporBrowser.app/Contents/x/z": "../real"},
+        ]
+        for links in cases:
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "unsafe.zip"
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr("VaporBrowser.app/Contents/Info.plist", "fixture")
+                    for name, target in links.items():
+                        entry = zipfile.ZipInfo(name)
+                        entry.external_attr = (stat.S_IFLNK | 0o777) << 16
+                        archive.writestr(entry, target)
+                    archive.writestr("VaporBrowser.app/Contents/x/z/payload", "unsafe write")
+                with self.assertRaises(ValueError):
+                    ADMISSION.validate_archive(path)
+
+    def test_normal_framework_links_remain_supported(self):
+        base = "VaporBrowser.app/Contents/Frameworks/Fixture.framework/"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "framework.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("VaporBrowser.app/Contents/Info.plist", "fixture")
+                archive.writestr(base + "Versions/B/Fixture", "fixture framework")
+                for name, target in {"Versions/Current": "B", "Fixture": "Versions/Current/Fixture"}.items():
+                    entry = zipfile.ZipInfo(base + name)
+                    entry.external_attr = (stat.S_IFLNK | 0o777) << 16
+                    archive.writestr(entry, target)
+            ADMISSION.validate_archive(path)
+
+    def test_case_and_unicode_aliases_cannot_hide_link_parents(self):
+        for link, member in [("x", "X"), ("caf\u00e9", "cafe\u0301")]:
+            with self.subTest(member=member), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "aliased.zip"
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr("VaporBrowser.app/Contents/Info.plist", "fixture")
+                    entry = zipfile.ZipInfo("VaporBrowser.app/Contents/" + link)
+                    entry.external_attr = (stat.S_IFLNK | 0o777) << 16
+                    archive.writestr(entry, "../real")
+                    archive.writestr("VaporBrowser.app/Contents/" + member + "/payload", "unsafe write")
+                with self.assertRaises(ValueError):
+                    ADMISSION.validate_archive(path)
 
 
 if __name__ == "__main__":

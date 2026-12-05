@@ -85,6 +85,7 @@ public struct ProfileLoginPlan: Equatable, Hashable, Sendable {
     public let slug: String
     public let accountId: String
     public let profileDir: String
+    public let completionMarkerPath: String
     public let envVarName: String
     public let loginCommand: String
     public let scriptContents: String
@@ -94,6 +95,7 @@ public struct ProfileLoginPlan: Equatable, Hashable, Sendable {
         slug: String,
         accountId: String,
         profileDir: String,
+        completionMarkerPath: String? = nil,
         envVarName: String,
         loginCommand: String,
         scriptContents: String
@@ -102,6 +104,7 @@ public struct ProfileLoginPlan: Equatable, Hashable, Sendable {
         self.slug = slug
         self.accountId = accountId
         self.profileDir = profileDir
+        self.completionMarkerPath = completionMarkerPath ?? "\(profileDir)/.vapor-login-complete"
         self.envVarName = envVarName
         self.loginCommand = loginCommand
         self.scriptContents = scriptContents
@@ -144,14 +147,21 @@ public struct ProfileLoginPlan: Equatable, Hashable, Sendable {
             ? String(homeDirectory.dropLast())
             : homeDirectory
         let profileDir = "\(normalizedHome)/.config/vapor/profiles/\(provider.rawValue)/\(slug)"
+        let markerPath = "\(profileDir)/.vapor-login-complete"
         let quotedDir = shellSingleQuote(profileDir)
+        let quotedMarker = shellSingleQuote(markerPath)
 
         let script = """
         #!/bin/zsh -l
         trap 'rm -f "$0"' EXIT
         mkdir -p \(quotedDir)
+        rm -f \(quotedMarker)
         export \(envVarName)=\(quotedDir)
-        \(loginCommand)
+        if \(loginCommand); then
+          touch \(quotedMarker)
+          printf '\\n✓ Signed in — Vapor added this account automatically.\\n'
+          sleep 1
+        fi
         """
 
         return ProfileLoginPlan(
@@ -159,15 +169,57 @@ public struct ProfileLoginPlan: Equatable, Hashable, Sendable {
             slug: slug,
             accountId: "\(provider.rawValue):\(slug)",
             profileDir: profileDir,
+            completionMarkerPath: markerPath,
             envVarName: envVarName,
             loginCommand: loginCommand,
             scriptContents: script + "\n"
         )
     }
 
+    /// Reads an optional human-friendly email or username written by `claude login` or `codex login`
+    /// inside `profileDir` so users don't even have to type a label before signing in.
+    public static func extractDiscoveredIdentity(profileDir: String, provider: ProviderKind) -> String? {
+        let fm = FileManager.default
+        if provider == .claude {
+            let claudeJSON = "\(profileDir)/.claude.json"
+            if let data = fm.contents(atPath: claudeJSON),
+               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let oauth = root["oauthAccount"] as? [String: Any] {
+                if let email = oauth["emailAddress"] as? String, !email.isEmpty {
+                    return email
+                }
+                if let name = oauth["displayName"] as? String, !name.isEmpty {
+                    return name
+                }
+            }
+        }
+        return nil
+    }
+
     /// Escapes a string safely for single-quoted zsh/sh literals.
     public static func shellSingleQuote(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+}
+
+/// Human-friendly account label cleanup (removes noisy internal `(local)` / `(default)` suffixes).
+public enum AccountDisplayFormatter {
+    public static func cleanLabel(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for suffix in [" (local)", " (default)"] {
+            if trimmed.lowercased().hasSuffix(suffix) {
+                let stripped = String(trimmed.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces)
+                if !stripped.isEmpty {
+                    return stripped
+                }
+            }
+        }
+        return trimmed
+    }
+
+    public static func isSystemLogin(_ raw: String) -> Bool {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower.hasSuffix(" (local)") || lower.hasSuffix(" (default)")
     }
 }
 

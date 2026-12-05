@@ -8,12 +8,12 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import plistlib
-import posixpath
 import re
 import shutil
 import stat
 import subprocess
 import tempfile
+import unicodedata
 import urllib.parse
 import urllib.request
 import zipfile
@@ -63,8 +63,9 @@ def fetch_bytes(url, limit):
 def validate_release(pin, release, tag):
     version = pin["version"]
     if (release.get("tag_name") != "v" + version or release.get("draft") is not False
-            or release.get("prerelease") is not False or not release.get("published_at")):
-        raise ValueError("Browser release is not the pinned published stable release")
+            or release.get("prerelease") is not False or release.get("immutable") is not True
+            or not release.get("published_at")):
+        raise ValueError("Browser release is not the pinned immutable published stable release")
     if tag.get("type") != "commit" or tag.get("sha") != pin["sourceCommit"]:
         raise ValueError("Browser release tag does not resolve to its admitted source")
     name = f"VaporBrowser-{version}-macos.zip"
@@ -96,7 +97,10 @@ def validate_checksums(pin, text):
 
 def validate_archive(path):
     with zipfile.ZipFile(path) as archive:
-        seen, total = set(), 0
+        seen, links, members, spellings, total = set(), {}, [], {}, 0
+        def canonical(parts):
+            return tuple(unicodedata.normalize("NFD", part).casefold() for part in parts)
+
         for entry in archive.infolist():
             name = entry.filename
             parts = PurePosixPath(name).parts
@@ -104,15 +108,58 @@ def validate_archive(path):
                     or "\\" in name or "\x00" in name or name in seen):
                 raise ValueError("Browser ZIP has an escaping or duplicate member")
             seen.add(name)
+            # Model the default macOS volume's case/normalization equivalence,
+            # including implicit parent directories, before extracting anything.
+            for length in range(1, len(parts) + 1):
+                prefix = tuple(parts[:length])
+                key = canonical(prefix)
+                if key in spellings and spellings[key] != prefix:
+                    raise ValueError("Browser ZIP has case or Unicode-aliased paths")
+                spellings[key] = prefix
+            members.append(canonical(parts))
             total += entry.file_size
             if total > 512 * 1024 * 1024:
                 raise ValueError("Browser ZIP exceeds its extraction bound")
             if stat.S_ISLNK(entry.external_attr >> 16):
+                if entry.file_size > 4096:
+                    raise ValueError("Browser ZIP symbolic link is too long")
                 target = archive.read(entry).decode("utf-8")
-                resolved = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
-                if (target.startswith("/") or "\\" in target or "\x00" in target
-                        or not resolved.startswith("VaporBrowser.app/")):
+                if target.startswith("/") or "\\" in target or "\x00" in target:
                     raise ValueError("Browser ZIP has an escaping symbolic link")
+                links[canonical(parts)] = canonical(target.split("/"))
+
+        def resolve(parts, visiting=frozenset()):
+            resolved = []
+            for part in parts:
+                if part in ("", "."):
+                    continue
+                if part == "..":
+                    if len(resolved) <= 1:
+                        raise ValueError("Browser ZIP symbolic link escapes the app")
+                    resolved.pop()
+                    continue
+                candidate = tuple(resolved + [part])
+                if candidate in links:
+                    if candidate in visiting:
+                        raise ValueError("Browser ZIP has a cyclic symbolic link")
+                    resolved = list(resolve(tuple(resolved) + links[candidate], visiting | {candidate}))
+                else:
+                    resolved.append(part)
+            if not resolved or resolved[0] != "vaporbrowser.app":
+                raise ValueError("Browser ZIP resolves outside its app")
+            return tuple(resolved)
+
+        for link in links:
+            resolve(link)
+        destinations = set()
+        for parts in members:
+            parent = resolve(parts[:-1]) if len(parts) > 1 else ()
+            if parent != tuple(parts[:-1]):
+                raise ValueError("Browser ZIP writes through a symbolic link parent")
+            destination = parent + (parts[-1],)
+            if destination in destinations:
+                raise ValueError("Browser ZIP has aliased member destinations")
+            destinations.add(destination)
         if "VaporBrowser.app/Contents/Info.plist" not in seen:
             raise ValueError("Browser ZIP has no app metadata")
 

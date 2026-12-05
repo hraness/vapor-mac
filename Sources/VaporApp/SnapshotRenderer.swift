@@ -148,6 +148,12 @@ enum SnapshotRenderer {
                 precondition(store.endpoint.isLocalLoopback)
                 return AnyView(makeRoot(store: store))
             }),
+            ("18-cloud-account-setup.png", {
+                let store = makeCloudStore(nowSecs: baseNow)
+                store.isInlineAddExpanded = true
+                precondition(store.connectionMode.isCloudRelay && store.endpoint.isLocalLoopback)
+                return AnyView(makeRoot(store: store))
+            }),
             ("08-home-busy-multiline.png", {
                 let sample = sampleActiveTasks(nowSecs: baseNow)
                 let tasks = (0..<8).map { index in
@@ -233,6 +239,45 @@ enum SnapshotRenderer {
                 let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: [])
                 store.daemonURLString = "https://mac-studio.tailnet.ts.net:7845"
                 store.state.connection = .disconnected
+                return AnyView(makeRoot(store: store))
+            }),
+            ("14-account-menu-open.png", {
+                let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: [], browserTabs: [])
+                let coordinator = VaporOverlayCoordinator()
+                coordinator.open(
+                    id: "account.claude:work",
+                    anchorRect: CGRect(x: 358, y: 112, width: 26, height: 26),
+                    minWidth: 184,
+                    maxWidth: 280,
+                    alignment: .trailing,
+                    items: [
+                        VaporMenuItem(
+                            id: "signin-reset.claude:work",
+                            title: "Connect Reset Browser",
+                            glyph: .key,
+                            action: {}
+                        ),
+                        VaporMenuItem(
+                            id: "hold.claude:work",
+                            title: "Pause Routing",
+                            glyph: .pause,
+                            action: {}
+                        ),
+                        VaporMenuItem(
+                            id: "remove.claude:work",
+                            title: "Remove Account",
+                            glyph: .trash,
+                            isDestructive: true,
+                            isDividerBefore: true,
+                            action: {}
+                        ),
+                    ]
+                )
+                return AnyView(makeRoot(store: store, overlayCoordinator: coordinator))
+            }),
+            ("15-inline-add-account-open.png", {
+                let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: [], browserTabs: [])
+                store.isInlineAddExpanded = true
                 return AnyView(makeRoot(store: store))
             }),
         ]

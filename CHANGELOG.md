@@ -2,7 +2,7 @@
 
 All notable changes to Vapor for macOS will be documented in this file.
 
-## 0.7.1
+## 0.8.0
 
 - Share wire models, authenticated networking, secure token storage and visual components with a new iOS 17+ companion.
 - Connect the local Mac to Cloud Relay through device approval and secure CLI linking. Browse hosts, target dispatch and account actions, and recover revoked or expired access.
@@ -10,6 +10,10 @@ All notable changes to Vapor for macOS will be documented in this file.
 - Pin the Apple client to a contract fixture produced by the actual Worker integration test, and cover auth races and native subprocess cancellation.
 - Integrate the current obsidian native design with cloud subscription recovery. Open the local browser from the menu, preserve local-only reset recovery and wait for cancelled cloud linking before sign-out cleanup.
 - Stage the explicitly admitted Browser helper for signed releases, preserving exact source, checksums, Developer ID and notarization evidence.
+
+## 0.7.1
+
+- Preserve non-activating hotkey toggling, inline account setup and clearer overflow menus.
 
 ## 0.7.0
 

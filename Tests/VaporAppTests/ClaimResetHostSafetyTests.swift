@@ -37,6 +37,27 @@ private final class ClaimResetProtocol: URLProtocol, @unchecked Sendable {
 
 final class ClaimResetHostSafetyTests: XCTestCase {
     @MainActor
+    func testCloudAccountSetupCannotImportOrRegisterLocalCredentials() async {
+        ClaimResetProtocol.fixture.reset([])
+        let actions = PoolStore.LocalResetActions(configure: { _ in XCTFail("Remote repair"); return false },
+            restart: { XCTFail("Remote restart"); return 1 }, signIn: { _ in XCTFail("Remote sign-in") })
+        let mode = RelayConnectionMode.cloudRelay(baseURL: URL(string: "https://vapor.town/api/relay")!, token: "fixture-token")
+        let (store, session) = makeStore(mode: mode, actions: actions)
+        defer { session.invalidateAndCancel() }
+        XCTAssertTrue(store.endpoint.isLocalLoopback, "The saved local endpoint must not authorize cloud setup.")
+        await store.importLocalAccounts()
+        XCTAssertEqual(store.errorMessage, "Sync accounts on the Mac that owns them.")
+        let added = await store.addAccount(record: AccountRecord(id: "claude:fixture", label: "Fixture",
+            provider: .claude, configDir: "/fixture/local-only-profile", readiness: .ready))
+        XCTAssertFalse(added)
+        XCTAssertEqual(store.errorMessage, "Add accounts on the Mac that owns them.")
+        await store.startLocalDaemon()
+        store.installLocalDaemon()
+        XCTAssertTrue(ClaimResetProtocol.fixture.recordedRequests().isEmpty,
+                      "No local credentials, paths, or service actions may be sent through Cloud Relay.")
+    }
+
+    @MainActor
     func testCloudMissingHandlerCannotRestartLocalDaemon() async {
         await assertRemoteResponseHasNoLocalEffects(status: "unavailable", reason: "No claim_reset handler loaded")
     }

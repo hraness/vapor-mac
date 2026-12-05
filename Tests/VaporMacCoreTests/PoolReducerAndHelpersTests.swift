@@ -676,5 +676,13 @@ final class PoolReducerAndHelpersTests: XCTestCase {
             .translocated(executablePath: "/Volumes/Vapor/Vapor.app/Contents/Helpers/VaporClaudeReset.app/Contents/MacOS/vapor-plugin-claude-reset")
         )
         XCTAssertTrue(LocalPluginDiscovery.renderBrowserManifest(executablePath: "/Applications/Vapor.app/Contents/Helpers/VaporBrowser.app/Contents/MacOS/vapor-browser").contains("mode = \"mcp\""))
+
+        // Clean account label formatting (strips (local) / (default))
+        XCTAssertEqual(AccountDisplayFormatter.cleanLabel("Antigravity (local)"), "Antigravity")
+        XCTAssertEqual(AccountDisplayFormatter.cleanLabel("Codex (default)"), "Codex")
+        XCTAssertEqual(AccountDisplayFormatter.cleanLabel("benzguo"), "benzguo")
+        XCTAssertTrue(AccountDisplayFormatter.isSystemLogin("Antigravity (local)"))
+        XCTAssertTrue(AccountDisplayFormatter.isSystemLogin("Codex (default)"))
+        XCTAssertFalse(AccountDisplayFormatter.isSystemLogin("benzguo"))
     }
 }

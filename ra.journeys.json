@@ -72,8 +72,18 @@
         },
         {
           "action": "Connect to a fresh vapord with zero accounts.",
-          "expect": "Home presents Import Local Accounts and Add Account right below the composer.",
+          "expect": "Home presents Sync Local Logins and Add Account right below the composer.",
           "image": "11-onboarding-empty-pool.png"
+        },
+        {
+          "action": "Expand the inline Add account flow at the bottom of Accounts.",
+          "expect": "A clean 2-step guided card appears inline with Claude/Codex toggle, optional nickname, and 1-click Sign In without navigating away.",
+          "image": "15-inline-add-account-open.png"
+        },
+        {
+          "action": "Open an account row overflow menu.",
+          "expect": "Connect Reset Browser, Pause Routing, and Remove Account appear at full width with zero text truncation.",
+          "image": "14-account-menu-open.png"
         }
       ],
       "run": [
@@ -82,6 +92,7 @@
       ],
       "sources": [
         "Sources/VaporApp/PoolView.swift",
+        "Sources/VaporApp/InlineAddAccountSection.swift",
         "Sources/VaporApp/PoolStore.swift",
         "Sources/VaporApp/SnapshotRenderer.swift"
       ]
@@ -119,6 +130,11 @@
           "action": "Select Mac Studio with the same profile name on another Mac.",
           "expect": "The selected host, its task and only its account appear together.",
           "image": "08-cloud-host-control.png"
+        },
+        {
+          "action": "Expand account setup while Cloud Relay is active and a local endpoint remains saved.",
+          "expect": "The inline card offers a host-side CLI command; local sign-in and Sync local actions are absent.",
+          "image": "18-cloud-account-setup.png"
         },
         {
           "action": "Disconnect Cloud Relay while a local loopback endpoint remains saved.",

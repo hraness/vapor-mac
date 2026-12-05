@@ -60,6 +60,7 @@ final class PoolStore {
     var selectedProject: String?
     var selectedProvider: ProviderKind = .claude
     var shouldFocusPrompt = false
+    var isInlineAddExpanded = false
     var nowSecs: UInt64 = UInt64(Date().timeIntervalSince1970)
     var isBusy = false
     var errorMessage: String? {
@@ -1135,9 +1136,15 @@ final class PoolStore {
     }
 
     func importLocalAccounts() async {
+        guard connectionMode.isLocalLoopback else {
+            errorMessage = "Sync accounts on the Mac that owns them."
+            return
+        }
+        let targetClient = client
         let start = Date()
         await performBusyAction(eventName: "import_local_accounts") {
-            let resp = try await self.client.importLocalAccounts()
+            let resp = try await targetClient.importLocalAccounts()
+            guard self.connectionMode == targetClient.mode else { return }
             self.lastImportedCount = resp.imported.count
             let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
             self.recorder.record(
@@ -1182,12 +1189,17 @@ final class PoolStore {
     }
 
     func addAccount(record: AccountRecord) async -> Bool {
+        guard connectionMode.isLocalLoopback else {
+            errorMessage = "Add accounts on the Mac that owns them."
+            return false
+        }
+        let targetClient = client
         beginBusy()
         defer { endBusy() }
 
         do {
-            try await client.addAccount(record)
-            try? await client.probeNow()
+            try await targetClient.addAccount(record)
+            try? await targetClient.probeNow()
             return true
         } catch VaporClientError.subscriptionRequired(let upgradeURL, let message) {
             PoolReducer.markSubscriptionRequired(state: &state, upgradeURL: upgradeURL)
@@ -1200,6 +1212,7 @@ final class PoolStore {
     }
 
     func installLocalDaemon() {
+        guard connectionMode.isLocalLoopback else { return }
         do {
             try TerminalLauncher.launchScript(
                 LocalDaemonDiscovery.installScript(),
@@ -1221,7 +1234,7 @@ final class PoolStore {
     }
 
     func startLocalDaemon() async {
-        guard endpoint.isLocalLoopback else { return }
+        guard connectionMode.isLocalLoopback else { return }
         refreshLocalDaemonPath()
         guard let vapordPath = localDaemonPath else {
             showNotice(
