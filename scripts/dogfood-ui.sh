@@ -143,15 +143,53 @@ if [[ -z "$INPUT_REF" ]]; then
   echo "error: could not locate dispatch input" >&2
   exit 1
 fi
-ad set-value "$INPUT_REF" "Verify Home dogfood dispatch"
+# Type two lines the way a person does: text, Return, more text. Return has to make a new
+# line (it used to select everything instead) and the field has to grow to show both.
+input_ref() {
+  find_ref "$(ad snapshot --app Vapor -i --compact)" 'vapor\.dispatch\.input|Dispatch a task'
+}
+input_property() {
+  ad get "$(input_ref)" --property "$1" | python3 -c '
+import json, sys
+response = json.load(sys.stdin)
+if response.get("ok") is not True:
+    sys.exit("error: could not read the prompt field: %r" % (response,))
+data = response.get("data", {})
+value = data.get("value", data.get("result", data.get(sys.argv[1])))
+print(json.dumps(value))
+' "$1"
+}
+HEIGHT_EMPTY="$(input_property bounds | python3 -c 'import json,sys; b=json.load(sys.stdin); print(b.get("height", b.get("h", 0)))')"
+ad focus "$INPUT_REF"
+ad type "$INPUT_REF" "Verify Home dogfood dispatch"
+sleep 0.2
+ad press return --app Vapor
+sleep 0.2
+ad type "$(input_ref)" "and keep the second line"
 sleep 0.3
+VALUE_JSON="$(input_property value)"
+if [[ "$VALUE_JSON" != '"Verify Home dogfood dispatch\nand keep the second line"' ]]; then
+  echo "error: Return did not make a new line in the prompt; the field holds $VALUE_JSON" >&2
+  exit 1
+fi
+HEIGHT_TWO_LINES="$(input_property bounds | python3 -c 'import json,sys; b=json.load(sys.stdin); print(b.get("height", b.get("h", 0)))')"
+if ! python3 -c 'import sys; sys.exit(0 if float(sys.argv[2]) > float(sys.argv[1]) + 6 else 1)' "$HEIGHT_EMPTY" "$HEIGHT_TWO_LINES"; then
+  echo "error: the prompt did not grow for a second line ($HEIGHT_EMPTY -> $HEIGHT_TWO_LINES)" >&2
+  exit 1
+fi
+ad screenshot --app Vapor "$OUT_DIR/01b-two-line-prompt.png"
 SNAP_READY="$(ad snapshot --app Vapor -i --compact)"
+if [[ -z "$(find_ref "$SNAP_READY" 'vapor\.dispatch\.attach')" ]]; then
+  echo "error: the attach button is missing beside the prompt" >&2
+  exit 1
+fi
 SEND_REF="$(find_ref "$SNAP_READY" 'vapor\.dispatch\.send')"
 if [[ -z "$SEND_REF" ]]; then
   echo "error: dispatch action did not appear after entering the prompt" >&2
   exit 1
 fi
-ad click "$SEND_REF"
+# Command-Return dispatches from the keyboard.
+ad press cmd+return --app Vapor
 sleep 0.6
 
 SNAP_DISPATCHED="$(ad snapshot --app Vapor -i --compact)"
