@@ -1,0 +1,294 @@
+import AppKit
+import SwiftUI
+import VaporMacCore
+import VaporUI
+
+/// The accounts in the pool with their usage, the per-account menu and Add account.
+/// Shown in Settings in the main window and, folded to one line, in the menu bar panel.
+struct AccountsSection: View {
+    @Bindable var store: PoolStore
+    let overlayCoordinator: VaporOverlayCoordinator
+    @State private var pendingForceRemove: (id: String, activeSessions: UInt32)?
+
+    var body: some View {
+        let accounts = store.state.filteredAccounts
+        let readyCount = accounts.filter { $0.readiness.isReady }.count
+
+        VStack(alignment: .leading, spacing: 0) {
+            VaporSectionHeader("Accounts") {
+                if !accounts.isEmpty {
+                    HStack(spacing: 5) {
+                        Text("\(readyCount) ready")
+                            .font(VaporFont.regular(10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(VaporTheme.inkSubtle)
+
+                        if let freshness = UsageFreshnessFormatter.formatFreshness(
+                            accounts: accounts,
+                            lastSnapshotAtSecs: store.state.lastSnapshotAtSecs,
+                            nowSecs: store.nowSecs,
+                            isSyncing: store.isSyncingUsage
+                        ) {
+                            Text("·")
+                                .font(VaporFont.regular(10.5))
+                                .foregroundStyle(VaporTheme.inkSubtle)
+
+                            Button {
+                                Task { await store.syncUsage(userInitiated: true) }
+                            } label: {
+                                Text(freshness)
+                                    .font(VaporFont.regular(10.5))
+                                    .monospacedDigit()
+                                    .foregroundStyle(
+                                        store.isSyncingUsage ? VaporTheme.inkMuted : VaporTheme.inkSubtle
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(store.isSyncingUsage)
+                            .help("Usage syncs automatically · Click to sync now")
+                            .accessibilityIdentifier("vapor.accounts.freshness")
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, VaporTheme.horizontalMargin)
+
+            if accounts.isEmpty {
+                emptyPoolView
+                    .padding(.horizontal, VaporTheme.horizontalMargin)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(accounts, id: \.hostIdentity) { account in
+                        accountRow(account)
+                    }
+                    InlineAddAccountSection(store: store, isExpanded: $store.isInlineAddExpanded)
+                }
+                .padding(.horizontal, VaporTheme.horizontalMargin)
+            }
+        }
+    }
+
+    private func accountRow(_ account: AccountRecord) -> some View {
+        let hasUsage = account.usage?.fiveHour != nil || account.usage?.weekly != nil
+        let cleanTitle = AccountDisplayFormatter.cleanLabel(account.label)
+        let isSystemSource = AccountDisplayFormatter.isSystemLogin(account.label)
+
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .center, spacing: 7) {
+                VaporProviderIcon(
+                    provider: account.provider,
+                    size: 12.5,
+                    tint: VaporTheme.providerColor(account.provider)
+                )
+                .frame(width: 14, alignment: .center)
+
+                HStack(spacing: 6) {
+                    Text(cleanTitle)
+                        .font(VaporFont.regular(12))
+                        .foregroundStyle(VaporTheme.ink)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    readinessLabel(account.readiness, showsText: !hasUsage)
+
+                    if account.activeSessions > 0 {
+                        Text("\(account.activeSessions) active")
+                            .font(VaporFont.regular(10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(VaporTheme.inkSubtle)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(account.label)
+
+                if account.usage?.earnedResetAvailable == true {
+                    Button("Claim Reset") {
+                        Task { await store.claimReset(accountId: account.id, hostId: account.hostId ?? account.pinnedHost) }
+                    }
+                    .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
+                    .disabled(store.isBusy)
+                } else if let usage = account.usage, hasUsage {
+                    HStack(spacing: 9) {
+                        if let fiveHour = usage.fiveHour {
+                            VaporMiniMeter(title: "5h", window: fiveHour, nowSecs: store.nowSecs)
+                        }
+                        if let weekly = usage.weekly {
+                            VaporMiniMeter(title: "7d", window: weekly, nowSecs: store.nowSecs)
+                        }
+                    }
+                    .fixedSize()
+                } else {
+                    Button(store.isSyncingUsage ? "Syncing…" : "Sync usage") {
+                        Task { await store.syncUsage(userInitiated: true, hostId: account.hostId ?? account.pinnedHost) }
+                    }
+                    .buttonStyle(.plain)
+                    .font(VaporFont.regular(10.5))
+                    .foregroundStyle(VaporTheme.inkMuted)
+                    .disabled(store.isSyncingUsage)
+                }
+
+                VaporMenuTrigger(
+                    id: "account.\(account.hostIdentity)",
+                    coordinator: overlayCoordinator,
+                    minWidth: 184,
+                    maxWidth: 280,
+                    alignment: .trailing,
+                    accessibilityId: "vapor.account.menu.\(account.hostIdentity)",
+                    items: {
+                        var menuItems: [VaporMenuItem] = []
+                        if account.provider == .claude && store.localClaudeResetPath != nil,
+                           store.canManageLocalAccount(hostId: account.hostId ?? account.pinnedHost) {
+                            menuItems.append(
+                                VaporMenuItem(
+                                    id: "signin-reset.\(account.id)",
+                                    title: "Connect Reset Browser",
+                                    glyph: .key,
+                                    action: { store.launchClaudeResetLogin(accountId: account.id, hostId: account.hostId ?? account.pinnedHost) }
+                                )
+                            )
+                        }
+                        let pauseItem: VaporMenuItem = account.readiness.isHeld
+                            ? VaporMenuItem(
+                                id: "unhold.\(account.id)",
+                                title: "Resume Routing",
+                                glyph: .play,
+                                action: { Task { await store.unholdAccount(id: account.id, hostId: account.hostId ?? account.pinnedHost) } }
+                            )
+                            : VaporMenuItem(
+                                id: "hold.\(account.id)",
+                                title: "Pause Routing",
+                                glyph: .pause,
+                                action: { Task { await store.holdAccount(id: account.id, hostId: account.hostId ?? account.pinnedHost) } }
+                            )
+                        let removeItem = VaporMenuItem(
+                            id: "remove.\(account.id)",
+                            title: "Remove Account",
+                            subtitle: isSystemSource ? "CLI" : nil,
+                            glyph: .trash,
+                            isDestructive: true,
+                            isDividerBefore: true,
+                            action: {
+                                Task {
+                                    if let active = await store.removeAccount(id: account.id, force: false, hostId: account.hostId) {
+                                        pendingForceRemove = (account.hostIdentity, active)
+                                    }
+                                }
+                            }
+                        )
+                        menuItems.append(pauseItem)
+                        menuItems.append(removeItem)
+                        return menuItems
+                    }
+                ) { isOpen, isHovered in
+                    VaporGlyphIcon(glyph: .ellipsis, size: 14.5)
+                        .foregroundStyle(isOpen || isHovered ? VaporTheme.ink : VaporTheme.inkMuted)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                .fill(isOpen ? VaporTheme.tabActiveBg : (isHovered ? VaporTheme.rowHover : Color.clear))
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                }
+                .fixedSize()
+            }
+
+            if let pending = pendingForceRemove, pending.id == account.hostIdentity {
+                HStack(spacing: 8) {
+                    Text("\(pending.activeSessions) active lease\(pending.activeSessions == 1 ? "" : "s"). Force remove?")
+                        .font(VaporFont.regular(11))
+                        .foregroundStyle(VaporTheme.err)
+                    Spacer()
+                    Button("Cancel") {
+                        pendingForceRemove = nil
+                    }
+                    .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                    Button("Force Remove") {
+                        pendingForceRemove = nil
+                        Task { _ = await store.removeAccount(id: account.id, force: true, hostId: account.hostId) }
+                    }
+                    .buttonStyle(VaporActionButtonStyle(variant: .destructive, compact: true))
+                }
+                .padding(.leading, 21)
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(.vertical, 3)
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+        .accessibilityIdentifier("vapor.account.row.\(account.id)")
+    }
+
+    /// Status dot, plus a word when the row has no usage meters to say the same thing.
+    private func readinessLabel(_ readiness: AccountReadiness, showsText: Bool = true) -> some View {
+        let color: Color = switch readiness {
+        case .ready: VaporTheme.ok
+        case .limited: VaporTheme.warn
+        case .held: VaporTheme.inkSubtle
+        case .signedOut: VaporTheme.err
+        case .unknown: VaporTheme.inkSubtle
+        }
+
+        let labelText: String? = {
+            switch readiness {
+            case .ready:
+                return nil
+            case .limited(let resetsAtSecs, _):
+                if let resetsAtSecs {
+                    return DurationFormatter.formatResetCountdown(resetsAtSecs: resetsAtSecs, nowSecs: store.nowSecs)
+                }
+                return "limited"
+            case .held:
+                return "paused"
+            case .signedOut:
+                return "signed out"
+            case .unknown:
+                return nil
+            }
+        }()
+
+        return HStack(spacing: 4) {
+            Circle()
+                .fill(color)
+                .frame(width: 5, height: 5)
+            if let labelText, showsText || readiness.isHeld || readiness == .signedOut {
+                Text(labelText)
+                    .font(VaporFont.regular(10.5))
+                    .monospacedDigit()
+                    .foregroundStyle(color)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private var emptyPoolView: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !store.isInlineAddExpanded {
+                Text(store.connectionMode.isLocalLoopback
+                     ? "Sync existing CLI logins on this Mac or add a new isolated account."
+                     : "Add accounts on the Mac that owns them. Copy a setup command to run there.")
+                    .font(VaporFont.regular(12))
+                    .foregroundStyle(VaporTheme.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 8) {
+                    if store.connectionMode.isLocalLoopback {
+                        Button("Sync Local Logins") {
+                            Task { await store.importLocalAccounts() }
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
+                        .disabled(store.isBusy)
+                    }
+
+                    Button("Add Account") {
+                        store.isInlineAddExpanded = true
+                    }
+                    .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                }
+            } else {
+                InlineAddAccountSection(store: store, isExpanded: $store.isInlineAddExpanded)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+}
