@@ -480,18 +480,40 @@ def make_vapord_handler(state: ScenarioState) -> type[BaseHTTPRequestHandler]:
                             self.send_json({"error": "account not found"}, status=404)
                             return
                         if action == "claim-reset":
-                            acct["readiness"] = "ready"
-                            if acct.get("usage"):
-                                acct["usage"]["earned_reset_available"] = False
-                            updated = dict(acct)
-                            resp = {
-                                "account_id": acct_id,
-                                "provider": acct["provider"],
-                                "status": "restored",
-                                "reason": "redeemed in scenario",
-                                "claim_url": None,
-                                "source": "scenario",
-                            }
+                            mode = os.environ.get("VAPOR_SCENARIO_CLAIM_RESET_MODE", "restored")
+                            if mode == "needs-signin":
+                                updated = None
+                                resp = {
+                                    "account_id": acct_id,
+                                    "provider": acct["provider"],
+                                    "status": "not_claimed",
+                                    "reason": "Claude session requires sign-in",
+                                    "claim_url": "https://claude.ai/settings/usage",
+                                    "source": "scenario",
+                                }
+                            elif mode == "missing-handler":
+                                updated = None
+                                resp = {
+                                    "account_id": acct_id,
+                                    "provider": acct["provider"],
+                                    "status": "unavailable",
+                                    "reason": f"no claim_reset handler configured for provider '{acct['provider']}'",
+                                    "claim_url": None,
+                                    "source": "scenario",
+                                }
+                            else:
+                                acct["readiness"] = "ready"
+                                if acct.get("usage"):
+                                    acct["usage"]["earned_reset_available"] = False
+                                updated = dict(acct)
+                                resp = {
+                                    "account_id": acct_id,
+                                    "provider": acct["provider"],
+                                    "status": "restored",
+                                    "reason": "redeemed in scenario",
+                                    "claim_url": None,
+                                    "source": "scenario",
+                                }
                         elif action == "hold":
                             reason = body.get("reason") or "held by operator"
                             acct["readiness"] = {"held": {"reason": reason}}
@@ -504,14 +526,33 @@ def make_vapord_handler(state: ScenarioState) -> type[BaseHTTPRequestHandler]:
                         else:
                             self.send_json({"error": "unknown action"}, status=404)
                             return
-                    state.broadcast({"type": "account_updated", **updated})
+                    if updated is not None:
+                        state.broadcast({"type": "account_updated", **updated})
                     self.send_json(resp)
                     return
 
             self.send_json({"error": "not found"}, status=404)
 
         def do_DELETE(self) -> None:
-            path = urllib.parse.urlsplit(self.path).path
+            parsed = urllib.parse.urlsplit(self.path)
+            path = parsed.path
+            if path.startswith("/v1/accounts/"):
+                acct_id = urllib.parse.unquote(path[len("/v1/accounts/") :])
+                qs = urllib.parse.parse_qs(parsed.query)
+                force = qs.get("force", ["false"])[0].lower() == "true"
+                with state.lock:
+                    acct = next((a for a in state.accounts if a["id"] == acct_id), None)
+                    if acct is None:
+                        self.send_json({"error": "account not found"}, status=404)
+                        return
+                    active = int(acct.get("active_sessions", 0))
+                    if active > 0 and not force:
+                        self.send_json({"error": "account has active sessions", "active_sessions": active}, status=409)
+                        return
+                    state.accounts = [a for a in state.accounts if a["id"] != acct_id]
+                state.broadcast({"type": "account_removed", "account_id": acct_id})
+                self.send_json({"ok": True, "removed": acct_id})
+                return
             if path.startswith("/v1/tasks/"):
                 task_id = urllib.parse.unquote(path[len("/v1/tasks/") :])
                 with state.lock:

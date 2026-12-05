@@ -76,12 +76,12 @@ private struct TaskRowView: View {
                 Task { await store.focusTask(task) }
             } label: {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .center, spacing: 10) {
-                        VaporProviderBadge(provider: task.provider)
+                    HStack(alignment: .center, spacing: 8) {
+                        VaporProviderBadge(provider: task.provider, compact: true)
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(task.title)
-                                .font(VaporFont.bold(13.5))
+                                .font(VaporFont.regular(12))
                                 .foregroundStyle(VaporTheme.ink)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
@@ -162,13 +162,13 @@ private struct TaskRowView: View {
                 VaporMenuItem(
                     id: "focus.\(task.id)",
                     title: "Focus in Rex",
-                    icon: "arrow.up.forward.square",
+                    glyph: .external,
                     action: { Task { await store.focusTask(task) } }
                 ),
                 VaporMenuItem(
                     id: "dismiss.\(task.id)",
                     title: "Dismiss",
-                    icon: "xmark",
+                    glyph: .close,
                     isDestructive: true,
                     isDividerBefore: true,
                     action: { Task { await store.dismissTask(id: task.id) } }

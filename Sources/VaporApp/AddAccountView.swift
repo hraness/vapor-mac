@@ -41,9 +41,10 @@ struct AddAccountView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
-                            Text("Provider")
-                                .font(VaporFont.bold(12))
-                                .foregroundStyle(VaporTheme.inkMuted)
+                            Text("PROVIDER")
+                                .font(VaporFont.regular(10))
+                                .tracking(0.8)
+                                .foregroundStyle(VaporTheme.inkSubtle)
                             Spacer()
                             VaporMiniSegmented(
                                 selection: $provider,
@@ -55,9 +56,10 @@ struct AddAccountView: View {
                         }
 
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Account Label")
-                                .font(VaporFont.bold(12))
-                                .foregroundStyle(VaporTheme.inkMuted)
+                            Text("ACCOUNT LABEL")
+                                .font(VaporFont.regular(10))
+                                .tracking(0.8)
+                                .foregroundStyle(VaporTheme.inkSubtle)
 
                             TextField("work or personal@example.com", text: $label)
                                 .textFieldStyle(.plain)
@@ -84,9 +86,10 @@ struct AddAccountView: View {
                         VaporHairline()
 
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Isolated Profile")
-                                .font(VaporFont.bold(12))
-                                .foregroundStyle(VaporTheme.inkMuted)
+                            Text("ISOLATED PROFILE")
+                                .font(VaporFont.regular(10))
+                                .tracking(0.8)
+                                .foregroundStyle(VaporTheme.inkSubtle)
 
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 8) {
@@ -201,14 +204,14 @@ struct AddAccountView: View {
                 Button {
                     store.page = .pool
                 } label: {
-                    Image(systemName: "chevron.left")
+                    VaporGlyphIcon(glyph: .chevronLeft, size: 13)
                 }
                 .buttonStyle(VaporToolButtonStyle())
                 .help("Back")
                 .accessibilityIdentifier("vapor.addAccount.back")
 
                 Text("Add Account")
-                    .font(VaporFont.bold(13.5))
+                    .font(VaporFont.regular(12.5))
                     .foregroundStyle(VaporTheme.ink)
 
                 Spacer()

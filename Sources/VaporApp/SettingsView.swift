@@ -42,9 +42,10 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     // Daemon Endpoint
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Daemon Endpoint")
-                            .font(VaporFont.bold(12))
-                            .foregroundStyle(VaporTheme.inkMuted)
+                        Text("DAEMON ENDPOINT")
+                            .font(VaporFont.regular(10))
+                            .tracking(0.8)
+                            .foregroundStyle(VaporTheme.inkSubtle)
 
                         TextField("http://127.0.0.1:7845", text: $urlDraft)
                             .textFieldStyle(.plain)
@@ -83,9 +84,10 @@ struct SettingsView: View {
 
                     // Preferences
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Preferences")
-                            .font(VaporFont.bold(12))
-                            .foregroundStyle(VaporTheme.inkMuted)
+                        Text("PREFERENCES")
+                            .font(VaporFont.regular(10))
+                            .tracking(0.8)
+                            .foregroundStyle(VaporTheme.inkSubtle)
 
                         Toggle(isOn: $launchAtLogin) {
                             Text("Launch at Login")
@@ -120,9 +122,10 @@ struct SettingsView: View {
 
                     // Tools & Diagnostics
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Tools & Diagnostics")
-                            .font(VaporFont.bold(12))
-                            .foregroundStyle(VaporTheme.inkMuted)
+                        Text("TOOLS & DIAGNOSTICS")
+                            .font(VaporFont.regular(10))
+                            .tracking(0.8)
+                            .foregroundStyle(VaporTheme.inkSubtle)
 
                         HStack(spacing: 8) {
                             let isConnected: Bool = {
@@ -208,14 +211,14 @@ struct SettingsView: View {
                 Button {
                     store.page = .pool
                 } label: {
-                    Image(systemName: "chevron.left")
+                    VaporGlyphIcon(glyph: .chevronLeft, size: 13)
                 }
                 .buttonStyle(VaporToolButtonStyle())
                 .help("Back")
                 .accessibilityIdentifier("vapor.settings.back")
 
                 Text("Settings")
-                    .font(VaporFont.bold(13.5))
+                    .font(VaporFont.regular(12.5))
                     .foregroundStyle(VaporTheme.ink)
 
                 Spacer()

@@ -10,7 +10,7 @@ struct VaporMenuItem: Identifiable {
     let title: String
     var subtitle: String? = nil
     var dotColor: Color? = nil
-    var icon: String? = nil
+    var glyph: VaporGlyph? = nil
     var isSelected: Bool = false
     var isDestructive: Bool = false
     var isDividerBefore: Bool = false
@@ -314,7 +314,7 @@ private struct VaporContextMenuModifier: ViewModifier {
 struct VaporMenuOverlayHost: View {
     let coordinator: VaporOverlayCoordinator
 
-    private static let rowHeight: CGFloat = 28
+    private static let rowHeight: CGFloat = 26
     private static let dividerHeight: CGFloat = 9
     private static let verticalPadding: CGFloat = 4
     private static let maxMenuHeight: CGFloat = 236
@@ -489,28 +489,27 @@ private struct VaporMenuRow: View {
                 if let dotColor = item.dotColor {
                     Circle()
                         .fill(dotColor)
-                        .frame(width: 6, height: 6)
-                } else if let icon = item.icon {
-                    Image(systemName: icon)
-                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 5.5, height: 5.5)
+                } else if let glyph = item.glyph {
+                    VaporGlyphIcon(glyph: glyph, size: 12)
                         .foregroundStyle(iconColor)
-                        .frame(width: 12, alignment: .center)
+                        .frame(width: 13, alignment: .center)
                 }
 
                 Text(item.title)
-                    .font(item.isSelected ? VaporFont.bold(12) : VaporFont.regular(12))
+                    .font(VaporFont.regular(11.5))
                     .foregroundStyle(titleColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
                 if let subtitle = item.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(VaporFont.regular(10.5))
+                        .font(VaporFont.regular(10))
                         .foregroundStyle(VaporTheme.ok)
-                        .padding(.horizontal, 5)
+                        .padding(.horizontal, 4.5)
                         .padding(.vertical, 1)
                         .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                                 .fill(VaporTheme.ok.opacity(0.14))
                         )
                 }
@@ -518,13 +517,12 @@ private struct VaporMenuRow: View {
                 Spacer(minLength: 6)
 
                 if item.isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 10, weight: .bold))
+                    VaporGlyphIcon(glyph: .check, size: 11.5)
                         .foregroundStyle(VaporTheme.ink)
                 }
             }
             .padding(.horizontal, 8)
-            .frame(height: 28)
+            .frame(height: 26)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)

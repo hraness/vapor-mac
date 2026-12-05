@@ -7,8 +7,8 @@ final class WireContractTests: XCTestCase {
     private let encoder = JSONEncoder()
 
     func testVaporMacVersionConstants() {
-        XCTAssertEqual(VaporMacVersion.current, "0.6.4")
-        XCTAssertEqual(VaporMacVersion.buildNumber, "12")
+        XCTAssertEqual(VaporMacVersion.current, "0.7.0")
+        XCTAssertEqual(VaporMacVersion.buildNumber, "13")
         XCTAssertEqual(
             VaporMacVersion.sparklePublicKey,
             "q3Sn8WkrC5wZWxnaTYiCt/EMw2ioJXjHJ+vm21jgf2Q="
