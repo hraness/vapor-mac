@@ -88,6 +88,36 @@ enum SnapshotRenderer {
                 store.state.connection = .disconnected
                 return AnyView(makeRoot(store: store))
             }),
+            ("08-home-busy-multiline.png", {
+                let sample = sampleActiveTasks(nowSecs: baseNow)
+                let tasks = (0..<8).map { index in
+                    let task = sample[index % sample.count]
+                    return TaskRecord(
+                        id: "busy-\(index)",
+                        prompt: task.prompt,
+                        title: "\(task.title)-\(index)",
+                        provider: task.provider,
+                        cwd: task.cwd,
+                        project: task.project,
+                        rexSession: task.rexSession,
+                        rexWindow: task.rexWindow,
+                        rexBlock: task.rexBlock,
+                        state: task.state,
+                        headline: task.headline,
+                        createdAtSecs: task.createdAtSecs,
+                        updatedAtSecs: task.updatedAtSecs
+                    )
+                }
+                let store = makeStore(
+                    nowSecs: baseNow,
+                    page: .pool,
+                    tab: .home,
+                    tasks: tasks,
+                    dispatchPrompt: "Inspect the router\nCheck the recovery path\nSummarize the findings",
+                    selectedProject: "0thernet-oh-pin-20261119"
+                )
+                return AnyView(makeRoot(store: store))
+            }),
         ]
 
         var writtenPaths: [String] = []

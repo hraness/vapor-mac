@@ -3,10 +3,11 @@
   "journeys": {
     "home-accounts-and-tasks": {
       "title": "See quotas alongside dispatched work on Home",
-      "start": "macOS 14+, Swift 6, and the mac-native host-run lane. Uses the real SwiftUI views with synthetic state; it never opens an on-screen window or connects to live daemons.",
+      "start": "macOS 14+, Swift 6, and the mac-native host-run lane. Uses real SwiftUI views with synthetic state. The mac-ui scenario harness separately clicks View work, verifies a visible task row, and returns to account usage with Home.",
       "steps": [
         {"action": "Open Home with no tasks and a long selected project name.", "expect": "The project pill truncates, toolbar actions keep their positions, and accounts with quota bars appear first.", "image": "01-home-accounts-first.png"},
-        {"action": "Show a blocked task and a working task in the same Home view.", "expect": "Blocked and Working groups precede accounts; the composer and bottom navigation remain visible.", "image": "02-home-with-active-tasks.png"},
+        {"action": "Show a blocked task and a working task in the same Home view.", "expect": "A compact blocked/working summary offers View work; account quota bars remain above detailed tasks, with the composer and bottom navigation visible.", "image": "02-home-with-active-tasks.png"},
+        {"action": "Show eight active tasks, a long project name and a three-line prompt.", "expect": "The compact summary reports four blocked and four working tasks while all three accounts and their quota bars remain visible in the initial viewport.", "image": "08-home-busy-multiline.png"},
         {"action": "Finish all tasks and return to Home.", "expect": "Accounts appear first again. Completed history remains below accounts and browser status, without pushing quotas down the initial viewport.", "image": "06-home-completed-tasks.png"}
       ],
       "run": ["bash", "scripts/replay-home.sh"],

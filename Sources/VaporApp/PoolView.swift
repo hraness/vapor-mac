@@ -8,6 +8,7 @@ struct PoolView: View {
     @State private var pendingForceRemove: (id: String, activeSessions: UInt32)?
     @State private var copiedInstall = false
     @State private var copiedBrowserInstall = false
+    @State private var homeScrollReset = 0
 
     private static let installCommand = "curl -fsSL https://raw.githubusercontent.com/hraness/vapor/main/scripts/install.sh | sh"
 
@@ -325,6 +326,9 @@ struct PoolView: View {
 
         return Button {
             store.selectedTab = tab
+            if tab == .home {
+                homeScrollReset += 1
+            }
         } label: {
             HStack(spacing: 5) {
                 Text(title)
@@ -390,63 +394,101 @@ struct PoolView: View {
         }
     }
 
-    // MARK: - Unified Home View (Active Tasks if any -> Accounts & Usage -> Vapor Browser)
+    // MARK: - Unified Home View (Work Summary -> Accounts & Usage -> Task Details -> Browser)
 
     private var homeContent: some View {
         let accounts = store.state.accounts
         let readyCount = accounts.filter { $0.readiness.isReady }.count
         let lastAccountId = accounts.last?.id
+        let blockedCount = store.state.tasks.filter { $0.state == .waiting || $0.state == .failed }.count
+        let workingCount = store.state.tasks.filter { $0.state == .working || $0.state == .launching }.count
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if store.state.tasks.contains(where: {
-                    $0.state == .waiting || $0.state == .failed || $0.state == .working || $0.state == .launching
-                }) {
-                    TasksView(store: store, completedOnly: false)
+        return ScrollViewReader { scrollProxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if blockedCount + workingCount > 0 {
+                        Button {
+                            withAnimation {
+                                scrollProxy.scrollTo("home-active-work", anchor: .top)
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if blockedCount > 0 {
+                                    Text("\(blockedCount) blocked")
+                                        .foregroundStyle(VaporTheme.err)
+                                }
+                                if blockedCount > 0 && workingCount > 0 {
+                                    Text("·")
+                                }
+                                if workingCount > 0 {
+                                    Text("\(workingCount) working")
+                                }
+                                Spacer(minLength: 8)
+                                Text("View work")
+                                Image(systemName: "arrow.down")
+                            }
+                            .font(VaporFont.regular(12))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                            .padding(.vertical, 9)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("vapor.home.viewWork")
+                        .padding(.horizontal, VaporTheme.horizontalMargin)
+                    }
+
+                    VaporSectionHeader("Accounts") {
+                        if !accounts.isEmpty {
+                            Text("\(readyCount) ready")
+                                .font(VaporFont.regular(12))
+                                .monospacedDigit()
+                                .foregroundStyle(VaporTheme.inkMuted)
+                        }
+                    }
+                    .padding(.horizontal, VaporTheme.horizontalMargin)
+
+                    if accounts.isEmpty {
+                        emptyPoolView
+                            .padding(.horizontal, VaporTheme.horizontalMargin)
+                    } else {
+                        VStack(spacing: 0) {
+                            ForEach(accounts) { account in
+                                accountRow(account)
+                                if account.id != lastAccountId {
+                                    VaporHairline(subtle: true)
+                                        .padding(.leading, 38)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, VaporTheme.horizontalMargin)
+                    }
+
+                    if blockedCount + workingCount > 0 {
+                        VaporHairline()
+                            .padding(.horizontal, VaporTheme.horizontalMargin)
+                            .padding(.top, 8)
+                        TasksView(store: store, completedOnly: false)
+                            .id("home-active-work")
+                    }
 
                     VaporHairline()
                         .padding(.horizontal, VaporTheme.horizontalMargin)
                         .padding(.top, 8)
+
+                    browserSection
+                    TasksView(store: store, completedOnly: true)
                 }
-
-                // Accounts & Usage — ALWAYS front and center
-                VaporSectionHeader("Accounts") {
-                    if !accounts.isEmpty {
-                        Text("\(readyCount) ready")
-                            .font(VaporFont.regular(12))
-                            .monospacedDigit()
-                            .foregroundStyle(VaporTheme.inkMuted)
-                    }
-                }
-                .padding(.horizontal, VaporTheme.horizontalMargin)
-
-                if accounts.isEmpty {
-                    emptyPoolView
-                        .padding(.horizontal, VaporTheme.horizontalMargin)
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(accounts) { account in
-                            accountRow(account)
-                            if account.id != lastAccountId {
-                                VaporHairline(subtle: true)
-                                    .padding(.leading, 38)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, VaporTheme.horizontalMargin)
-                }
-
-                VaporHairline()
-                    .padding(.horizontal, VaporTheme.horizontalMargin)
-                    .padding(.top, 8)
-
-                browserSection
-
-                TasksView(store: store, completedOnly: true)
+                .padding(.top, 2)
+                .padding(.bottom, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .id("home-top")
             }
-            .padding(.top, 2)
-            .padding(.bottom, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: homeScrollReset) { _, _ in
+                withAnimation {
+                    scrollProxy.scrollTo("home-top", anchor: .top)
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }

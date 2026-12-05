@@ -4,7 +4,7 @@ All notable changes to Vapor for macOS will be documented in this file.
 
 ## 0.6.0
 
-- **Unified `Home` View — Accounts & Usage Front and Center** — Collapsed `Tasks` and `Pool` into a single `Home` tab (`Home | Activity`). Blocked and working tasks render first only when present; completed history follows accounts and browser status so finished tasks never bury quota bars. Removed the empty alphabetical project folder dump and added `Probe` links when usage is unavailable.
+- **Unified `Home` View — Accounts & Usage Front and Center** — Collapsed `Tasks` and `Pool` into a single `Home` tab (`Home | Activity`). Account quotas remain first, even with many active tasks and a multiline prompt. A compact blocked/working summary jumps to detailed tasks below accounts; completed history follows browser status. Removed the empty alphabetical project folder dump and added `Probe` links when usage is unavailable.
 - **Strict `14pt` Geometric Symmetry & Truncated Project Pill** — Pinned `RootPopoverView` to `420×540pt` with `.clipped()`, enforced equal `14pt` horizontal margins across every screen and section, and capped the `[Project ▾]` menu pill at `148pt` with tail truncation so long repository names never widen the control row or shift the right-side toolbar icons.
 
 ## 0.5.0
