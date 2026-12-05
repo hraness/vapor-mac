@@ -1,5 +1,12 @@
 # Vapor for macOS (`vapor-mac`) — Agent Instructions
 
+## Native macOS UI & Performance Standard
+
+- **Always use custom Rex-native UI components**: Never use stock macOS `Menu`, `NSMenu`, `NSPopover`, `Picker`, `NSPopUpButton`, `.contextMenu`, or stock Aqua toggles/buttons/chrome in Vapor menu bar or Mac app surfaces. Use `VaporMenuTrigger` + `VaporOverlayCoordinator` (with full `Esc` / `↑` / `↓` / `Return` keyboard navigation and auto-flipping root overlay positioning), `VaporMiniSegmented`, `VaporToggleStyle`, and `VaporActionButtonStyle`.
+- **GPU-composited 120Hz smooth scrolling**: Never use raw SwiftUI `ScrollView` for main content lists or subpages. Use `VaporSmoothScrollView` (layer-backed `NSScrollView` + `VaporGPUClipView` with `layerContentsRedrawPolicy = .onSetNeedsDisplay` and custom matte `VaporOverlayScroller`) so scrolling feels buttery smooth and instantaneous like Zed.
+- **Always release & auto-update**: After merging user-facing changes to `main`, bump `VaporMacVersion.current` + `buildNumber` in `Sources/VaporMacCore/Models.swift`, push the matching `vX.Y.Z` tag so GitHub Actions publishes the signed Sparkle release, AND immediately bundle (`scripts/bundle-app.sh`), install to `/Applications/Vapor.app`, and relaunch `Vapor.app` locally for an instant dev loop.
+- **Bundled browser compatibility**: Package a separately admitted, signed and verified stable VaporBrowser 0.3.1 or newer. Pass the exact artifact with `--browser-app PATH`; default discovered helpers and explicit paths both pass `scripts/verify-browser-helper.py` before the existing output is replaced. This compatibility guard retains the existing signing/verification path and does not replace artifact provenance or live qualification. `scripts/verify-repo.sh` includes bounded guard regressions.
+
 ## Architecture & Linux-First CI
 
 - **`VaporMacCore`** (`Sources/VaporMacCore/`) is 100% Foundation-only and Linux-compatible. All wire models, reducers, formatters, discovery helpers, and `FlightRecorder` live here and are tested on Linux CI (`swift test --filter VaporMacCoreTests`) alongside `budgets.json` latency/duration gates.

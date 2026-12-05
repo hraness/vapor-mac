@@ -39,7 +39,7 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             subpageHeader
 
-            ScrollView {
+            VaporSmoothScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     // Vapor Cloud Relay (`vapor.town`)
                     cloudRelaySection

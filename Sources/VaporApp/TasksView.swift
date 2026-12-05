@@ -5,6 +5,7 @@ import VaporUI
 /// Attention-needed work precedes accounts; completed history follows them.
 struct TasksView: View {
     let store: PoolStore
+    let overlayCoordinator: VaporOverlayCoordinator
     let completedOnly: Bool
 
     private var visibleTasks: [TaskRecord] {
@@ -37,7 +38,7 @@ struct TasksView: View {
                         .padding(.horizontal, VaporTheme.horizontalMargin)
                     VStack(spacing: 2) {
                         ForEach(blockedTasks) { task in
-                            TaskRowView(task: task, store: store, showHostBadge: showHostBadges)
+                            TaskRowView(task: task, store: store, showHostBadge: showHostBadges, overlayCoordinator: overlayCoordinator)
                         }
                     }
                     .padding(.horizontal, 6)
@@ -48,7 +49,7 @@ struct TasksView: View {
                         .padding(.horizontal, VaporTheme.horizontalMargin)
                     VStack(spacing: 2) {
                         ForEach(workingTasks) { task in
-                            TaskRowView(task: task, store: store, showHostBadge: showHostBadges)
+                            TaskRowView(task: task, store: store, showHostBadge: showHostBadges, overlayCoordinator: overlayCoordinator)
                         }
                     }
                     .padding(.horizontal, 6)
@@ -59,7 +60,7 @@ struct TasksView: View {
                         .padding(.horizontal, VaporTheme.horizontalMargin)
                     VStack(spacing: 2) {
                         ForEach(doneTasks) { task in
-                            TaskRowView(task: task, store: store, showHostBadge: showHostBadges)
+                            TaskRowView(task: task, store: store, showHostBadge: showHostBadges, overlayCoordinator: overlayCoordinator)
                         }
                     }
                     .padding(.horizontal, 6)
@@ -76,6 +77,7 @@ private struct TaskRowView: View {
     let task: TaskRecord
     let store: PoolStore
     let showHostBadge: Bool
+    let overlayCoordinator: VaporOverlayCoordinator
     @State private var isHovering = false
 
     var body: some View {
@@ -125,14 +127,23 @@ private struct TaskRowView: View {
         .onHover { hovering in
             isHovering = hovering
         }
-        .contextMenu {
-            Button("Focus in Rex") {
-                Task { await store.focusTask(task) }
-            }
-            Divider()
-            Button("Dismiss", role: .destructive) {
-                Task { await store.dismissTask(id: task.id) }
-            }
+        .vaporContextMenu(id: "task.\(task.id)", coordinator: overlayCoordinator) {
+            [
+                VaporMenuItem(
+                    id: "focus.\(task.id)",
+                    title: "Focus in Rex",
+                    icon: "arrow.up.forward.square",
+                    action: { Task { await store.focusTask(task) } }
+                ),
+                VaporMenuItem(
+                    id: "dismiss.\(task.id)",
+                    title: "Dismiss",
+                    icon: "xmark",
+                    isDestructive: true,
+                    isDividerBefore: true,
+                    action: { Task { await store.dismissTask(id: task.id) } }
+                ),
+            ]
         }
     }
 }

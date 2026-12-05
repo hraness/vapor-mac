@@ -619,4 +619,29 @@ final class PoolReducerAndHelpersTests: XCTestCase {
         XCTAssertTrue(state.recentActivity[1].id.hasSuffix("#1"))
         XCTAssertTrue(state.recentActivity[0].id.hasSuffix("#2"))
     }
+
+    func testBundledHelpersDiscoveryAndPluginManifest() {
+        let bundle = "/Applications/Vapor.app"
+        let browserPaths = LocalBrowserDiscovery.candidateBinaryPaths(homeDir: "/Users/test", bundlePath: bundle)
+        XCTAssertEqual(browserPaths.first, "/Applications/Vapor.app/Contents/Helpers/VaporBrowser.app/Contents/MacOS/vapor-browser")
+
+        let resetPaths = LocalPluginDiscovery.candidateClaudeResetPaths(homeDir: "/Users/test", bundlePath: bundle)
+        XCTAssertEqual(resetPaths.first, "/Applications/Vapor.app/Contents/Helpers/VaporClaudeReset.app/Contents/MacOS/vapor-plugin-claude-reset")
+
+        let found = LocalPluginDiscovery.findClaudeResetExecutable(
+            homeDir: "/Users/test",
+            bundlePath: bundle,
+            isExecutable: { $0 == "/Applications/Vapor.app/Contents/Helpers/VaporClaudeReset.app/Contents/MacOS/vapor-plugin-claude-reset" }
+        )
+        XCTAssertEqual(found, "/Applications/Vapor.app/Contents/Helpers/VaporClaudeReset.app/Contents/MacOS/vapor-plugin-claude-reset")
+
+        let manifest = LocalPluginDiscovery.renderClaudeResetManifest(executablePath: "/Applications/Vapor.app/Contents/Helpers/VaporClaudeReset.app/Contents/MacOS/vapor-plugin-claude-reset")
+        XCTAssertTrue(manifest.contains("capabilities = [\"claim_reset:claude\"]"))
+        XCTAssertTrue(manifest.contains("command = [\"/Applications/Vapor.app/Contents/Helpers/VaporClaudeReset.app/Contents/MacOS/vapor-plugin-claude-reset\"]"))
+
+        XCTAssertTrue(LocalPluginDiscovery.isMissingClaimResetHandler(status: "unavailable", reason: "no claim_reset handler configured for provider 'claude'"))
+        XCTAssertFalse(LocalPluginDiscovery.isMissingClaimResetHandler(status: "submitted", reason: nil))
+        XCTAssertTrue(LocalPluginDiscovery.needsClaudeResetSignIn(status: "not_claimed", reason: "Claude session requires sign-in"))
+        XCTAssertFalse(LocalPluginDiscovery.needsClaudeResetSignIn(status: "not_offered", reason: "No reset available"))
+    }
 }

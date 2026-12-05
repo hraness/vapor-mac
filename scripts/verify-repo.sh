@@ -47,3 +47,5 @@ if errors:
 
 print("verify-repo OK (workflows SHA-pinned with permissions; VaporMacCore pure; no personal paths).")
 PY
+
+python3 scripts/test-browser-helper.py

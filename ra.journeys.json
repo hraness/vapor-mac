@@ -109,7 +109,7 @@
         },
         {
           "action": "Close the last browser tab.",
-          "expect": "The empty-browser state keeps Open VaporBrowser available; using it creates and shows about:blank.",
+          "expect": "The empty-browser state keeps Open VaporBrowser available; using it creates and shows https://vapor.town.",
           "image": "13-browser-empty.png"
         },
         {

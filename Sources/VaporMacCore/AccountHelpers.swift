@@ -222,22 +222,30 @@ public enum LocalBrowserDiscovery {
     }
 
     /// Ordered fixed candidate executable paths for `vapor-browser`.
-    public static func candidateBinaryPaths(homeDir: String) -> [String] {
+    /// Prefers a helper bundled inside `Vapor.app/Contents/Helpers/VaporBrowser.app` when present.
+    public static func candidateBinaryPaths(homeDir: String, bundlePath: String? = nil) -> [String] {
         let normalizedHome = normalizeHome(homeDir)
-        return [
+        var paths: [String] = []
+        if let bundlePath, !bundlePath.isEmpty {
+            let normalizedBundle = normalizeHome(bundlePath)
+            paths.append("\(normalizedBundle)/Contents/Helpers/VaporBrowser.app/Contents/MacOS/vapor-browser")
+        }
+        paths.append(contentsOf: [
             "\(normalizedHome)/Applications/VaporBrowser.app/Contents/MacOS/vapor-browser",
             "/Applications/VaporBrowser.app/Contents/MacOS/vapor-browser",
             "\(normalizedHome)/.local/bin/vapor-browser",
             "/opt/homebrew/bin/vapor-browser",
-        ]
+        ])
+        return paths
     }
 
     /// Returns the first executable `vapor-browser` binary path, or `nil` if not installed.
     public static func findExecutable(
         homeDir: String,
+        bundlePath: String? = nil,
         isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
     ) -> String? {
-        candidateBinaryPaths(homeDir: homeDir).first(where: isExecutable)
+        candidateBinaryPaths(homeDir: homeDir, bundlePath: bundlePath).first(where: isExecutable)
     }
 
     /// Self-deleting zsh script launched in Terminal.app via `TerminalLauncher` to install Vapor Browser.
@@ -252,6 +260,79 @@ public enum LocalBrowserDiscovery {
 
     private static func normalizeHome(_ homeDir: String) -> String {
         homeDir.hasSuffix("/") ? String(homeDir.dropLast()) : homeDir
+    }
+}
+
+/// Fixed-path discovery and manifest provisioning for bundled/local Vapor plugins
+/// such as `vapor-plugin-claude-reset`.
+public enum LocalPluginDiscovery {
+    public static let claudeResetPluginName = "claude-reset"
+
+    /// Path to the `vapord` plugin manifest for `claude-reset`.
+    public static func claudeResetManifestPath(homeDir: String) -> String {
+        let normalizedHome = normalizePath(homeDir)
+        return "\(normalizedHome)/.config/vapor/plugins/\(claudeResetPluginName)/plugin.toml"
+    }
+
+    /// Ordered fixed candidate executable paths for `vapor-plugin-claude-reset`.
+    /// Prefers the helper bundled inside `Vapor.app/Contents/Helpers/VaporClaudeReset.app`.
+    public static func candidateClaudeResetPaths(homeDir: String, bundlePath: String? = nil) -> [String] {
+        let normalizedHome = normalizePath(homeDir)
+        var paths: [String] = []
+        if let bundlePath, !bundlePath.isEmpty {
+            let normalizedBundle = normalizePath(bundlePath)
+            paths.append("\(normalizedBundle)/Contents/Helpers/VaporClaudeReset.app/Contents/MacOS/vapor-plugin-claude-reset")
+        }
+        paths.append(contentsOf: [
+            "\(normalizedHome)/Applications/VaporClaudeReset.app/Contents/MacOS/vapor-plugin-claude-reset",
+            "/Applications/VaporClaudeReset.app/Contents/MacOS/vapor-plugin-claude-reset",
+            "\(normalizedHome)/.local/bin/vapor-plugin-claude-reset",
+            "/opt/homebrew/bin/vapor-plugin-claude-reset",
+        ])
+        return paths
+    }
+
+    /// Returns the first executable `vapor-plugin-claude-reset` binary path, or `nil` if unavailable.
+    public static func findClaudeResetExecutable(
+        homeDir: String,
+        bundlePath: String? = nil,
+        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    ) -> String? {
+        candidateClaudeResetPaths(homeDir: homeDir, bundlePath: bundlePath).first(where: isExecutable)
+    }
+
+    /// Renders a valid `plugin.toml` manifest wiring `claim_reset:claude` to `executablePath`.
+    public static func renderClaudeResetManifest(executablePath: String) -> String {
+        let escaped = executablePath
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return """
+        name = "claude-reset"
+        command = ["\(escaped)"]
+        mode = "hook"
+        events = ["reset_eligible"]
+        capabilities = ["claim_reset:claude"]
+        timeout_secs = 90
+        max_concurrency = 1
+        enabled = true
+        """ + "\n"
+    }
+
+    /// Returns true when `vapord` reported that no `claim_reset` plugin handler is loaded.
+    public static func isMissingClaimResetHandler(status: String, reason: String?) -> Bool {
+        guard status == "unavailable", let reason else { return false }
+        return reason.localizedCaseInsensitiveContains("no claim_reset handler")
+    }
+
+    /// Returns true when the `claude-reset` plugin needs an interactive `claude.ai` sign-in.
+    public static func needsClaudeResetSignIn(status: String, reason: String?) -> Bool {
+        guard status == "not_claimed", let reason else { return false }
+        let lower = reason.lowercased()
+        return lower.contains("sign-in") || lower.contains("sign in") || lower.contains("login")
+    }
+
+    private static func normalizePath(_ path: String) -> String {
+        path.hasSuffix("/") ? String(path.dropLast()) : path
     }
 }
 
