@@ -127,6 +127,20 @@ class AdmissionTests(unittest.TestCase):
                 ADMISSION.stage(pin, output, lambda *_: self.fail("must fail before network"))
             self.assertEqual((output / "preserved").read_text(), "existing artifact")
 
+    def test_release_wrapper_rejects_helper_overrides_before_parent_mutation(self):
+        wrapper = Path(__file__).with_name("release-bundle-app.sh")
+        for override in [["--skip-builtins"], ["--browser-app", "/fixture/unreviewed.app"]]:
+            with self.subTest(override=override), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "Vapor.app"
+                output.mkdir()
+                sentinel = output / "preserved"
+                sentinel.write_text("existing parent artifact")
+                result = subprocess.run(["bash", str(wrapper), "--out", str(output)] + override,
+                    capture_output=True, text=True, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("reviewed pin", result.stderr)
+                self.assertEqual(sentinel.read_text(), "existing parent artifact")
+
     def test_archive_traversal_and_escaping_links_fail_closed(self):
         for name, target in [("../outside", None), ("VaporBrowser.app/../../outside", None), ("VaporBrowser.app/link", "../../outside")]:
             with tempfile.TemporaryDirectory() as directory:

@@ -13,7 +13,7 @@ Options:
   --version <semver>             CFBundleShortVersionString (default: read from Models.swift)
   --build-number <number>        CFBundleVersion (default: read from Models.swift)
   --binary <path>                Pre-built Vapor executable path (default: swift build -c release)
-  --browser-app <app-path>       Optional stable VaporBrowser.app >= 0.3.1 to bundle in Contents/Helpers/
+  --browser-app <app-path>       Optional stable VaporBrowser.app >= 0.3.3 to bundle in Contents/Helpers/
   --claude-reset-app <app-path>  Optional VaporClaudeReset.app to bundle in Contents/Helpers/
   --skip-builtins                Do not bundle built-in helper apps
   -h, --help                     Show this help
