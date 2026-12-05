@@ -9,6 +9,11 @@ All notable changes to Vapor for macOS will be documented in this file.
 - Add APNs signing configuration, push registration and host-aware notification navigation. The iOS app includes the canonical icon and fonts; signed distribution and physical-device delivery require separate release qualification.
 - Pin the Apple client to a contract fixture produced by the actual Worker integration test, and cover auth races and native subprocess cancellation.
 
+## 0.6.1
+
+- **Keep Quotas Visible During Active Work** — Home shows account usage before detailed tasks, even with eight active tasks and a three-line prompt. A compact blocked/working summary offers **View work** to jump to task details; clicking **Home** returns to quota usage. Includes a busy-state Retina checkpoint and updated journeys.
+- **Repair Interactive Dogfood Checks** — Read qualified references from the native tool's snapshot JSON, find Dispatch after entering a prompt, and assert visible task navigation with fresh references.
+
 ## 0.6.0
 
 - **Unified `Home` View — Accounts & Usage Front and Center** — Collapsed `Tasks` and `Pool` into a single `Home` tab (`Home | Activity`). Blocked and working tasks render first only when present; completed history follows accounts and browser status so finished tasks never bury quota bars. Removed the empty alphabetical project folder dump and added `Probe` links when usage is unavailable.

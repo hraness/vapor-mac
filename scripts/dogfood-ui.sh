@@ -112,7 +112,7 @@ APP_PID=$!
 find_ref() {
   local snap="$1"
   local pattern="$2"
-  echo "$snap" | grep -E "$pattern" | head -n 1 | grep -oE '@e[0-9]+' | head -n 1 || true
+  printf '%s\n' "$snap" | python3 "$ROOT_DIR/scripts/dogfood-find-ref.py" "$pattern"
 }
 
 ad() {
@@ -139,29 +139,67 @@ ad screenshot --app Vapor "$OUT_DIR/01-tasks.png"
 
 echo "==> Dispatching test prompt..."
 INPUT_REF="$(find_ref "$SNAP" 'vapor\.dispatch\.input|Dispatch a task')"
-SEND_REF="$(find_ref "$SNAP" 'vapor\.dispatch\.send|Send')"
-if [[ -z "$INPUT_REF" || -z "$SEND_REF" ]]; then
-  echo "error: could not locate dispatch input ($INPUT_REF) or send button ($SEND_REF)" >&2
+if [[ -z "$INPUT_REF" ]]; then
+  echo "error: could not locate dispatch input" >&2
   exit 1
 fi
-ad set-value "$INPUT_REF" "Verify v0.3.1 dogfood dispatch"
+ad set-value "$INPUT_REF" "Verify Home dogfood dispatch"
 sleep 0.3
+SNAP_READY="$(ad snapshot --app Vapor -i --compact)"
+SEND_REF="$(find_ref "$SNAP_READY" 'vapor\.dispatch\.send')"
+if [[ -z "$SEND_REF" ]]; then
+  echo "error: dispatch action did not appear after entering the prompt" >&2
+  exit 1
+fi
 ad click "$SEND_REF"
 sleep 0.6
 
 SNAP_DISPATCHED="$(ad snapshot --app Vapor -i --compact)"
 echo "$SNAP_DISPATCHED" >"$OUT_DIR/02-dispatched.snapshot.txt"
-if ! echo "$SNAP_DISPATCHED" | grep -qi "dogfood"; then
-  echo "error: dispatched task not visible in Tasks snapshot" >&2
+VIEW_WORK_REF="$(find_ref "$SNAP_DISPATCHED" 'vapor\.home\.viewWork|View work')"
+if [[ -z "$VIEW_WORK_REF" ]]; then
+  echo "error: active work summary did not appear after dispatch" >&2
   exit 1
 fi
 ad screenshot --app Vapor "$OUT_DIR/02-dispatched.png"
+
+echo "==> Jumping from account usage to active work..."
+ad click "$VIEW_WORK_REF"
+sleep 0.4
+SNAP_WORK="$(ad snapshot --app Vapor -i --compact)"
+echo "$SNAP_WORK" >"$OUT_DIR/02-work.snapshot.txt"
+TASK_REF="$(find_ref "$SNAP_WORK" 'vapor\.task\.')"
+if [[ -z "$TASK_REF" ]] || ! echo "$SNAP_WORK" | grep -qi "dogfood"; then
+  echo "error: dispatched task missing after View work" >&2
+  exit 1
+fi
+ad is "$TASK_REF" --property visible | python3 -c '
+import json, sys
+response = json.load(sys.stdin)
+data = response.get("data", {})
+if (response.get("ok") is not True or response.get("command") != "is"
+        or data.get("property") != "visible" or data.get("result") is not True
+        or data.get("ref") != sys.argv[1]):
+    sys.exit("error: View work did not reveal a task row")
+' "$TASK_REF"
+ad screenshot --app Vapor "$OUT_DIR/02-work.png"
+HOME_REF="$(find_ref "$SNAP_WORK" 'vapor\.tab\.home|Home')"
+if [[ -z "$HOME_REF" ]]; then
+  echo "error: Home tab missing after View work" >&2
+  exit 1
+fi
+ad click "$HOME_REF"
+sleep 0.4
+ad screenshot --app Vapor "$OUT_DIR/02-return-home.png"
 
 echo "==> Closing 1 browser tab on Home..."
 SNAP_POOL="$(ad snapshot --app Vapor -i --compact)"
 echo "$SNAP_POOL" >"$OUT_DIR/03-home-browser.snapshot.txt"
 CLOSE_TAB_REF="$(find_ref "$SNAP_POOL" 'vapor\.browser\.closeTab\.|Close tab')"
 if [[ -n "$CLOSE_TAB_REF" ]]; then
+  ad scroll-to "$CLOSE_TAB_REF"
+  SNAP_POOL="$(ad snapshot --app Vapor -i --compact)"
+  CLOSE_TAB_REF="$(find_ref "$SNAP_POOL" 'vapor\.browser\.closeTab\.|Close tab')"
   ad click "$CLOSE_TAB_REF"
   sleep 0.5
 fi
