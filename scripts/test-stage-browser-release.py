@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path
 import plistlib
+import shutil
 import stat
 import subprocess
 import sys
@@ -18,6 +19,9 @@ sys.dont_write_bytecode = True
 SPEC = importlib.util.spec_from_file_location("admission", Path(__file__).with_name("stage-browser-release.py"))
 ADMISSION = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ADMISSION)
+EMBEDDED_SPEC = importlib.util.spec_from_file_location("embedded", Path(__file__).with_name("verify-embedded-browser.py"))
+EMBEDDED = importlib.util.module_from_spec(EMBEDDED_SPEC)
+EMBEDDED_SPEC.loader.exec_module(EMBEDDED)
 
 
 class AdmissionTests(unittest.TestCase):
@@ -140,6 +144,32 @@ class AdmissionTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("reviewed pin", result.stderr)
                 self.assertEqual(sentinel.read_text(), "existing parent artifact")
+
+    def test_embedded_verification_detects_resigning_and_link_or_mode_changes(self):
+        for mutation in ["binary", "signature", "link", "mode", "extra", None]:
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "source.app"
+                binary = source / "Contents/MacOS/vapor-browser"
+                binary.parent.mkdir(parents=True)
+                binary.write_bytes(b"admitted signed executable")
+                binary.chmod(0o755)
+                signature = source / "Contents/_CodeSignature/CodeResources"
+                signature.parent.mkdir()
+                signature.write_bytes(b"admitted signature data")
+                (source / "Current").symlink_to("Contents")
+                embedded = Path(directory) / "embedded.app"
+                shutil.copytree(source, embedded, symlinks=True)
+                if mutation == "binary": (embedded / "Contents/MacOS/vapor-browser").write_bytes(b"resigned bytes")
+                elif mutation == "signature": (embedded / "Contents/_CodeSignature/CodeResources").write_bytes(b"new signature")
+                elif mutation == "link":
+                    (embedded / "Current").unlink()
+                    (embedded / "Current").symlink_to("Contents/MacOS")
+                elif mutation == "mode": (embedded / "Contents/MacOS/vapor-browser").chmod(0o644)
+                elif mutation == "extra": (embedded / "unadmitted").write_text("extra file")
+                if mutation is None:
+                    EMBEDDED.verify(source, embedded)
+                else:
+                    with self.assertRaises(ValueError): EMBEDDED.verify(source, embedded)
 
     def test_archive_traversal_and_escaping_links_fail_closed(self):
         for name, target in [("../outside", None), ("VaporBrowser.app/../../outside", None), ("VaporBrowser.app/link", "../../outside")]:

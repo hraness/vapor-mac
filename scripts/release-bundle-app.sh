@@ -16,4 +16,4 @@ trap 'rm -rf "$STAGING"' EXIT
 python3 "$ROOT_DIR/scripts/stage-browser-release.py" \
   --pin "$ROOT_DIR/Resources/Builtins/browser-release.json" \
   --output "$STAGING/VaporBrowser.app"
-bash "$ROOT_DIR/scripts/bundle-app.sh" "$@" --browser-app "$STAGING/VaporBrowser.app"
+bash "$ROOT_DIR/scripts/bundle-app.sh" "$@" --browser-app "$STAGING/VaporBrowser.app" --preserve-browser-signature
