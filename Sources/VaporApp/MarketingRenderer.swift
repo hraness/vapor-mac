@@ -23,7 +23,7 @@ enum MarketingRenderer {
                     nowSecs: now,
                     accounts: pool(nowSecs: now),
                     tasks: activeTasks(nowSecs: now),
-                    dispatchPrompt: "fix the flaky sync test",
+                    dispatchPrompt: "add retries to the webhook sender",
                     selectedProject: "api"
                 )
                 return AnyView(SnapshotRenderer.makeRoot(store: store))
@@ -55,29 +55,36 @@ enum MarketingRenderer {
             }),
             // Per-account controls.
             ("account-menu.png", {
-                let store = makeStore(nowSecs: now, accounts: pool(nowSecs: now), tasks: [], browserTabs: [])
+                // The Codex account goes first so its Claim Reset stays in view above the open menu.
+                let all = pool(nowSecs: now)
+                let store = makeStore(
+                    nowSecs: now,
+                    accounts: [all[2], all[0], all[1], all[3]],
+                    tasks: [],
+                    browserTabs: []
+                )
                 let coordinator = VaporOverlayCoordinator()
                 coordinator.open(
-                    id: "account.claude:personal",
-                    anchorRect: CGRect(x: 358, y: 112, width: 26, height: 26),
+                    id: "account.claude:work",
+                    anchorRect: CGRect(x: 358, y: 168, width: 26, height: 26),
                     minWidth: 184,
                     maxWidth: 280,
                     alignment: .trailing,
                     items: [
                         VaporMenuItem(
-                            id: "signin-reset.claude:personal",
+                            id: "signin-reset.claude:work",
                             title: "Connect Reset Browser",
                             glyph: .key,
                             action: {}
                         ),
                         VaporMenuItem(
-                            id: "hold.claude:personal",
+                            id: "hold.claude:work",
                             title: "Pause Routing",
                             glyph: .pause,
                             action: {}
                         ),
                         VaporMenuItem(
-                            id: "remove.claude:personal",
+                            id: "remove.claude:work",
                             title: "Remove Account",
                             glyph: .trash,
                             isDestructive: true,
@@ -116,6 +123,8 @@ enum MarketingRenderer {
             // First run on a Mac that already has agent CLIs signed in.
             ("first-run.png", {
                 let store = makeStore(nowSecs: now, accounts: [], tasks: [], browserTabs: [])
+                // Nothing has opened the browser yet on a fresh install.
+                store.browserStatus = .stopped(binaryPath: store.localBrowserPath ?? "")
                 return AnyView(SnapshotRenderer.makeRoot(store: store))
             }),
         ]
