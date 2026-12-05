@@ -118,6 +118,34 @@ enum SnapshotRenderer {
                 )
                 return AnyView(makeRoot(store: store))
             }),
+            ("09-custom-provider-menu-open.png", {
+                let store = makeStore(
+                    nowSecs: baseNow,
+                    page: .pool,
+                    tab: .home,
+                    tasks: [],
+                    selectedProject: nil,
+                    browserTabs: []
+                )
+                let coordinator = VaporOverlayCoordinator()
+                coordinator.open(
+                    id: "dispatch.provider",
+                    anchorRect: CGRect(x: 96, y: 60, width: 88, height: 24),
+                    minWidth: 136,
+                    maxWidth: 176,
+                    alignment: .leading,
+                    items: [ProviderKind.claude, .codex].map { provider in
+                        VaporMenuItem(
+                            id: "provider.\(provider.rawValue)",
+                            title: provider.displayName,
+                            dotColor: VaporTheme.providerColor(provider),
+                            isSelected: store.selectedProvider == provider,
+                            action: {}
+                        )
+                    }
+                )
+                return AnyView(makeRoot(store: store, overlayCoordinator: coordinator))
+            }),
         ]
 
         var writtenPaths: [String] = []
@@ -131,11 +159,13 @@ enum SnapshotRenderer {
 
     private static func makeRoot(
         store: PoolStore,
+        overlayCoordinator: VaporOverlayCoordinator = VaporOverlayCoordinator(),
         canCheckForUpdates: Bool = false,
         addAccountInitialLabel: String = ""
     ) -> some View {
         RootPopoverView(
             store: store,
+            overlayCoordinator: overlayCoordinator,
             canCheckForUpdates: canCheckForUpdates,
             addAccountInitialLabel: addAccountInitialLabel,
             onCheckForUpdates: {},

@@ -28,7 +28,7 @@ struct ActivityView: View {
             if filtered.isEmpty {
                 emptyState
             } else {
-                ScrollView {
+                VaporSmoothScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(filtered) { entry in
                             activityRow(entry)

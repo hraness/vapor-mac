@@ -31,6 +31,7 @@ final class FloatingPanel: NSPanel {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let store = PoolStore()
+    private let overlayCoordinator = VaporOverlayCoordinator()
     private var statusItem: NSStatusItem?
     private var panel: FloatingPanel?
     private var dogfoodWindow: NSWindow?
@@ -104,6 +105,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let floatingPanel = FloatingPanel(contentRect: panelRect)
         let hostingView = NSHostingView(rootView: makeRootView())
         hostingView.frame = panelRect
+        hostingView.wantsLayer = true
+        hostingView.layerContentsRedrawPolicy = .onSetNeedsDisplay
         floatingPanel.contentView = hostingView
         panel = floatingPanel
 
@@ -123,12 +126,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         escapeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.keyCode == 53 else {
+            guard let self else {
                 return event
             }
             let isPanelEvent = self.panel?.isVisible == true && event.window === self.panel
             let isDogfoodEvent = self.dogfoodWindow?.isVisible == true && event.window === self.dogfoodWindow
             guard isPanelEvent || isDogfoodEvent else {
+                return event
+            }
+            if self.overlayCoordinator.handleKeyDown(event) {
+                return nil
+            }
+            guard event.keyCode == 53 else {
                 return event
             }
             if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true {
@@ -158,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeRootView() -> some View {
         RootPopoverView(
             store: store,
+            overlayCoordinator: overlayCoordinator,
             canCheckForUpdates: updaterController != nil,
             onCheckForUpdates: { [weak self] in
                 NSApplication.shared.activate(ignoringOtherApps: true)
@@ -234,6 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func closePanel() {
+        overlayCoordinator.dismiss()
         panel?.orderOut(nil)
         removeClickOutsideMonitor()
         store.setPopoverOpen(false)
@@ -367,29 +378,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct RootPopoverView: View {
     let store: PoolStore
+    let overlayCoordinator: VaporOverlayCoordinator
     let canCheckForUpdates: Bool
     var addAccountInitialLabel: String = ""
     let onCheckForUpdates: () -> Void
     let onQuit: () -> Void
 
+    init(
+        store: PoolStore,
+        overlayCoordinator: VaporOverlayCoordinator = VaporOverlayCoordinator(),
+        canCheckForUpdates: Bool,
+        addAccountInitialLabel: String = "",
+        onCheckForUpdates: @escaping () -> Void,
+        onQuit: @escaping () -> Void
+    ) {
+        self.store = store
+        self.overlayCoordinator = overlayCoordinator
+        self.canCheckForUpdates = canCheckForUpdates
+        self.addAccountInitialLabel = addAccountInitialLabel
+        self.onCheckForUpdates = onCheckForUpdates
+        self.onQuit = onQuit
+    }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: VaporTheme.panelCornerRadius, style: .continuous)
 
-        Group {
-            switch store.page {
-            case .pool:
-                PoolView(store: store)
-            case .addAccount:
-                AddAccountView(store: store, initialLabel: addAccountInitialLabel)
-            case .settings:
-                SettingsView(
-                    store: store,
-                    canCheckForUpdates: canCheckForUpdates,
-                    onCheckForUpdates: onCheckForUpdates,
-                    onQuit: onQuit
-                )
+        ZStack(alignment: .topLeading) {
+            Group {
+                switch store.page {
+                case .pool:
+                    PoolView(store: store, overlayCoordinator: overlayCoordinator)
+                case .addAccount:
+                    AddAccountView(store: store, initialLabel: addAccountInitialLabel)
+                case .settings:
+                    SettingsView(
+                        store: store,
+                        canCheckForUpdates: canCheckForUpdates,
+                        onCheckForUpdates: onCheckForUpdates,
+                        onQuit: onQuit
+                    )
+                }
             }
+            .frame(width: VaporTheme.panelWidth, height: VaporTheme.panelHeight, alignment: .top)
+
+            VaporMenuOverlayHost(coordinator: overlayCoordinator)
+                .frame(width: VaporTheme.panelWidth, height: VaporTheme.panelHeight, alignment: .topLeading)
         }
+        .coordinateSpace(name: "vaporPanel")
         .frame(width: VaporTheme.panelWidth, height: VaporTheme.panelHeight, alignment: .top)
         .clipped()
         .background(VaporTheme.panelBg)
@@ -399,6 +434,12 @@ struct RootPopoverView: View {
                 .strokeBorder(VaporTheme.panelRim, lineWidth: 1)
                 .allowsHitTesting(false)
         )
+        .onChange(of: store.page) { _, _ in
+            overlayCoordinator.dismiss()
+        }
+        .onChange(of: store.selectedTab) { _, _ in
+            overlayCoordinator.dismiss()
+        }
         .preferredColorScheme(.dark)
     }
 }

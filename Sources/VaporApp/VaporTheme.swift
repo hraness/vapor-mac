@@ -102,12 +102,15 @@ enum VaporTheme {
     static let tabActiveBg = Color(red: 0.176, green: 0.180, blue: 0.204)
     /// Keycap fill (`#2a2b30`)
     static let keycapBg = Color(red: 0.165, green: 0.169, blue: 0.188)
+    /// Elevated floating custom menu surface (`#232429`)
+    static let menuBg = Color(red: 0.137, green: 0.141, blue: 0.161)
 
     // MARK: - Interactive Fills & Structural Rules
 
     static let hoverFill = Color.white.opacity(0.07)
     static let pressFill = Color.white.opacity(0.12)
     static let panelRim = Color.white.opacity(0.12)
+    static let menuRim = Color.white.opacity(0.13)
     static let focusRing = Color.white.opacity(0.22)
     static let keycapStroke = Color.white.opacity(0.14)
 

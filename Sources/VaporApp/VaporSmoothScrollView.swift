@@ -1,0 +1,187 @@
+import AppKit
+import SwiftUI
+
+// MARK: - GPU-Composited, 120Hz Smooth Native NSScrollView
+
+/// Flipped `NSClipView` with GPU-backed layer compositing (`layerContentsRedrawPolicy = .onSetNeedsDisplay`)
+/// so scrolling composites existing GPU layers at 120Hz ProMotion without
+/// re-rasterizing the viewport on every scroll tick.
+private final class VaporGPUClipView: NSClipView {
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        drawsBackground = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+/// Ultra-minimal matte overlay scrollbar matching Zed/Rex aesthetics (zero Aqua chrome).
+private final class VaporOverlayScroller: NSScroller {
+    override class var isCompatibleWithOverlayScrollers: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // Draw only the matte thumb; omit stock Aqua track/slot chrome completely.
+        drawKnob()
+    }
+
+    override func drawKnob() {
+        let knobRect = rect(for: .knob)
+        guard !knobRect.isEmpty, knobRect.height > 4 else { return }
+
+        let insetRect = NSRect(
+            x: knobRect.maxX - 6,
+            y: knobRect.minY + 2,
+            width: 4,
+            height: max(knobRect.height - 4, 16)
+        )
+        let path = NSBezierPath(roundedRect: insetRect, xRadius: 2, yRadius: 2)
+        NSColor(white: 1.0, alpha: 0.24).setFill()
+        path.fill()
+    }
+}
+
+/// Custom layer-backed `NSScrollView` that hosts a flipped `NSHostingView`,
+/// sizes its document cleanly to the viewport width, and maintains scroll position
+/// across SwiftUI state updates with zero layout jitter.
+private final class VaporHostingScrollView<Content: View>: NSScrollView {
+    private let hostingView: NSHostingView<Content>
+    private var lastScrollResetToken: Int = 0
+
+    init(rootView: Content) {
+        self.hostingView = NSHostingView(rootView: rootView)
+        super.init(frame: .zero)
+
+        let clipView = VaporGPUClipView(frame: .zero)
+        self.contentView = clipView
+
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        drawsBackground = false
+        borderType = .noBorder
+        hasVerticalScroller = true
+        hasHorizontalScroller = false
+        autohidesScrollers = true
+        scrollerStyle = .overlay
+        verticalScroller = VaporOverlayScroller()
+        verticalScrollElasticity = .automatic
+        horizontalScrollElasticity = .none
+        usesPredominantAxisScrolling = true
+
+        hostingView.wantsLayer = true
+        hostingView.layerContentsRedrawPolicy = .onSetNeedsDisplay
+        hostingView.translatesAutoresizingMaskIntoConstraints = true
+        hostingView.autoresizingMask = [.width]
+
+        documentView = hostingView
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func update(rootView: Content, scrollToTopTrigger: Int) {
+        hostingView.rootView = rootView
+        syncDocumentFrame()
+
+        if scrollToTopTrigger != lastScrollResetToken {
+            lastScrollResetToken = scrollToTopTrigger
+            contentView.scroll(to: .zero)
+            reflectScrolledClipView(contentView)
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        syncDocumentFrame()
+    }
+
+    private func syncDocumentFrame() {
+        let viewportWidth = max(contentView.bounds.width, bounds.width)
+        guard viewportWidth > 0 else { return }
+
+        if abs(hostingView.frame.width - viewportWidth) > 0.5 {
+            hostingView.setFrameSize(NSSize(width: viewportWidth, height: max(hostingView.frame.height, contentView.bounds.height)))
+        }
+        hostingView.layoutSubtreeIfNeeded()
+        let targetHeight = max(hostingView.fittingSize.height, 1)
+        let newSize = NSSize(width: viewportWidth, height: targetHeight)
+        if abs(hostingView.frame.width - newSize.width) > 0.5 || abs(hostingView.frame.height - newSize.height) > 0.5 {
+            hostingView.setFrameSize(newSize)
+        }
+    }
+}
+
+/// Programmatic Core-Animation scroll controller for `VaporSmoothScrollView`.
+@MainActor
+final class VaporScrollController {
+    fileprivate weak var scrollView: NSScrollView?
+
+    func scrollToTop(animated: Bool = true) {
+        scrollTo(y: 0, animated: animated)
+    }
+
+    func scrollTo(y: CGFloat, animated: Bool = true) {
+        guard let scrollView else { return }
+        let clipView = scrollView.contentView
+        let docHeight = scrollView.documentView?.bounds.height ?? 0
+        let maxY = max(0, docHeight - clipView.bounds.height)
+        let clampedY = min(max(0, y), maxY)
+        let target = NSPoint(x: 0, y: clampedY)
+
+        if animated {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.18
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                clipView.animator().setBoundsOrigin(target)
+            }, completionHandler: { [weak scrollView] in
+                Task { @MainActor in
+                    guard let scrollView else { return }
+                    scrollView.reflectScrolledClipView(scrollView.contentView)
+                }
+            })
+        } else {
+            clipView.scroll(to: target)
+            scrollView.reflectScrolledClipView(clipView)
+        }
+    }
+}
+
+/// High-performance, GPU-composited vertical scroll container for all Vapor macOS views.
+/// Replaces stock SwiftUI `ScrollView` to deliver Zed-grade 120Hz responsiveness and
+/// zero Aqua scrollbar chrome.
+struct VaporSmoothScrollView<Content: View>: NSViewRepresentable {
+    var scrollToTopTrigger: Int = 0
+    var controller: VaporScrollController? = nil
+    @ViewBuilder let content: () -> Content
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = VaporHostingScrollView(rootView: content())
+        controller?.scrollView = scrollView
+        scrollView.update(rootView: content(), scrollToTopTrigger: scrollToTopTrigger)
+        return scrollView
+    }
+
+    func updateNSView(_ nsView: NSScrollView, context: Context) {
+        guard let scrollView = nsView as? VaporHostingScrollView<Content> else { return }
+        controller?.scrollView = scrollView
+        scrollView.update(rootView: content(), scrollToTopTrigger: scrollToTopTrigger)
+    }
+}

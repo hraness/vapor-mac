@@ -4,11 +4,14 @@ import VaporMacCore
 
 struct PoolView: View {
     @Bindable var store: PoolStore
+    let overlayCoordinator: VaporOverlayCoordinator
     @FocusState private var isPromptFocused: Bool
     @State private var pendingForceRemove: (id: String, activeSessions: UInt32)?
     @State private var copiedInstall = false
     @State private var copiedBrowserInstall = false
     @State private var homeScrollReset = 0
+    @State private var homeScrollController = VaporScrollController()
+    @State private var activeWorkOffsetY: CGFloat = 0
 
     private static let installCommand = "curl -fsSL https://raw.githubusercontent.com/hraness/vapor/main/scripts/install.sh | sh"
 
@@ -112,95 +115,120 @@ struct PoolView: View {
                 HStack(spacing: 6) {
                     if isConnected {
                         CappedWidthLayout(maxWidth: 148) {
-                            Menu {
-                                Button {
-                                    store.selectedProject = nil
-                                } label: {
-                                    if store.selectedProject == nil {
-                                        Label("Auto", systemImage: "checkmark")
-                                    } else {
-                                        Text("Auto")
+                            VaporMenuTrigger(
+                                id: "dispatch.project",
+                                coordinator: overlayCoordinator,
+                                minWidth: 156,
+                                maxWidth: 236,
+                                alignment: .leading,
+                                accessibilityId: "vapor.dispatch.project",
+                                items: {
+                                    var menuItems: [VaporMenuItem] = [
+                                        VaporMenuItem(
+                                            id: "project.auto",
+                                            title: "Auto",
+                                            dotColor: VaporTheme.inkSubtle,
+                                            isSelected: store.selectedProject == nil,
+                                            accessibilityId: "vapor.dispatch.project.auto",
+                                            action: { store.selectedProject = nil }
+                                        )
+                                    ]
+                                    for (idx, project) in store.state.projects.enumerated() {
+                                        menuItems.append(
+                                            VaporMenuItem(
+                                                id: "project.\(project.name)",
+                                                title: project.name,
+                                                subtitle: project.activeRexSession ? "Rex" : nil,
+                                                dotColor: project.activeRexSession ? VaporTheme.ok : VaporTheme.inkMuted,
+                                                isSelected: store.selectedProject == project.name,
+                                                isDividerBefore: idx == 0,
+                                                accessibilityId: "vapor.dispatch.project.\(project.name)",
+                                                action: { store.selectedProject = project.name }
+                                            )
+                                        )
                                     }
+                                    return menuItems
                                 }
-
-                                if !store.state.projects.isEmpty {
-                                    Divider()
-                                    ForEach(store.state.projects) { project in
-                                        Button {
-                                            store.selectedProject = project.name
-                                        } label: {
-                                            let label = project.activeRexSession ? "\(project.name) (Rex)" : project.name
-                                            if store.selectedProject == project.name {
-                                                Label(label, systemImage: "checkmark")
-                                            } else {
-                                                Text(label)
-                                            }
-                                        }
-                                    }
-                                }
-                            } label: {
+                            ) { isOpen, isHovered in
                                 HStack(spacing: 5) {
                                     Circle()
                                         .fill(store.selectedProject == nil ? VaporTheme.inkSubtle : (projectActive ? VaporTheme.ok : VaporTheme.inkMuted))
                                         .frame(width: 6, height: 6)
                                     Text(store.selectedProject ?? "Auto")
                                         .font(VaporFont.regular(12))
-                                        .foregroundStyle(VaporTheme.ink.opacity(0.90))
+                                        .foregroundStyle(isOpen || isHovered ? VaporTheme.ink : VaporTheme.ink.opacity(0.90))
                                         .lineLimit(1)
                                         .truncationMode(.tail)
                                     Text("▾")
                                         .font(VaporFont.regular(11.5))
-                                        .foregroundStyle(VaporTheme.inkMuted)
+                                        .foregroundStyle(isOpen ? VaporTheme.ink : VaporTheme.inkMuted)
                                 }
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
                                 .background(
                                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(VaporTheme.fieldBg)
+                                        .fill(isOpen ? VaporTheme.tabActiveBg : (isHovered ? VaporTheme.rowHover : VaporTheme.fieldBg))
                                 )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(
+                                            isOpen ? VaporTheme.focusRing : (isHovered ? VaporTheme.rule : Color.clear),
+                                            lineWidth: 0.75
+                                        )
+                                )
+                                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                             }
-                            .menuStyle(.button)
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("vapor.dispatch.project")
                         }
 
-                        Menu {
-                            ForEach([ProviderKind.claude, .codex], id: \.rawValue) { provider in
-                                Button {
-                                    store.selectedProvider = provider
-                                } label: {
-                                    if store.selectedProvider == provider {
-                                        Label(provider.displayName, systemImage: "checkmark")
-                                    } else {
-                                        Text(provider.displayName)
-                                    }
+                        VaporMenuTrigger(
+                            id: "dispatch.provider",
+                            coordinator: overlayCoordinator,
+                            minWidth: 136,
+                            maxWidth: 176,
+                            alignment: .leading,
+                            accessibilityId: "vapor.dispatch.provider",
+                            items: {
+                                [ProviderKind.claude, .codex].map { provider in
+                                    VaporMenuItem(
+                                        id: "provider.\(provider.rawValue)",
+                                        title: provider.displayName,
+                                        dotColor: VaporTheme.providerColor(provider),
+                                        isSelected: store.selectedProvider == provider,
+                                        accessibilityId: "vapor.dispatch.provider.\(provider.rawValue)",
+                                        action: { store.selectedProvider = provider }
+                                    )
                                 }
                             }
-                        } label: {
+                        ) { isOpen, isHovered in
                             HStack(spacing: 5) {
                                 Circle()
                                     .fill(providerColor)
                                     .frame(width: 6, height: 6)
                                 Text(store.selectedProvider.displayName)
                                     .font(VaporFont.regular(12))
-                                    .foregroundStyle(VaporTheme.ink.opacity(0.90))
+                                    .foregroundStyle(isOpen || isHovered ? VaporTheme.ink : VaporTheme.ink.opacity(0.90))
                                     .lineLimit(1)
                                 Text("▾")
                                     .font(VaporFont.regular(11.5))
-                                    .foregroundStyle(VaporTheme.inkMuted)
+                                    .foregroundStyle(isOpen ? VaporTheme.ink : VaporTheme.inkMuted)
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(VaporTheme.fieldBg)
+                                    .fill(isOpen ? VaporTheme.tabActiveBg : (isHovered ? VaporTheme.rowHover : VaporTheme.fieldBg))
                             )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(
+                                        isOpen ? VaporTheme.focusRing : (isHovered ? VaporTheme.rule : Color.clear),
+                                        lineWidth: 0.75
+                                    )
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                         }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
                         .fixedSize()
                         .layoutPriority(1)
-                        .accessibilityIdentifier("vapor.dispatch.provider")
                     } else {
                         Text(connectionSubtitle)
                             .font(VaporFont.regular(12))
@@ -403,90 +431,93 @@ struct PoolView: View {
         let blockedCount = store.state.tasks.filter { $0.state == .waiting || $0.state == .failed }.count
         let workingCount = store.state.tasks.filter { $0.state == .working || $0.state == .launching }.count
 
-        return ScrollViewReader { scrollProxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if blockedCount + workingCount > 0 {
-                        Button {
-                            withAnimation {
-                                scrollProxy.scrollTo("home-active-work", anchor: .top)
+        return VaporSmoothScrollView(scrollToTopTrigger: homeScrollReset, controller: homeScrollController) {
+            VStack(alignment: .leading, spacing: 0) {
+                if blockedCount + workingCount > 0 {
+                    Button {
+                        homeScrollController.scrollTo(y: activeWorkOffsetY, animated: true)
+                    } label: {
+                        HStack(spacing: 6) {
+                            if blockedCount > 0 {
+                                Text("\(blockedCount) blocked")
+                                    .foregroundStyle(VaporTheme.err)
                             }
-                        } label: {
-                            HStack(spacing: 6) {
-                                if blockedCount > 0 {
-                                    Text("\(blockedCount) blocked")
-                                        .foregroundStyle(VaporTheme.err)
-                                }
-                                if blockedCount > 0 && workingCount > 0 {
-                                    Text("·")
-                                }
-                                if workingCount > 0 {
-                                    Text("\(workingCount) working")
-                                }
-                                Spacer(minLength: 8)
-                                Text("View work")
-                                Image(systemName: "arrow.down")
+                            if blockedCount > 0 && workingCount > 0 {
+                                Text("·")
                             }
-                            .font(VaporFont.regular(12))
-                            .foregroundStyle(VaporTheme.inkMuted)
-                            .padding(.vertical, 9)
-                            .contentShape(Rectangle())
+                            if workingCount > 0 {
+                                Text("\(workingCount) working")
+                            }
+                            Spacer(minLength: 8)
+                            Text("View work")
+                            Image(systemName: "arrow.down")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("vapor.home.viewWork")
-                        .padding(.horizontal, VaporTheme.horizontalMargin)
+                        .font(VaporFont.regular(12))
+                        .foregroundStyle(VaporTheme.inkMuted)
+                        .padding(.vertical, 9)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("vapor.home.viewWork")
+                    .padding(.horizontal, VaporTheme.horizontalMargin)
+                }
 
-                    VaporSectionHeader("Accounts") {
-                        if !accounts.isEmpty {
-                            Text("\(readyCount) ready")
-                                .font(VaporFont.regular(12))
-                                .monospacedDigit()
-                                .foregroundStyle(VaporTheme.inkMuted)
+                VaporSectionHeader("Accounts") {
+                    if !accounts.isEmpty {
+                        Text("\(readyCount) ready")
+                            .font(VaporFont.regular(12))
+                            .monospacedDigit()
+                            .foregroundStyle(VaporTheme.inkMuted)
+                    }
+                }
+                .padding(.horizontal, VaporTheme.horizontalMargin)
+
+                if accounts.isEmpty {
+                    emptyPoolView
+                        .padding(.horizontal, VaporTheme.horizontalMargin)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(accounts) { account in
+                            accountRow(account)
+                            if account.id != lastAccountId {
+                                VaporHairline(subtle: true)
+                                    .padding(.leading, 38)
+                            }
                         }
                     }
                     .padding(.horizontal, VaporTheme.horizontalMargin)
+                }
 
-                    if accounts.isEmpty {
-                        emptyPoolView
-                            .padding(.horizontal, VaporTheme.horizontalMargin)
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(accounts) { account in
-                                accountRow(account)
-                                if account.id != lastAccountId {
-                                    VaporHairline(subtle: true)
-                                        .padding(.leading, 38)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, VaporTheme.horizontalMargin)
-                    }
-
-                    if blockedCount + workingCount > 0 {
-                        VaporHairline()
-                            .padding(.horizontal, VaporTheme.horizontalMargin)
-                            .padding(.top, 8)
-                        TasksView(store: store, completedOnly: false)
-                            .id("home-active-work")
-                    }
-
+                if blockedCount + workingCount > 0 {
                     VaporHairline()
                         .padding(.horizontal, VaporTheme.horizontalMargin)
                         .padding(.top, 8)
-
-                    browserSection
-                    TasksView(store: store, completedOnly: true)
+                    TasksView(store: store, overlayCoordinator: overlayCoordinator, completedOnly: false)
+                        .background(
+                            GeometryReader { geo in
+                                Color.clear
+                                    .preference(
+                                        key: ActiveWorkOffsetKey.self,
+                                        value: geo.frame(in: .named("vaporHomeScroll")).minY
+                                    )
+                            }
+                        )
                 }
-                .padding(.top, 2)
-                .padding(.bottom, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .id("home-top")
+
+                VaporHairline()
+                    .padding(.horizontal, VaporTheme.horizontalMargin)
+                    .padding(.top, 8)
+
+                browserSection
+                TasksView(store: store, overlayCoordinator: overlayCoordinator, completedOnly: true)
             }
+            .padding(.top, 2)
+            .padding(.bottom, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .onChange(of: homeScrollReset) { _, _ in
-                withAnimation {
-                    scrollProxy.scrollTo("home-top", anchor: .top)
+            .coordinateSpace(name: "vaporHomeScroll")
+            .onPreferenceChange(ActiveWorkOffsetKey.self) { offset in
+                if offset > 0 && abs(offset - activeWorkOffsetY) > 0.5 {
+                    activeWorkOffsetY = offset
                 }
             }
         }
@@ -528,33 +559,54 @@ struct PoolView: View {
                     .disabled(store.isBusy)
                 }
 
-                Menu {
-                    if account.readiness.isHeld {
-                        Button("Unhold") {
-                            Task { await store.unholdAccount(id: account.id) }
-                        }
-                    } else {
-                        Button("Hold") {
-                            Task { await store.holdAccount(id: account.id) }
-                        }
-                    }
-                    Divider()
-                    Button("Remove", role: .destructive) {
-                        Task {
-                            if let active = await store.removeAccount(id: account.id, force: false) {
-                                pendingForceRemove = (account.id, active)
+                VaporMenuTrigger(
+                    id: "account.\(account.id)",
+                    coordinator: overlayCoordinator,
+                    minWidth: 136,
+                    maxWidth: 168,
+                    alignment: .trailing,
+                    accessibilityId: "vapor.account.menu.\(account.id)",
+                    items: {
+                        let holdItem: VaporMenuItem = account.readiness.isHeld
+                            ? VaporMenuItem(
+                                id: "unhold.\(account.id)",
+                                title: "Unhold",
+                                icon: "play.fill",
+                                action: { Task { await store.unholdAccount(id: account.id) } }
+                            )
+                            : VaporMenuItem(
+                                id: "hold.\(account.id)",
+                                title: "Hold",
+                                icon: "pause.fill",
+                                action: { Task { await store.holdAccount(id: account.id) } }
+                            )
+                        let removeItem = VaporMenuItem(
+                            id: "remove.\(account.id)",
+                            title: "Remove",
+                            icon: "trash",
+                            isDestructive: true,
+                            isDividerBefore: true,
+                            action: {
+                                Task {
+                                    if let active = await store.removeAccount(id: account.id, force: false) {
+                                        pendingForceRemove = (account.id, active)
+                                    }
+                                }
                             }
-                        }
+                        )
+                        return [holdItem, removeItem]
                     }
-                } label: {
+                ) { isOpen, isHovered in
                     Image(systemName: "ellipsis")
                         .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(VaporTheme.inkMuted)
+                        .foregroundStyle(isOpen || isHovered ? VaporTheme.ink : VaporTheme.inkMuted)
                         .frame(width: 24, height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isOpen ? VaporTheme.tabActiveBg : (isHovered ? VaporTheme.hoverFill : Color.clear))
+                        )
                         .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
                 .fixedSize()
             }
 
@@ -1014,5 +1066,15 @@ private struct CappedWidthLayout: Layout {
             anchor: .topLeading,
             proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
         )
+    }
+}
+
+private struct ActiveWorkOffsetKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 {
+            value = next
+        }
     }
 }

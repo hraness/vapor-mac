@@ -37,7 +37,7 @@ struct AddAccountView: View {
         VStack(spacing: 0) {
             subpageHeader
 
-            ScrollView {
+            VaporSmoothScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
