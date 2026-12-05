@@ -65,6 +65,11 @@ struct MainWindowView: View {
 
     // MARK: - Strip above the detail (shares the title bar)
 
+    /// With nothing to list, the sessions pane is the place to start one.
+    private var showsComposerInSessions: Bool {
+        model.pane == .sessions && store.isConnected && store.state.filteredTasks.isEmpty
+    }
+
     private var detailStrip: some View {
         HStack(spacing: 8) {
             switch model.pane {
@@ -72,7 +77,7 @@ struct MainWindowView: View {
                 if store.isConnected, let task = model.selectedTask(store) {
                     SessionHeaderView(task: task, store: store, model: model, overlayCoordinator: overlayCoordinator)
                 } else {
-                    stripTitle("Sessions")
+                    stripTitle(showsComposerInSessions ? "New session" : "Sessions")
                     Spacer()
                 }
             case .newSession:
@@ -127,7 +132,7 @@ struct MainWindowView: View {
             )
         case .newSession:
             if store.isConnected {
-                NewSessionView(store: store, overlayCoordinator: overlayCoordinator)
+                NewSessionView(store: store, model: model, overlayCoordinator: overlayCoordinator)
             } else {
                 offline
             }
@@ -138,7 +143,7 @@ struct MainWindowView: View {
                 SessionDetailView(task: task, store: store, model: model)
             } else if store.state.filteredTasks.isEmpty {
                 // Nothing running: the useful thing to offer is a way to start.
-                NewSessionView(store: store, overlayCoordinator: overlayCoordinator)
+                NewSessionView(store: store, model: model, overlayCoordinator: overlayCoordinator)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("No session selected")
@@ -170,6 +175,9 @@ struct MainWindowView: View {
     private var hints: [Hint] {
         switch model.pane {
         case .sessions:
+            if showsComposerInSessions {
+                return [([.command, .returnKey], "Dispatch")]
+            }
             guard store.isConnected, model.selectedTask(store) != nil else {
                 return [([.command, .text("N")], "New session"), ([.command, .text("K")], "Filter")]
             }
@@ -290,11 +298,17 @@ private struct MainNoticeBar: View {
 /// projects to aim it at.
 struct NewSessionView: View {
     @Bindable var store: PoolStore
+    @Bindable var model: MainWindowModel
     let overlayCoordinator: VaporOverlayCoordinator
 
     var body: some View {
         VaporSmoothScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if store.state.filteredAccounts.isEmpty {
+                    noAccounts
+                        .padding(.horizontal, VaporTheme.horizontalMargin)
+                }
+
                 Text("Say what you want done. Vapor picks an account with room, opens a pane in Rex and starts the agent there.")
                     .font(VaporFont.regular(12))
                     .foregroundStyle(VaporTheme.inkMuted)
@@ -322,6 +336,33 @@ struct NewSessionView: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    /// A session needs an account to run on. Without one, that is the first thing to do.
+    private var noAccounts: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Add an account first")
+                    .font(VaporFont.regular(12.5))
+                    .foregroundStyle(VaporTheme.ink)
+                Text("Sessions run on your Claude or Codex logins. Vapor has none yet.")
+                    .font(VaporFont.regular(11.5))
+                    .foregroundStyle(VaporTheme.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button("Add Account") {
+                store.isInlineAddExpanded = true
+                model.showSettings(.accounts)
+            }
+            .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
+            .accessibilityIdentifier("vapor.main.new.addAccount")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(shape.fill(VaporTheme.fieldBg))
+        .overlay(shape.strokeBorder(VaporTheme.ruleSubtle, lineWidth: 0.5))
     }
 
     /// Projects with a Rex session open come first: they are what is being worked on.

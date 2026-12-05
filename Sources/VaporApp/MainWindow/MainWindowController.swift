@@ -67,9 +67,66 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         if window.isMiniaturized {
             window.deminiaturize(nil)
         }
+        let wasVisible = window.isVisible
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         installKeyMonitor()
+        if !wasVisible {
+            settleInitialFocus(in: window)
+        }
+    }
+
+    /// A window that has just opened gives the keyboard to the session list, so arrows,
+    /// J and K and Return work at once. AppKit would otherwise put the cursor in the
+    /// first text field it finds, the filter. With nothing to list, or on New session,
+    /// the prompt takes it instead.
+    private func settleInitialFocus(in window: NSWindow) {
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window, window.isVisible else { return }
+            let showsComposer = self.model.pane == .newSession
+                || (self.model.pane == .sessions && self.store.state.filteredTasks.isEmpty)
+            if showsComposer, self.store.isConnected {
+                self.store.promptFocusRequest &+= 1
+            } else if window.firstResponder is NSTextView {
+                window.makeFirstResponder(nil)
+            }
+        }
+    }
+
+    /// For the smoke run: draws the window as it is on screen, title bar included, to a
+    /// file, with a few facts about its state beside it. Asked for with
+    /// `VAPOR_MAC_MAIN_WINDOW_SHOT=PATH.png`.
+    func writeEvidence(to path: String) {
+        guard let window, let frameView = window.contentView?.superview else { return }
+        let bounds = frameView.bounds
+        if let rep = frameView.bitmapImageRepForCachingDisplay(in: bounds) {
+            frameView.cacheDisplay(in: bounds, to: rep)
+            if let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: path), options: .atomic)
+            }
+        }
+        let policy: String = switch NSApp.activationPolicy() {
+        case .regular: "regular"
+        case .accessory: "accessory"
+        case .prohibited: "prohibited"
+        @unknown default: "unknown"
+        }
+        let facts: [String: Any] = [
+            "visible": window.isVisible,
+            "key": window.isKeyWindow,
+            "activation_policy": policy,
+            "app_active": NSApp.isActive,
+            "main_menu_items": NSApp.mainMenu?.items.map(\.title) ?? [],
+            "titlebar_height": Double(model.titlebarHeight),
+            "window_buttons_inset": Double(model.windowButtonsInset),
+            "frame": [Double(window.frame.width), Double(window.frame.height)],
+            "sessions_listed": model.ordered(store).count,
+            "selected": model.selection ?? "",
+            "connected": store.isConnected,
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: facts, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: URL(fileURLWithPath: path + ".json"), options: .atomic)
+        }
     }
 
     func close() {

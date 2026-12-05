@@ -635,6 +635,11 @@ enum SnapshotRenderer {
             ("34-main-empty.png", size, {
                 makeMainWindow(store: store([]))
             }),
+            ("43-main-no-accounts.png", size, {
+                let s = store([])
+                s.state.accounts = []
+                return makeMainWindow(store: s)
+            }),
             ("35-main-settings-accounts.png", size, {
                 makeMainWindow(store: store(mainWindowTasks(nowSecs: baseNow))) { model, _ in
                     model.showSettings(.accounts)

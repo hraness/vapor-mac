@@ -169,6 +169,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if Self.opensMainWindowAtLaunch {
             showMainWindow()
+            if let shot = ProcessInfo.processInfo.environment["VAPOR_MAC_MAIN_WINDOW_SHOT"], !shot.isEmpty {
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(2.5))
+                    self?.mainWindowController?.writeEvidence(to: shot)
+                }
+            }
         }
 
         globalHotkey = GlobalHotkey { [weak self] in
