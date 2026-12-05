@@ -36,6 +36,7 @@ final class PoolStore {
     var localDaemonPath: String?
     var daemonVersion: String?
     var browserStatus: BrowserStatus = .notInstalled
+    var isOpeningBrowser = false
     var activityFilter: ActivityCategory = .all
 
     // MARK: - Vapor Cloud Relay (`vapor.town`) State
@@ -108,6 +109,9 @@ final class PoolStore {
     private let clearCloudToken: () -> Void
     private let linkCloudHost: (String, DaemonEndpoint) async throws -> Void
     private let unlinkCloudHost: (String, DaemonEndpoint) async throws -> Void
+    private let findBrowserExecutable: () -> String?
+    private let startBrowserService: (String) async throws -> Void
+    private let installBrowser: () throws -> Void
     private let keychain = KeychainTokenStore()
     private var wsLoopTask: Task<Void, Never>?
     private var activeSocket: URLSessionWebSocketTask?
@@ -115,6 +119,8 @@ final class PoolStore {
     private var refreshTasksTask: Task<Void, Never>?
     private var refreshBrowserTask: Task<Void, Never>?
     private var cloudAuthPollTask: Task<Void, Never>?
+    private var cloudHostLinkTask: Task<Void, Error>?
+    private var cloudHostLinkOperation: UUID?
     private var cloudAuthGeneration = UUID()
     private var cloudCleanupTask: Task<Void, Never>?
     private var browserRefreshGeneration: UInt64 = 0
@@ -141,7 +147,9 @@ final class PoolStore {
     init(session: URLSession? = nil, environment: [String: String]? = nil, openVerificationURL: ((URL) -> Void)? = nil,
          allowConnections: Bool = true, storeCloudToken: ((String) throws -> Void)? = nil,
          linkCloudHost: ((String, DaemonEndpoint) async throws -> Void)? = nil,
-         clearCloudToken: (() -> Void)? = nil, unlinkCloudHost: ((String, DaemonEndpoint) async throws -> Void)? = nil) {
+         clearCloudToken: (() -> Void)? = nil, unlinkCloudHost: ((String, DaemonEndpoint) async throws -> Void)? = nil,
+         findBrowserExecutable: (() -> String?)? = nil, startBrowserService: ((String) async throws -> Void)? = nil,
+         installBrowser: (() throws -> Void)? = nil) {
         let env = environment ?? ProcessInfo.processInfo.environment
         let defaults = UserDefaults.standard
         let homeDir = NSHomeDirectory()
@@ -197,6 +205,27 @@ final class PoolStore {
         self.clearCloudToken = clearCloudToken ?? { KeychainTokenStore().delete() }
         self.linkCloudHost = linkCloudHost ?? { try await CloudHostLinker.link(token: $0, endpoint: $1) }
         self.unlinkCloudHost = unlinkCloudHost ?? { try await CloudHostLinker.unlink(token: $0, endpoint: $1) }
+        self.findBrowserExecutable = findBrowserExecutable ?? { LocalBrowserDiscovery.findExecutable(homeDir: homeDir) }
+        let browserURL = self.browserBaseURL
+        self.startBrowserService = startBrowserService ?? { path in
+            guard browserURL == LocalBrowserDiscovery.defaultBaseURL else {
+                throw BrowserActionError.message("Start the configured VaporBrowser instance at \(browserURL.absoluteString), then try Open VaporBrowser again.")
+            }
+            do {
+                _ = try await CloudHostLinker.run(executable: path,
+                    arguments: ["service", "install"], endpoint: .defaultLocal)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw BrowserActionError.message("Could not start VaporBrowser. Try ‘vapor-browser service install’ in Terminal.")
+            }
+        }
+        self.installBrowser = installBrowser ?? {
+            guard browserURL == LocalBrowserDiscovery.defaultBaseURL else {
+                throw BrowserActionError.message("Start the configured VaporBrowser instance at \(browserURL.absoluteString), then try Open VaporBrowser again.")
+            }
+            try TerminalLauncher.launchScript(LocalBrowserDiscovery.installScript(), prefix: "vapor-browser-install")
+        }
         self.localDaemonPath = LocalDaemonDiscovery.findExecutable(homeDirectory: homeDir)
 
         self.recorder.record(
@@ -358,12 +387,26 @@ final class PoolStore {
     }
 
     func cancelCloudSignIn() {
+        let previousPoll = cloudAuthPollTask
+        let previousLink = cloudHostLinkTask
         cloudAuthGeneration = UUID()
-        cloudAuthPollTask?.cancel()
+        previousPoll?.cancel()
+        previousLink?.cancel()
         cloudAuthPollTask = nil
+        cloudHostLinkTask = nil
+        cloudHostLinkOperation = nil
+        isLinkingCloudHost = false
         isSigningInToCloud = false
         cloudAuthSession = nil
         pendingCloudHostId = nil
+        if previousPoll != nil || previousLink != nil {
+            let previousCleanup = cloudCleanupTask
+            cloudCleanupTask = Task {
+                await previousCleanup?.value
+                _ = await previousLink?.result
+                await previousPoll?.value
+            }
+        }
     }
 
     func refreshCloudBilling() async {
@@ -389,23 +432,24 @@ final class PoolStore {
     }
 
     func signOutOfCloud() {
-        let previousPoll = cloudAuthPollTask
         cancelCloudSignIn()
         let generation = cloudAuthGeneration
-        isLinkingCloudHost = false
         cloudHostLinkError = nil
         if let token = cloudToken {
             let previousClient = client
             let localEndpoint = endpoint
             let unlink = unlinkCloudHost
+            let previousCleanup = cloudCleanupTask
             cloudCleanupTask = Task { [weak self] in
+                // Cancellation must finish before unlink: an exiting link
+                // subprocess may still be completing its atomic config write.
+                await previousCleanup?.value
                 do { try await previousClient.revokeCurrentDevice(token: token) }
                 catch {
                     if self?.cloudAuthGeneration == generation {
                         self?.errorMessage = "Cloud sign-out could not reach vapor.town. Revoke this device in your account when you reconnect."
                     }
                 }
-                await previousPoll?.value
                 do { try await unlink(token, localEndpoint) }
                 catch {
                     if self?.cloudAuthGeneration == generation { self?.errorMessage = error.localizedDescription }
@@ -440,13 +484,11 @@ final class PoolStore {
                         useCloudRelay = true
                         recorder.record(level: .info, event: "cloud_auth_approved", detail: poll.email)
                         if pendingCloudHostId != nil {
-                            isLinkingCloudHost = true
-                            do { try await linkCloudHost(token, endpoint) }
+                            do { try await performCloudHostLink(token: token, generation: generation) }
                             catch {
                                 if cloudAuthGeneration == generation, !Task.isCancelled { cloudHostLinkError = error.localizedDescription }
                             }
                             guard cloudAuthGeneration == generation, cloudToken == token, !Task.isCancelled else { return }
-                            isLinkingCloudHost = false
                         }
                         pendingCloudHostId = nil
                         await refreshCloudBilling()
@@ -484,17 +526,50 @@ final class PoolStore {
     }
 
     func retryCloudHostLink() async {
-        guard let token = cloudToken, !isLinkingCloudHost else { return }
+        guard let token = cloudToken, !isLinkingCloudHost, !isSigningInToCloud else { return }
         let generation = cloudAuthGeneration
+        do { try await performCloudHostLink(token: token, generation: generation) }
+        catch {
+            if cloudAuthGeneration == generation, cloudToken == token, !Task.isCancelled {
+                cloudHostLinkError = error.localizedDescription
+            }
+        }
+        guard cloudAuthGeneration == generation, cloudToken == token, !Task.isCancelled else { return }
+        reconnect()
+    }
+
+    private func performCloudHostLink(token: String, generation: UUID) async throws {
+        try Task.checkCancellation()
+        guard cloudAuthGeneration == generation, cloudToken == token, cloudHostLinkTask == nil else {
+            throw CancellationError()
+        }
+        let operation = UUID()
+        let previousCleanup = cloudCleanupTask
+        let link = linkCloudHost
+        let localEndpoint = endpoint
+        let task = Task {
+            await previousCleanup?.value
+            try Task.checkCancellation()
+            try await link(token, localEndpoint)
+        }
+        // Publish ownership before the first suspension, for both auth and retry.
+        cloudHostLinkTask = task
+        cloudHostLinkOperation = operation
         isLinkingCloudHost = true
         cloudHostLinkError = nil
-        do { try await linkCloudHost(token, endpoint) }
-        catch {
-            if cloudAuthGeneration == generation, cloudToken == token { cloudHostLinkError = error.localizedDescription }
+        defer {
+            if cloudHostLinkOperation == operation {
+                cloudHostLinkTask = nil
+                cloudHostLinkOperation = nil
+                isLinkingCloudHost = false
+            }
         }
-        guard cloudAuthGeneration == generation, cloudToken == token else { return }
-        isLinkingCloudHost = false
-        reconnect()
+        try await withTaskCancellationHandler {
+            try await task.value
+            try Task.checkCancellation()
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     func refreshLocalDaemonPath() {
@@ -889,6 +964,25 @@ final class PoolStore {
         let error: String?
     }
 
+    // These cases match VaporBrowserCore.DaemonCommand's synthesized Codable
+    // representation, including openTab and showWindow's camel-case fields.
+    private enum BrowserCommand: Encodable, Sendable {
+        case listTabs(profile: String? = nil)
+        case openTab(url: String, profile: String)
+        case showWindow(tabId: String?, visible: Bool)
+    }
+
+    private struct BrowserWindowResult: Decodable, Sendable {
+        let message: String
+    }
+
+    private enum BrowserActionError: LocalizedError {
+        case message(String)
+        var errorDescription: String? {
+            switch self { case .message(let message): return message }
+        }
+    }
+
     func refreshBrowserStatus() {
         refreshBrowserTask?.cancel()
         refreshBrowserTask = Task { [weak self] in
@@ -910,7 +1004,7 @@ final class PoolStore {
         guard let healthData = try? await sendBrowserRequest(method: "GET", path: "/health", baseURL: baseURL),
               let health = try? decoder.decode(BrowserHealthResponse.self, from: healthData) else {
             guard !Task.isCancelled, browserRefreshGeneration == generation else { return }
-            if let binaryPath = LocalBrowserDiscovery.findExecutable(homeDir: NSHomeDirectory()) {
+            if let binaryPath = findBrowserExecutable() {
                 browserStatus = .stopped(binaryPath: binaryPath)
             } else {
                 browserStatus = .notInstalled
@@ -918,7 +1012,7 @@ final class PoolStore {
             return
         }
 
-        let listTabsBody = Data("{\"listTabs\":{}}".utf8)
+        let listTabsBody = try? JSONEncoder().encode(BrowserCommand.listTabs())
         async let tabsDataResult: Data? = try? self.sendBrowserRequest(
             method: "POST",
             path: "/rpc",
@@ -1004,53 +1098,79 @@ final class PoolStore {
     }
 
     func startBrowserDaemon() async {
-        let start = Date()
-        let binaryPath: String?
-        if case .stopped(let path) = browserStatus {
-            binaryPath = path
-        } else {
-            binaryPath = LocalBrowserDiscovery.findExecutable(homeDir: NSHomeDirectory())
+        await performBusyAction(eventName: "start_browser_daemon") {
+            guard let path = self.findBrowserExecutable() else {
+                throw BrowserActionError.message("VaporBrowser is not installed. Choose Install Vapor Browser first.")
+            }
+            try await self.startInstalledBrowser(binaryPath: path)
         }
-        guard let binaryPath else {
-            errorMessage = "Vapor Browser binary not found."
-            recorder.record(level: .error, event: "start_browser_daemon", detail: "binary_not_found")
-            return
-        }
+    }
 
-        beginBusy()
-        defer { endBusy() }
-
-        let launched: Bool = await Task.detached(priority: .userInitiated) {
-            Self.runProcess(executable: binaryPath, arguments: ["service", "install"]) == 0
-        }.value
-
-        let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
-        if !launched {
-            errorMessage = "Could not start Vapor Browser daemon."
-            recorder.record(level: .error, event: "start_browser_daemon", detail: "launch_failed", ms: elapsedMs)
-        } else {
-            recorder.record(level: .info, event: "start_browser_daemon", detail: "launched", ms: elapsedMs)
-        }
-        for _ in 0..<4 {
-            try? await Task.sleep(for: .milliseconds(400))
+    private func startInstalledBrowser(binaryPath: String) async throws {
+        try await startBrowserService(binaryPath)
+        for attempt in 0..<8 {
+            try Task.checkCancellation()
+            if attempt > 0 { try await Task.sleep(for: .milliseconds(400)) }
             await performBrowserStatusRefresh()
-            if case .running = browserStatus {
+            if case .running = browserStatus { return }
+        }
+        throw BrowserActionError.message("VaporBrowser started but is not responding yet. Try Open VaporBrowser again.")
+    }
+
+    func openVaporBrowser(tabId: String? = nil) async {
+        guard !isOpeningBrowser else { return }
+        isOpeningBrowser = true
+        defer { isOpeningBrowser = false }
+        await performBusyAction(eventName: "open_vapor_browser") {
+            await self.performBrowserStatusRefresh()
+            try Task.checkCancellation()
+            switch self.browserStatus {
+            case .notInstalled:
+                try self.installBrowser()
+                self.errorMessage = "Finish installing VaporBrowser in Terminal, then choose Open VaporBrowser again."
+                return
+            case .stopped(let path):
+                try await self.startInstalledBrowser(binaryPath: path)
+            case .running:
                 break
             }
+
+            // A failed list must remain an error, rather than being interpreted
+            // as an empty browser and creating an unexpected new tab.
+            let tabs: [BrowserTab] = try await self.browserRPC(.listTabs())
+            var target = tabId
+            if let tabId {
+                guard tabs.contains(where: { $0.tabId == tabId }) else {
+                    throw BrowserActionError.message("This browser tab has closed. Refresh and choose another tab.")
+                }
+            } else if tabs.isEmpty {
+                let created: BrowserTab = try await self.browserRPC(.openTab(url: "about:blank", profile: "default"))
+                target = created.tabId
+            }
+            let _: BrowserWindowResult = try await self.browserRPC(.showWindow(tabId: target, visible: true))
+            await self.performBrowserStatusRefresh()
         }
     }
 
     func installVaporBrowser() {
         do {
-            try TerminalLauncher.launchScript(
-                LocalBrowserDiscovery.installScript(),
-                prefix: "vapor-browser-install"
-            )
+            try installBrowser()
             recorder.record(level: .info, event: "install_vapor_browser", detail: "launched_terminal_script")
         } catch {
             errorMessage = error.localizedDescription
             recorder.record(level: .error, event: "install_vapor_browser", detail: error.localizedDescription)
         }
+    }
+
+    private func browserRPC<T: Decodable & Sendable>(_ command: BrowserCommand) async throws -> T {
+        try Task.checkCancellation()
+        let body = try JSONEncoder().encode(command)
+        let data = try await sendBrowserRequest(method: "POST", path: "/rpc", body: body, baseURL: browserBaseURL)
+        let envelope = try JSONDecoder().decode(BrowserRPCEnvelope<T>.self, from: data)
+        guard envelope.ok, let payload = envelope.data else {
+            throw BrowserActionError.message(envelope.error ?? "VaporBrowser returned an incomplete response. Try again.")
+        }
+        return payload
     }
 
     private func sendBrowserRequest(

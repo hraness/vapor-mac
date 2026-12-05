@@ -3,7 +3,7 @@
   "journeys": {
     "home-accounts-and-tasks": {
       "title": "See quotas alongside dispatched work on Home",
-      "start": "macOS 14+, Swift 6, and the mac-native host-run lane. Uses real SwiftUI views with synthetic state. The mac-ui scenario harness separately clicks View work, verifies a visible task row, and returns to account usage with Home.",
+      "start": "macOS 14+, Swift 6, and the mac-ui host-run lane. Uses real SwiftUI views with synthetic state. The mac-ui scenario harness separately clicks View work, verifies a visible task row, and returns to account usage with Home.",
       "steps": [
         {
           "action": "Open Home with no tasks and a long selected project name.",
@@ -38,7 +38,7 @@
     },
     "home-daemon-recovery": {
       "title": "Recover when the local daemon is unavailable",
-      "start": "Same offscreen mac-native runner as home-accounts-and-tasks. These checkpoints inspect connection recovery affordances; the separate mac-ui scenario harness exercises clicks.",
+      "start": "Same offscreen mac-ui runner as home-accounts-and-tasks. These checkpoints inspect connection recovery affordances; the separate mac-ui scenario harness exercises clicks.",
       "steps": [
         {
           "action": "Open Home while vapord is disconnected.",
@@ -63,7 +63,7 @@
     },
     "cloud-host-and-auth-recovery": {
       "title": "Control a selected Mac and recover cloud access",
-      "start": "Offscreen real Mac views with synthetic two-host state, no live account or network. Requires the mac-native lane. Worker/Swift contract tests separately exercise device approval, dispatch and revocation.",
+      "start": "Offscreen real Mac views with synthetic two-host state, no live account or network. Requires the mac-ui lane. Worker/Swift contract tests separately exercise device approval, dispatch and revocation.",
       "steps": [
         {
           "action": "Select Mac Studio with the same profile name on another Mac.",
@@ -96,6 +96,49 @@
         "Sources/VaporApp/SettingsView.swift",
         "Sources/VaporApp/SnapshotRenderer.swift",
         "Tests/VaporMacCoreTests/CloudRelayAndMultiHostTests.swift"
+      ]
+    },
+    "browser-open-and-recovery": {
+      "title": "Open VaporBrowser from the menu bar and recover its local service",
+      "start": "macOS 14+, full Xcode and the host-run mac-ui lane. Real Home views use synthetic browser/account state without Keychain, network, service installation or ordered windows. BrowserOpenTests separately verify the actual typed RPC and recovery behavior.",
+      "steps": [
+        {
+          "action": "Open the Vapor menu with existing browser tabs.",
+          "expect": "Open VaporBrowser is visible in the fixed footer, and each tab title is a show action separate from its close button.",
+          "image": "12-browser-existing-tabs.png"
+        },
+        {
+          "action": "Close the last browser tab.",
+          "expect": "The empty-browser state keeps Open VaporBrowser available; using it creates and shows about:blank.",
+          "image": "13-browser-empty.png"
+        },
+        {
+          "action": "Stop an installed local browser daemon.",
+          "expect": "The stopped state offers Start Daemon while the persistent Open action can start the installed service and show its window.",
+          "image": "14-browser-stopped.png"
+        },
+        {
+          "action": "Open Vapor on a Mac without VaporBrowser installed.",
+          "expect": "Install Vapor Browser and the persistent Open action remain visible; Open follows the existing installer path and gives the next step.",
+          "image": "15-browser-missing.png"
+        },
+        {
+          "action": "Choose a tab that closed before its show request completed.",
+          "expect": "A readable dismissible error explains recovery, with browser actions still available.",
+          "image": "16-browser-open-error.png"
+        },
+        {
+          "action": "Open Vapor while the separate vapord account daemon is unavailable.",
+          "expect": "Open VaporBrowser remains enabled beside the disabled account navigation.",
+          "image": "07-home-offline.png"
+        }
+      ],
+      "run": ["bash", "scripts/replay-home.sh"],
+      "sources": [
+        "Sources/VaporApp/PoolView.swift",
+        "Sources/VaporApp/PoolStore.swift",
+        "Sources/VaporApp/SnapshotRenderer.swift",
+        "Tests/VaporAppTests/BrowserOpenTests.swift"
       ]
     },
     "ios-cloud-state-recovery": {

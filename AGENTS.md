@@ -39,7 +39,7 @@ python3 scripts/scenario-server.py --self-test
 
 Cloud client changes require the real Worker golden fixture in `Tests/VaporMacCoreTests/Fixtures/cloud-contract-v1.json` to match vaportown byte for byte. Run `swift test` on macOS for the native auth-race and subprocess cancellation tests as well as core tests. `bash scripts/check-ios.sh` and `bash scripts/check-ios.sh Release` verify generated APNs configuration and both companion builds. No test may use a real token or provider account.
 
-The offscreen `cloud-host-and-auth-recovery` journey renders real Mac views with synthetic host, subscription and device-approval state. Replay it with the pinned `ra walk` command below in the `mac-native` lane. It checks layout and state projection; the actual Worker integration and Swift network tests cover protocol behavior. Signed iOS distribution and real APNs delivery need separate live evidence.
+The offscreen `cloud-host-and-auth-recovery` journey renders real Mac views with synthetic host, subscription and device-approval state. Replay it with the pinned `ra walk` command below in the `mac-ui` lane. It checks layout and state projection; the actual Worker integration and Swift network tests cover protocol behavior. Signed iOS distribution and real APNs delivery need separate live evidence.
 
 Start with the pinned journey map:
 
@@ -50,11 +50,14 @@ bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra
 Replay the real SwiftUI Home views with synthetic state and inspect every checkpoint:
 
 ```bash
-host-run --lane=mac-native --mode=heavy --label=vapor-home-journey -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk home-accounts-and-tasks
-host-run --lane=mac-native --mode=heavy --label=vapor-home-recovery -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk home-daemon-recovery
+host-run --lane=mac-ui --mode=heavy --label=vapor-home-journey --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk home-accounts-and-tasks
+host-run --lane=mac-ui --mode=heavy --label=vapor-home-recovery --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk home-daemon-recovery
+host-run --lane=mac-ui --mode=heavy --label=vapor-browser-journey --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk browser-open-and-recovery
 ```
 
 These journeys require macOS and render offscreen with activation prohibited. They inspect long project labels, many active tasks with a multiline composer, completed-only history, and daemon-offline recovery affordances; they do not exercise network or click behavior. Run the scenario-server + `agent-desktop` harness above in the `mac-ui` lane for interactive dispatch, View work navigation with a task visibility assertion, returning Home to account usage, tab closing, and subpage navigation. No native UI harness may run directly on the owner's screen.
+
+The browser journey uses the real Home view with synthetic existing tabs, an empty browser, stopped/missing installation states and a recoverable error. The persistent **Open VaporBrowser** action remains available when vapord is offline; clicking a tab row shows that specific tab. `BrowserOpenTests` exercise typed `listTabs` → `openTab` (only when empty) → `showWindow` RPC, service-start failure, installer recovery and repeated-click protection using a mock URLSession and injected process callbacks. Run headless native tests with full Xcode selected: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --disable-sandbox` under `host-run --lane=mac-native --mode=heavy`. The journey requires the `mac-ui` lane even though its windows are never ordered onscreen; do not add `--local` to bypass placement.
 
 ## iOS View Journey
 

@@ -117,6 +117,30 @@ enum SnapshotRenderer {
                 )
                 return AnyView(makeRoot(store: store))
             }),
+            ("12-browser-existing-tabs.png", {
+                let store = makeBrowserStore(nowSecs: baseNow)
+                return AnyView(makeRoot(store: store))
+            }),
+            ("13-browser-empty.png", {
+                let store = makeBrowserStore(nowSecs: baseNow)
+                store.browserStatus = .running(version: "0.3.0", tabs: [], profiles: [])
+                return AnyView(makeRoot(store: store))
+            }),
+            ("14-browser-stopped.png", {
+                let store = makeBrowserStore(nowSecs: baseNow)
+                store.browserStatus = .stopped(binaryPath: "/fixture/vapor-browser")
+                return AnyView(makeRoot(store: store))
+            }),
+            ("15-browser-missing.png", {
+                let store = makeBrowserStore(nowSecs: baseNow)
+                store.browserStatus = .notInstalled
+                return AnyView(makeRoot(store: store))
+            }),
+            ("16-browser-open-error.png", {
+                let store = makeBrowserStore(nowSecs: baseNow)
+                store.errorMessage = "This browser tab has closed. Refresh and choose another tab."
+                return AnyView(makeRoot(store: store))
+            }),
             ("08-home-busy-multiline.png", {
                 let sample = sampleActiveTasks(nowSecs: baseNow)
                 let tasks = (0..<8).map { index in
@@ -234,6 +258,12 @@ enum SnapshotRenderer {
 
     // MARK: - Realistic Synthetic State
 
+    private static func makeBrowserStore(nowSecs: UInt64) -> PoolStore {
+        let store = makeStore(nowSecs: nowSecs, page: .pool, tab: .home, tasks: [])
+        store.state.accounts = [sampleAccounts(nowSecs: nowSecs)[0]]
+        return store
+    }
+
     private static func makeCloudStore(nowSecs: UInt64) -> PoolStore {
         let store = makeStore(nowSecs: nowSecs, page: .pool, tab: .home, tasks: [])
         store.cloudToken = "fixture"
@@ -265,7 +295,12 @@ enum SnapshotRenderer {
         selectedProject: String? = nil,
         browserTabs: [BrowserTab]? = nil
     ) -> PoolStore {
-        let store = PoolStore()
+        // A replay must not load a real account or start lifecycle networking.
+        var environment = ProcessInfo.processInfo.environment
+        environment["VAPOR_DAEMON_URL"] = "http://127.0.0.1:7845"
+        let store = PoolStore(environment: environment, allowConnections: false,
+            storeCloudToken: { _ in }, linkCloudHost: { _, _ in }, clearCloudToken: {}, unlinkCloudHost: { _, _ in },
+            findBrowserExecutable: { nil }, startBrowserService: { _ in }, installBrowser: {})
         store.nowSecs = nowSecs
         store.page = page
         store.selectedTab = tab

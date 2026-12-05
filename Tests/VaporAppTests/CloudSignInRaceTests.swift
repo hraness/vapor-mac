@@ -35,6 +35,67 @@ private final class DeferredAuthProtocol: URLProtocol, @unchecked Sendable {
 
 final class CloudSignInRaceTests: XCTestCase {
     @MainActor
+    func testRetryFinishesBeforeSignOutUnlinksAndNextSignInStarts() async throws {
+        DeferredAuthProtocol.requests.reset()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [DeferredAuthProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        var finishLink: CheckedContinuation<Void, Never>?
+        var events: [String] = []
+        var linkedToken: String?
+        let store = PoolStore(session: session, environment: ["VAPOR_DAEMON_URL": "https://daemon.example"],
+            openVerificationURL: { _ in }, allowConnections: false, storeCloudToken: { _ in },
+            linkCloudHost: { token, _ in
+                events.append("link_started")
+                // Model a subprocess that needs time to exit after cancellation.
+                await withCheckedContinuation { finishLink = $0 }
+                linkedToken = token
+                events.append("link_finished")
+            }, clearCloudToken: {}, unlinkCloudHost: { token, _ in
+                events.append("unlink")
+                if linkedToken == token { linkedToken = nil }
+            })
+        store.cloudToken = "old-fixture-token"
+        let retry = Task { await store.retryCloudHostLink() }
+        try await waitUntil { finishLink != nil }
+        store.signOutOfCloud()
+        let nextSignIn = Task { await store.startCloudSignIn() }
+        defer {
+            finishLink?.resume()
+            finishLink = nil
+            store.cancelCloudSignIn()
+        }
+        // Any revoke already sent by an incorrect implementation must not leave
+        // unlink free to run while the old link can still write its credential.
+        try await Task.sleep(for: .milliseconds(50))
+        if DeferredAuthProtocol.requests.count > 0 {
+            XCTAssertEqual(DeferredAuthProtocol.requests.at(0).request.httpMethod, "DELETE")
+            try DeferredAuthProtocol.requests.at(0).replyJSON(["ok": true])
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(events, ["link_started"])
+        XCTAssertLessThanOrEqual(DeferredAuthProtocol.requests.count, 1)
+
+        finishLink?.resume()
+        finishLink = nil
+        await retry.value
+        try await waitForRequests(1)
+        if DeferredAuthProtocol.requests.count == 1 {
+            try DeferredAuthProtocol.requests.at(0).replyJSON(["ok": true])
+        }
+        try await waitUntil { events.contains("unlink") }
+        XCTAssertEqual(events, ["link_started", "link_finished", "unlink"])
+        XCTAssertNil(linkedToken, "A cancelled retry must not restore the old token after unlink.")
+        try await waitForRequests(2)
+        XCTAssertEqual(DeferredAuthProtocol.requests.at(1).request.url?.path, "/api/device/start")
+        try DeferredAuthProtocol.requests.at(1).reply(code: "NEXT-CODE")
+        await nextSignIn.value
+        XCTAssertEqual(store.cloudAuthSession?.userCode, "NEXT-CODE")
+        XCTAssertFalse(store.isLinkingCloudHost)
+    }
+
+    @MainActor
     func testHostLinkFailureSurvivesSuccessfulAuthAndReconnect() async throws {
         DeferredAuthProtocol.requests.reset()
         let configuration = URLSessionConfiguration.ephemeral
@@ -106,5 +167,12 @@ final class CloudSignInRaceTests: XCTestCase {
         }
         XCTAssertEqual(DeferredAuthProtocol.requests.count, count)
         if DeferredAuthProtocol.requests.count < count { throw URLError(.timedOut) }
+    }
+
+    @MainActor
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(4)
+        while !condition() && Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        if !condition() { throw URLError(.timedOut) }
     }
 }

@@ -297,6 +297,23 @@ struct PoolView: View {
 
                 Spacer(minLength: 6)
 
+                Button {
+                    Task { await store.openVaporBrowser() }
+                } label: {
+                    Text(store.isOpeningBrowser ? "Opening…" : "Open VaporBrowser")
+                        .font(VaporFont.regular(11.5))
+                        .foregroundStyle(VaporTheme.ink)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(store.isOpeningBrowser)
+                .keyboardShortcut("b", modifiers: [.command, .shift])
+                .help("Open VaporBrowser (⌘⇧B)")
+                .accessibilityLabel("Open VaporBrowser")
+                .accessibilityIdentifier("vapor.browser.open")
+
                 if canDispatch {
                     Button {
                         submitDispatch()
@@ -313,13 +330,6 @@ struct PoolView: View {
                     .keyboardShortcut(.return, modifiers: .command)
                     .help("Dispatch task (⌘↩)")
                     .accessibilityIdentifier("vapor.dispatch.send")
-                } else {
-                    HStack(spacing: 6) {
-                        Text("Toggle")
-                            .font(VaporFont.regular(12))
-                            .foregroundStyle(VaporTheme.inkMuted)
-                        VaporKeycap(text: "⌘⇧V")
-                    }
                 }
             }
             .padding(.horizontal, VaporTheme.horizontalMargin)
@@ -723,7 +733,9 @@ struct PoolView: View {
                 } else {
                     VStack(spacing: 2) {
                         ForEach(tabs.prefix(5)) { tab in
-                            BrowserTabRowView(tab: tab, isBusy: store.isBusy) {
+                            BrowserTabRowView(tab: tab, isBusy: store.isBusy, onShow: {
+                                Task { await store.openVaporBrowser(tabId: tab.tabId) }
+                            }) {
                                 Task { await store.closeBrowserTab(tabId: tab.tabId) }
                             }
                         }
@@ -900,6 +912,7 @@ struct PoolView: View {
 private struct BrowserTabRowView: View {
     let tab: BrowserTab
     let isBusy: Bool
+    let onShow: () -> Void
     let onClose: () -> Void
     @State private var isHovered = false
 
@@ -909,17 +922,25 @@ private struct BrowserTabRowView: View {
             : tab.title
 
         HStack(spacing: 8) {
-            Text(label)
-                .font(VaporFont.regular(12.5))
-                .foregroundStyle(VaporTheme.ink.opacity(0.92))
-                .lineLimit(1)
-                .truncationMode(.tail)
-
-            Spacer(minLength: 4)
-
-            if !tab.profile.isEmpty {
-                VaporMonoChip(text: tab.profile)
+            Button(action: onShow) {
+                HStack(spacing: 8) {
+                    Text(label)
+                        .font(VaporFont.regular(12.5))
+                        .foregroundStyle(VaporTheme.ink.opacity(0.92))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    if !tab.profile.isEmpty {
+                        VaporMonoChip(text: tab.profile)
+                    }
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help("Show \(label) in VaporBrowser")
+            .disabled(isBusy)
+            .accessibilityLabel("Open browser tab: \(label)")
+            .accessibilityIdentifier("vapor.browser.showTab.\(tab.tabId)")
 
             Button(action: onClose) {
                 Image(systemName: "xmark")
