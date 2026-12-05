@@ -112,7 +112,7 @@ APP_PID=$!
 find_ref() {
   local snap="$1"
   local pattern="$2"
-  echo "$snap" | grep -E "$pattern" | head -n 1 | grep -oE '@[[:alnum:]_-]+:e[0-9]+|@e[0-9]+' | head -n 1 || true
+  printf '%s\n' "$snap" | python3 "$ROOT_DIR/scripts/dogfood-find-ref.py" "$pattern"
 }
 
 ad() {
@@ -175,19 +175,13 @@ if [[ -z "$TASK_REF" ]] || ! echo "$SNAP_WORK" | grep -qi "dogfood"; then
 fi
 ad is "$TASK_REF" --property visible | python3 -c '
 import json, sys
-def visibility(value):
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, dict):
-        for key in ("visible", "value", "result", "data"):
-            if key in value:
-                result = visibility(value[key])
-                if result is not None:
-                    return result
-    return None
-if visibility(json.load(sys.stdin)) is not True:
+response = json.load(sys.stdin)
+data = response.get("data", {})
+if (response.get("ok") is not True or response.get("command") != "is"
+        or data.get("property") != "visible" or data.get("result") is not True
+        or data.get("ref") != sys.argv[1]):
     sys.exit("error: View work did not reveal a task row")
-'
+' "$TASK_REF"
 ad screenshot --app Vapor "$OUT_DIR/02-work.png"
 HOME_REF="$(find_ref "$SNAP_WORK" 'vapor\.tab\.home|Home')"
 if [[ -z "$HOME_REF" ]]; then
