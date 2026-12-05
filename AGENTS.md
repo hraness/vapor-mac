@@ -44,6 +44,12 @@ To smoke-test the scenario server standalone (headless, no UI):
 python3 scripts/scenario-server.py --self-test
 ```
 
+## README and site screenshots
+
+- `docs/images/*.png` are rendered by the app's own SwiftUI views with synthetic state (`Sources/VaporApp/MarketingRenderer.swift`, `Vapor --render-marketing <dir>`). No window opens and no daemon is contacted.
+- After a change to the menu's look or layout, regenerate them with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer host-run --lane=mac-native --mode=heavy --label=vapor-mac-screens -- bash scripts/render-marketing.sh`, look at each image, and commit them with the change. vapor.town serves copies from `apps/web/public/product/app-*.webp` in hraness/vaportown; update those too.
+- Keep the sample data plausible and free of real names, accounts and paths. Keep README claims to what ships: sending tasks needs Rex, Antigravity sessions do not switch at a limit, and a Claude reset needs the separate helper.
+
 ## Home View Journeys
 
 Cloud client changes require the real Worker golden fixture in `Tests/VaporMacCoreTests/Fixtures/cloud-contract-v1.json` to match vaportown byte for byte. Run `swift test` on macOS for the native auth-race and subprocess cancellation tests as well as core tests. `bash scripts/check-ios.sh` and `bash scripts/check-ios.sh Release` verify generated APNs configuration and both companion builds. No test may use a real token or provider account.

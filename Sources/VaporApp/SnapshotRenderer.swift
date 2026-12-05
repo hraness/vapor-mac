@@ -459,7 +459,7 @@ enum SnapshotRenderer {
         return writtenPaths
     }
 
-    private static func makeRoot(
+    static func makeRoot(
         store: PoolStore,
         overlayCoordinator: VaporOverlayCoordinator = VaporOverlayCoordinator(),
         canCheckForUpdates: Bool = false,
@@ -475,7 +475,7 @@ enum SnapshotRenderer {
         )
     }
 
-    private static func renderPNG<V: View>(view: V, to url: URL) throws {
+    static func renderPNG<V: View>(view: V, to url: URL) throws {
         let width = VaporTheme.panelWidth
         let height = VaporTheme.panelHeight
         let frame = NSRect(x: 0, y: 0, width: width, height: height)

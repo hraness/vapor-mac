@@ -59,9 +59,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return arguments[idx + 1]
     }
 
+    private static func marketingOutputDirectory(from arguments: [String]) -> String? {
+        guard let idx = arguments.firstIndex(of: "--render-marketing"),
+              arguments.indices.contains(idx + 1) else {
+            return nil
+        }
+        return arguments[idx + 1]
+    }
+
     static func main() {
         VaporFonts.register()
         let app = NSApplication.shared
+
+        if let outputDir = marketingOutputDirectory(from: CommandLine.arguments) {
+            setenv("VAPOR_DAEMON_URL", "http://127.0.0.1:7845", 1)
+            setenv("VAPOR_BROWSER_URL", "http://127.0.0.1:7846", 1)
+            app.setActivationPolicy(.prohibited)
+            do {
+                for path in try MarketingRenderer.renderAll(to: outputDir) {
+                    print(path)
+                }
+                Foundation.exit(0)
+            } catch {
+                fputs("error: \(error.localizedDescription)\n", stderr)
+                Foundation.exit(1)
+            }
+        }
 
         if let outputDir = snapshotOutputDirectory(from: CommandLine.arguments) {
             setenv("VAPOR_DAEMON_URL", "http://127.0.0.1:7845", 1)
