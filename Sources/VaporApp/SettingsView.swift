@@ -195,7 +195,7 @@ struct SettingsView: View {
 
                 Spacer()
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, VaporTheme.horizontalMargin)
             .padding(.vertical, 10)
 
             VaporHairline()

@@ -391,6 +391,7 @@ struct RootPopoverView: View {
             }
         }
         .frame(width: VaporTheme.panelWidth, height: VaporTheme.panelHeight, alignment: .top)
+        .clipped()
         .background(VaporTheme.panelBg)
         .clipShape(shape)
         .overlay(

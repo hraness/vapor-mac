@@ -2,6 +2,11 @@
 
 All notable changes to Vapor for macOS will be documented in this file.
 
+## 0.6.0
+
+- **Unified `Home` View — Accounts & Usage Front and Center** — Collapsed `Tasks` and `Pool` into a single `Home` tab (`Home | Activity`). Active tasks (`Blocked •`, `Working`, `Done`) render at the top only when non-empty and take zero vertical space when idle—removing the empty alphabetical project folder dump so enrolled accounts, `5h`/`7d` quota bars, `Limited · <countdown>` badges, `Probe` links when unprobed, `Claim Reset` actions, and the `Vapor Browser` companion are immediately visible.
+- **Strict `14pt` Geometric Symmetry & Truncated Project Pill** — Pinned `RootPopoverView` to `420×540pt` with `.clipped()`, enforced equal `14pt` horizontal margins across every screen and section, and capped the `[Project ▾]` menu pill at `148pt` with tail truncation so long repository names never widen the control row or shift the right-side toolbar icons.
+
 ## 0.5.0
 
 - **Rex-Native Matte Charcoal Design (`420×540pt`)** — Rebuilt the floating panel to sit seamlessly beside Rex: `#1e1f22` panel surface (`14pt` continuous corners, `1pt` `#ffffff@12%` rim), `#2a2b30` recessed command input & controls, flat `#28292e` borderless hover rows, `#26272b` recessed inset callouts for active/blocked tasks, and a `38pt` Rex-style bottom tab bar with `[⌘↩]` / `[⌘⇧V]` keycap hints.

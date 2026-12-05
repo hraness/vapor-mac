@@ -112,9 +112,8 @@ struct ActivityView: View {
                 .font(VaporFont.regular(12.5))
                 .foregroundStyle(VaporTheme.inkMuted)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 10)
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, VaporTheme.horizontalMargin)
         .padding(.top, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }

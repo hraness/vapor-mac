@@ -157,23 +157,15 @@ if ! echo "$SNAP_DISPATCHED" | grep -qi "dogfood"; then
 fi
 ad screenshot --app Vapor "$OUT_DIR/02-dispatched.png"
 
-echo "==> Switching to Pool tab & closing 1 browser tab..."
-POOL_TAB_REF="$(find_ref "$SNAP_DISPATCHED" 'vapor\.tab\.pool|Pool')"
-if [[ -z "$POOL_TAB_REF" ]]; then
-  echo "error: could not locate Pool tab" >&2
-  exit 1
-fi
-ad click "$POOL_TAB_REF"
-sleep 0.6
-
+echo "==> Closing 1 browser tab on Home..."
 SNAP_POOL="$(ad snapshot --app Vapor -i --compact)"
-echo "$SNAP_POOL" >"$OUT_DIR/03-pool-browser.snapshot.txt"
+echo "$SNAP_POOL" >"$OUT_DIR/03-home-browser.snapshot.txt"
 CLOSE_TAB_REF="$(find_ref "$SNAP_POOL" 'vapor\.browser\.closeTab\.|Close tab')"
 if [[ -n "$CLOSE_TAB_REF" ]]; then
   ad click "$CLOSE_TAB_REF"
   sleep 0.5
 fi
-ad screenshot --app Vapor "$OUT_DIR/03-pool-browser.png"
+ad screenshot --app Vapor "$OUT_DIR/03-home-browser.png"
 
 echo "==> Switching to Activity tab..."
 SNAP_POOL_AFTER="$(ad snapshot --app Vapor -i --compact)"

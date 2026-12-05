@@ -151,6 +151,7 @@ enum VaporTheme {
     static let panelHeight: CGFloat = 540
     static let panelCornerRadius: CGFloat = 14
     static let bottomBarHeight: CGFloat = 38
+    static let horizontalMargin: CGFloat = 14
 
     static func providerColor(_ provider: ProviderKind) -> Color {
         switch provider {
@@ -235,9 +236,8 @@ struct VaporSectionHeader<Trailing: View>: View {
 
             trailing()
         }
-        .padding(.horizontal, 10)
         .padding(.top, 10)
-        .padding(.bottom, 4)
+        .padding(.bottom, 5)
     }
 }
 
@@ -619,7 +619,7 @@ struct VaporSubpageBottomBar: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, VaporTheme.horizontalMargin)
             .frame(height: VaporTheme.bottomBarHeight)
             .background(VaporTheme.panelBg)
         }
