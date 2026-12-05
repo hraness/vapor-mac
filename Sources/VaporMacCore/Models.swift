@@ -2,8 +2,8 @@ import Foundation
 
 /// Build and distribution metadata for Vapor for macOS.
 public enum VaporMacVersion {
-    public static let current = "0.9.2"
-    public static let buildNumber = "20"
+    public static let current = "0.9.3"
+    public static let buildNumber = "21"
     public static let sparklePublicKey = "q3Sn8WkrC5wZWxnaTYiCt/EMw2ioJXjHJ+vm21jgf2Q="
 }
 

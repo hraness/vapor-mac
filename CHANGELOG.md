@@ -2,9 +2,8 @@
 
 All notable changes to Vapor for macOS will be documented in this file.
 
-## 0.9.2
+## 0.9.3
 
-- **The panel stays open.** Clicking the menu bar icon opened the panel and then closed it again. On current macOS the icon is drawn by a system process, so the release of that same click was read as a click somewhere else. The panel now closes only for a click that both starts and ends outside it, or a click on the icon. Dragging a file onto the panel still works. Copy Diagnostics now records why the panel opened or closed.
 - **Reset sign-in for accounts pinned to this Mac** — Accounts added with `vapor accounts add --host` keep their reset **Sign in** button on the Mac they belong to. Vapor now asks the local daemon which Mac it is, instead of only learning host IDs from Cloud Relay.
 - **Dismiss the right task** — Task IDs can repeat across Macs. Dismissing a session now targets the Mac of the row you clicked, on both Mac and iOS.
 - **Refresh all Macs on iOS** — With **All Macs** selected, refresh probes every online Mac instead of whichever one the relay picked first.
@@ -16,6 +15,10 @@ All notable changes to Vapor for macOS will be documented in this file.
 - **Lighter Home** — Countdowns and relative times update on their own, so the whole Home list is no longer redrawn every second. The menu bar icon is read once.
 - Install commands for `vapor` and Vapor Browser use immutable release tags instead of the `main` branch. Daemon commands time out after 30 seconds. The diagnostics log keeps its previous file when it rolls over. iOS no longer logs the device code or account email.
 - The release workflow is pinned to a reviewed commit of the shared Hraness release workflow, and Browser admission authenticates its GitHub API reads so a busy runner can't fail a release.
+
+## 0.9.2
+
+- **The panel stays open.** Clicking the menu bar icon opened the panel and then closed it again. On current macOS the icon is drawn by a system process, so the release of that same click was read as a click somewhere else. The panel now closes only for a click that both starts and ends outside it, or a click on the icon. Dragging a file onto the panel still works. Copy Diagnostics now records why the panel opened or closed.
 
 ## 0.9.1
 
