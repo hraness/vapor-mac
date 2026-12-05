@@ -42,9 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var globalHotkey: GlobalHotkey?
     private var escapeKeyMonitor: Any?
     private var clickOutsideMonitor: Any?
-    /// The press now held outside the panel has moved: it is a drag, perhaps of a file on
-    /// its way to the prompt, not a click away.
-    private var outsidePressIsDrag = false
+    /// Decides which clicks outside the panel close it (see `OutsidePressTracker`).
+    private var outsidePress = OutsidePressTracker()
+    /// One physical click on the menu bar icon toggles the panel once.
+    private var toggleGate = PanelToggleGate()
     private var isClosingPanel = false
 
     private static var isWindowMode: Bool {
@@ -182,7 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if self.store.page != .pool {
                 self.store.page = .pool
             } else if isPanelEvent {
-                self.closePanel()
+                self.closePanel(reason: "escape")
             }
             return nil
         }
@@ -253,7 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // strand it.
         guard let panel, !store.isChoosingFiles else { return }
         if panel.isVisible && (panel.isKeyWindow || NSApplication.shared.isActive) {
-            closePanel()
+            closePanel(reason: "hotkey")
             return
         }
         store.page = .pool
@@ -262,11 +263,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func togglePanel(_ sender: AnyObject?) {
         guard let panel, !store.isChoosingFiles else { return }
+        guard toggleGate.allow(at: ProcessInfo.processInfo.systemUptime) else { return }
         if panel.isVisible {
-            closePanel()
+            closePanel(reason: "icon")
         } else {
             showPanel(focusPrompt: false)
         }
+    }
+
+    /// The menu bar icon's frame on screen, a little generous, so a click that lands on its
+    /// edge still counts as a click on the icon.
+    private var statusItemScreenFrame: CGRect? {
+        guard let button = statusItem?.button, let window = button.window else { return nil }
+        let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+        guard frame.width > 0, frame.height > 0 else { return nil }
+        return frame.insetBy(dx: -4, dy: -6)
     }
 
     private func showPanel(focusPrompt: Bool = false) {
@@ -280,6 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // terminals/editors never lose active-application appearance or dim/fade on screen.
         panel.orderFrontRegardless()
         panel.makeKey()
+        store.recordPanelEvent("panel_opened", detail: focusPrompt ? "hotkey" : "icon")
         store.setPopoverOpen(true)
         installClickOutsideMonitor()
         if focusPrompt {
@@ -287,7 +299,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func closePanel() {
+    private func closePanel(reason: String = "request") {
+        if panel?.isVisible == true {
+            store.recordPanelEvent("panel_closed", detail: reason)
+        }
         isClosingPanel = true
         overlayCoordinator.dismiss()
         isClosingPanel = false
@@ -336,31 +351,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func installClickOutsideMonitor() {
         removeClickOutsideMonitor()
-        // A click in another app closes the panel. It closes when the button comes up,
-        // not when it goes down: a press that turns into a drag may be a file being
-        // carried to the prompt, and the panel has to be there to receive it.
+        outsidePress = OutsidePressTracker()
+        // A click in another app closes the panel when the button comes up, so a file can
+        // be dragged in. The release of the click that opened the panel, and any click on
+        // the menu bar icon, are not ours: on current macOS the icon lives in a system
+        // process, so those clicks are reported here as clicks in another app.
         clickOutsideMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown]
         ) { [weak self] event in
             let type = event.type
-            Task { @MainActor in
-                guard let self else { return }
+            let location = NSEvent.mouseLocation
+            MainActor.assumeIsolated {
+                guard let self, let panel = self.panel, panel.isVisible else { return }
+                let pressEvent: OutsidePressTracker.Event
                 switch type {
-                case .leftMouseDown:
-                    self.outsidePressIsDrag = false
-                case .leftMouseDragged:
-                    self.outsidePressIsDrag = true
-                default:
-                    let wasDrag = type == .leftMouseUp && self.outsidePressIsDrag
-                    self.outsidePressIsDrag = false
-                    // A drag that ends on the panel is a drop; one that ends anywhere else
-                    // (selecting text, moving a window) is the person working elsewhere.
-                    let endedOnPanel = self.panel.map { $0.isVisible && $0.frame.contains(NSEvent.mouseLocation) } ?? false
-                    // A file chooser opened from the panel is this app's own window in
-                    // another process; a click in it is not a click away from the panel.
-                    guard !(wasDrag && endedOnPanel), !self.store.isChoosingFiles else { return }
-                    self.closePanel()
+                case .leftMouseDown: pressEvent = .leftDown(location)
+                case .leftMouseDragged: pressEvent = .leftDragged
+                case .leftMouseUp: pressEvent = .leftUp(location)
+                default: pressEvent = .rightDown(location)
                 }
+                let decision = self.outsidePress.handle(
+                    pressEvent,
+                    panel: panel.frame,
+                    anchor: self.statusItemScreenFrame
+                )
+                // A file chooser opened from the panel is this app's own window in
+                // another process; a click in it is not a click away from the panel.
+                guard decision == .close, !self.store.isChoosingFiles else { return }
+                self.closePanel(reason: "click_outside")
             }
         }
     }

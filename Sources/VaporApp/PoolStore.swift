@@ -407,6 +407,12 @@ final class PoolStore {
         }
     }
 
+    /// Notes why the panel opened or closed, so a panel that closes when it should not
+    /// can be explained from Copy Diagnostics.
+    func recordPanelEvent(_ event: String, detail: String) {
+        recorder.record(level: .info, event: event, detail: detail)
+    }
+
     func showNotice(_ newNotice: VaporNotice) {
         notice = newNotice
         if newNotice.tone == .error {
