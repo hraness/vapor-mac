@@ -48,6 +48,8 @@ Cloud client changes require the real Worker golden fixture in `Tests/VaporMacCo
 
 The offscreen `cloud-host-and-auth-recovery` journey renders real Mac views with synthetic host, subscription and device-approval state. Replay it with the pinned `ra walk` command below in the `mac-ui` lane. It checks layout and state projection; the actual Worker integration and Swift network tests cover protocol behavior. Signed iOS distribution and real APNs delivery need separate live evidence.
 
+Cloud fixtures use an injected cloud connection mode with a fixture token while retaining a saved local endpoint. Initialization still overrides the local endpoint to skip Keychain, disables lifecycle connections, and injects no-op service/auth writers. Inspect both disconnected and subscription-gated checkpoints: they must offer Cloud Relay retry/sign-in/upgrade recovery without starting or installing the local daemon. `CloudRecoveryTests` verify billing recheck and subscription recovery with mocked HTTP.
+
 Start with the pinned journey map:
 
 ```bash

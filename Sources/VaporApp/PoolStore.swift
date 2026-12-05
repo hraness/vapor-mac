@@ -450,6 +450,14 @@ final class PoolStore {
         }
     }
 
+    func retryCloudConnection() async {
+        let mode = connectionMode
+        guard mode.isCloudRelay else { reconnect(); return }
+        await refreshCloudBilling()
+        guard connectionMode == mode, isSignedInToCloud, !state.subscriptionRequired else { return }
+        reconnect()
+    }
+
     func signOutOfCloud() {
         cancelCloudSignIn()
         let generation = cloudAuthGeneration

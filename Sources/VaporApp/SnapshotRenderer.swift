@@ -141,6 +141,13 @@ enum SnapshotRenderer {
                 store.errorMessage = "This browser tab has closed. Refresh and choose another tab."
                 return AnyView(makeRoot(store: store))
             }),
+            ("17-cloud-offline-recovery.png", {
+                let store = makeCloudStore(nowSecs: baseNow)
+                store.state.connection = .disconnected
+                precondition(store.connectionMode.isCloudRelay)
+                precondition(store.endpoint.isLocalLoopback)
+                return AnyView(makeRoot(store: store))
+            }),
             ("08-home-busy-multiline.png", {
                 let sample = sampleActiveTasks(nowSecs: baseNow)
                 let tasks = (0..<8).map { index in
@@ -295,7 +302,9 @@ enum SnapshotRenderer {
     }
 
     private static func makeCloudStore(nowSecs: UInt64) -> PoolStore {
-        let store = makeStore(nowSecs: nowSecs, page: .pool, tab: .home, tasks: [])
+        let store = makeStore(nowSecs: nowSecs, page: .pool, tab: .home, tasks: [],
+            mode: .cloudRelay(baseURL: RelayConnectionMode.defaultCloudRelayURL, token: "fixture"))
+        store.useCloudRelay = true
         store.cloudToken = "fixture"
         store.cloudBilling = CloudBillingStatus(plan: "pro", active: true)
         store.state.hosts = [
@@ -323,14 +332,15 @@ enum SnapshotRenderer {
         tasks: [TaskRecord],
         dispatchPrompt: String = "",
         selectedProject: String? = nil,
-        browserTabs: [BrowserTab]? = nil
+        browserTabs: [BrowserTab]? = nil,
+        mode: RelayConnectionMode? = nil
     ) -> PoolStore {
         // A replay must not load a real account or start lifecycle networking.
         var environment = ProcessInfo.processInfo.environment
         environment["VAPOR_DAEMON_URL"] = "http://127.0.0.1:7845"
         let store = PoolStore(environment: environment, allowConnections: false,
             storeCloudToken: { _ in }, linkCloudHost: { _, _ in }, clearCloudToken: {}, unlinkCloudHost: { _, _ in },
-            findBrowserExecutable: { nil }, startBrowserService: { _ in }, installBrowser: {})
+            findBrowserExecutable: { nil }, startBrowserService: { _ in }, installBrowser: {}, connectionModeOverride: mode)
         store.nowSecs = nowSecs
         store.page = page
         store.selectedTab = tab

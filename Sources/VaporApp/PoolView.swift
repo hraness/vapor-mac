@@ -858,10 +858,34 @@ struct PoolView: View {
 
     private var disconnectedView: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VaporSectionHeader("vapord offline", dotColor: VaporTheme.err)
+            VaporSectionHeader(store.connectionMode.isCloudRelay ? "Cloud Relay" : "vapord offline", dotColor: VaporTheme.err)
 
             VStack(alignment: .leading, spacing: 10) {
-                if store.endpoint.isLocalLoopback {
+                if store.connectionMode.isCloudRelay {
+                    Text(store.state.subscriptionRequired
+                         ? "Upgrade to Vapor Pro, then check your subscription to reconnect your Macs."
+                         : "Reconnect to vapor.town to see your Macs, tasks and accounts.")
+                        .font(VaporFont.regular(12.5))
+                        .foregroundStyle(VaporTheme.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        if store.isSignedInToCloud {
+                            Button(store.state.subscriptionRequired ? "Check Subscription" : "Retry Cloud Relay") {
+                                Task { await store.retryCloudConnection() }
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .inverted))
+                            .disabled(store.isBusy)
+                            .accessibilityIdentifier("vapor.cloud.retry")
+                        }
+                        Button(store.isSignedInToCloud ? "Sign In Again" : "Sign In") {
+                            store.page = .settings
+                            Task { await store.startCloudSignIn() }
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .secondary))
+                        .disabled(store.isSigningInToCloud)
+                        .accessibilityIdentifier("vapor.cloud.recoverySignIn")
+                    }
+                } else if store.connectionMode.isLocalLoopback {
                     if store.localDaemonPath != nil {
                         Text("Local vapord is installed but not responding at \(store.endpoint.rawString).")
                             .font(VaporFont.regular(12.5))
@@ -908,7 +932,7 @@ struct PoolView: View {
                         }
                     }
                 } else {
-                    Text("Remote daemon: \(store.endpoint.rawString)")
+                    Text("Remote daemon: \(store.connectionMode.displayURLString)")
                         .font(VaporFont.regular(12))
                         .foregroundStyle(VaporTheme.inkMuted)
                     Button("Reconnect") {
@@ -990,19 +1014,20 @@ struct PoolView: View {
     }
 
     private var connectionSubtitle: String {
+        let service = store.connectionMode.isCloudRelay ? "Cloud Relay" : "vapord"
         switch store.state.connection {
         case .connected:
             let readyCount = store.state.accounts.filter { $0.readiness.isReady }.count
             if store.state.accounts.isEmpty {
-                return "vapord online"
+                return "\(service) online"
             }
-            return "\(readyCount) ready · vapord online"
+            return "\(readyCount) ready · \(service) online"
         case .connecting:
             return "connecting..."
         case .reconnecting(let attempt, _):
             return "reconnecting (#\(attempt))..."
         case .disconnected:
-            return "vapord offline"
+            return "\(service) offline"
         }
     }
 }

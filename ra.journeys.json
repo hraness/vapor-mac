@@ -71,8 +71,13 @@
           "image": "08-cloud-host-control.png"
         },
         {
+          "action": "Disconnect Cloud Relay while a local loopback endpoint remains saved.",
+          "expect": "Cloud retry and sign-in actions appear; local daemon start or install is not offered for the remote failure.",
+          "image": "17-cloud-offline-recovery.png"
+        },
+        {
           "action": "Remove the active subscription.",
-          "expect": "The Pro upgrade affordance appears and disconnected cloud state contains no previous tasks.",
+          "expect": "The Pro upgrade affordance and Check Subscription action appear; disconnected cloud state contains no previous tasks or local daemon recovery action.",
           "image": "09-cloud-subscription.png"
         },
         {
@@ -95,6 +100,7 @@
         "Sources/VaporApp/PoolView.swift",
         "Sources/VaporApp/SettingsView.swift",
         "Sources/VaporApp/SnapshotRenderer.swift",
+        "Tests/VaporAppTests/CloudRecoveryTests.swift",
         "Tests/VaporMacCoreTests/CloudRelayAndMultiHostTests.swift"
       ]
     },
