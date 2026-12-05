@@ -30,14 +30,14 @@ struct TasksView: View {
     }
 
     var body: some View {
-        if !store.state.tasks.isEmpty {
+        if !visibleTasks.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
                 if !completedOnly && !blockedTasks.isEmpty {
                     VaporSectionHeader("Blocked", dotColor: VaporTheme.err)
                         .padding(.horizontal, VaporTheme.horizontalMargin)
                     VStack(spacing: 2) {
                         ForEach(blockedTasks) { task in
-                            TaskRowView(task: task, store: store)
+                            TaskRowView(task: task, store: store, showHostBadge: showHostBadges)
                         }
                     }
                     .padding(.horizontal, 6)
@@ -48,7 +48,7 @@ struct TasksView: View {
                         .padding(.horizontal, VaporTheme.horizontalMargin)
                     VStack(spacing: 2) {
                         ForEach(workingTasks) { task in
-                            TaskRowView(task: task, store: store)
+                            TaskRowView(task: task, store: store, showHostBadge: showHostBadges)
                         }
                     }
                     .padding(.horizontal, 6)
@@ -59,7 +59,7 @@ struct TasksView: View {
                         .padding(.horizontal, VaporTheme.horizontalMargin)
                     VStack(spacing: 2) {
                         ForEach(doneTasks) { task in
-                            TaskRowView(task: task, store: store)
+                            TaskRowView(task: task, store: store, showHostBadge: showHostBadges)
                         }
                     }
                     .padding(.horizontal, 6)

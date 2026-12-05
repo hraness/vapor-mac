@@ -9,6 +9,35 @@ final class CloudRelayAndMultiHostTests: XCTestCase {
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
 
+    /// Exact bytes from vaportown's real Worker/SQLite cloud-contract integration test.
+    func testActualWorkerCloudContractFixture() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "cloud-contract-v1", withExtension: "json", subdirectory: "Fixtures"))
+        let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        func decode<T: Decodable>(_ type: T.Type, _ key: String) throws -> T {
+            try decoder.decode(type, from: JSONSerialization.data(withJSONObject: XCTUnwrap(fixture[key])))
+        }
+        let start = try decode(DeviceAuthStartResponse.self, "deviceStart")
+        XCTAssertEqual(start.interval, 3)
+        XCTAssertEqual(start.expiresAtMs, 1_765_000_720_000)
+        let poll = try decode(DeviceAuthPollResponse.self, "devicePoll")
+        XCTAssertEqual(poll.email, "fixture@example.test")
+        XCTAssertNotNil(poll.accessToken)
+        XCTAssertEqual(try decode(RegisteredDevice.self, "pushResponse").environment, "sandbox")
+        XCTAssertTrue(try decode(CloudBillingStatus.self, "billingStatus").isPro)
+        XCTAssertEqual(try decode(HealthResponse.self, "relayHealth").status, "ok")
+        XCTAssertEqual(try decode([HostSummary].self, "hosts").first?.hostId, "mac-studio")
+        XCTAssertEqual(try decode([TaskRecord].self, "tasks").first?.hostId, "mac-studio")
+        XCTAssertEqual(try decode([ProjectInfo].self, "projects").first?.hostId, "mac-studio")
+        let snapshot = try decode(PoolSnapshot.self, "snapshot")
+        XCTAssertFalse(snapshot.accounts.isEmpty)
+        XCTAssertEqual(snapshot.accounts.first?.hostId, "mac-studio")
+        XCTAssertNil(snapshot.accounts.first?.configDir)
+        guard case .snapshot(let eventSnapshot) = try decode(PoolEvent.self, "snapshotEvent") else {
+            return XCTFail("Worker must send a canonical flat snapshot event")
+        }
+        XCTAssertEqual(eventSnapshot, snapshot)
+    }
+
     func testMultiHostTaskProjectDispatchAndHostSummaryDecoding() throws {
         let taskJSON = """
         {
@@ -86,12 +115,12 @@ final class CloudRelayAndMultiHostTests: XCTestCase {
     func testCloudAuthBillingAndPushModelsDecoding() throws {
         let startJSON = """
         {
-          "device_code": "dev-123",
-          "user_code": "VAPR-9876",
-          "verification_url": "https://vapor.town/device",
-          "verification_url_complete": "https://vapor.town/device?code=VAPR-9876",
-          "expires_in": 600,
-          "interval": 5
+          "ok": true,
+          "deviceCode": "dev-123",
+          "userCode": "VAPR-9876",
+          "verificationUrl": "https://vapor.town/device?code=VAPR-9876",
+          "expiresAtMs": 1765000600000,
+          "intervalSecs": 3
         }
         """
         let start = try decoder.decode(DeviceAuthStartResponse.self, from: Data(startJSON.utf8))
@@ -101,15 +130,16 @@ final class CloudRelayAndMultiHostTests: XCTestCase {
         let pollJSON = """
         {
           "status": "approved",
-          "access_token": "vpr_live_secret",
-          "email": "dev@vapor.town",
-          "plan": "pro"
+          "token": "vpt_fixture",
+          "user": { "id": "user-1", "email": "dev@vapor.town" },
+          "subscription": { "plan": "pro", "active": true, "status": "active" }
         }
         """
         let poll = try decoder.decode(DeviceAuthPollResponse.self, from: Data(pollJSON.utf8))
         XCTAssertEqual(poll.status, "approved")
-        XCTAssertEqual(poll.accessToken, "vpr_live_secret")
+        XCTAssertEqual(poll.accessToken, "vpt_fixture")
         XCTAssertEqual(poll.email, "dev@vapor.town")
+        XCTAssertEqual(poll.plan, "pro")
 
         let billingJSON = """
         {
@@ -127,17 +157,85 @@ final class CloudRelayAndMultiHostTests: XCTestCase {
 
         let deviceJSON = """
         {
-          "id": "dev-ios-1",
-          "platform": "ios",
-          "environment": "sandbox",
-          "token_tail": "a1b2c3d4",
-          "registered_at_secs": 1765000200
+          "ok": true,
+          "deviceId": "dev-ios-1",
+          "environment": "sandbox"
         }
         """
         let device = try decoder.decode(RegisteredDevice.self, from: Data(deviceJSON.utf8))
         XCTAssertEqual(device.id, "dev-ios-1")
         XCTAssertEqual(device.environment, "sandbox")
-        XCTAssertEqual(device.tokenTail, "a1b2c3d4")
+        XCTAssertNil(device.tokenTail)
+    }
+
+    func testCloudAPIUsesServerDeviceAndPushRequestShapes() throws {
+        let client = VaporClient(mode: .cloudRelay(baseURL: RelayConnectionMode.defaultCloudRelayURL, token: "fixture-token"))
+        let start = try client.buildStartDeviceAuthRequest(deviceName: "My iPhone", kind: "ios")
+        XCTAssertEqual(start.url?.path, "/api/device/start")
+        XCTAssertNil(start.value(forHTTPHeaderField: "Authorization"))
+        let startBody = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(start.httpBody)) as? [String: String])
+        XCTAssertEqual(startBody, ["deviceName": "My iPhone", "kind": "ios"])
+
+        let poll = try client.buildPollDeviceAuthRequest(deviceCode: "fixture-code")
+        XCTAssertEqual(poll.url?.path, "/api/device/poll")
+        let pollBody = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(poll.httpBody)) as? [String: String])
+        XCTAssertEqual(pollBody, ["deviceCode": "fixture-code"])
+
+        let push = try JSONEncoder().encode(PushTokenRegistrationRequest(apnsToken: "aabbcc", environment: "sandbox"))
+        let pushBody = try XCTUnwrap(JSONSerialization.jsonObject(with: push) as? [String: String])
+        XCTAssertEqual(pushBody["apnsToken"], "aabbcc")
+        XCTAssertNil(pushBody["apns_token"])
+    }
+
+    func testStructuredServerErrorsRemainReadable() {
+        let body = Data(#"{"ok":false,"error":{"code":"NO_HOSTS","message":"Connect a Mac first."}}"#.utf8)
+        XCTAssertEqual(VaporClient.classifyHTTPError(statusCode: 503, data: body), .httpError(statusCode: 503, message: "Connect a Mac first."))
+        let upgrade = Data(#"{"error":{"code":"SUBSCRIPTION_REQUIRED","message":"Vapor Pro is required."},"upgrade_url":"https://vapor.town/pricing"}"#.utf8)
+        XCTAssertEqual(VaporClient.classifyHTTPError(statusCode: 402, data: upgrade), .subscriptionRequired(upgradeURL: RelayConnectionMode.defaultPricingURL, message: "Vapor Pro is required."))
+    }
+
+    func testPushMetadataRoutesQuotaAlertsAndTaskAttentionToTheirHost() throws {
+        let quota = Data(#"{"aps":{"category":"VAPOR_RESET"},"vapor":{"eventType":"reset_eligible","hostId":"studio","accountId":"codex:work"}}"#.utf8)
+        let quotaRoute = try decoder.decode(PushRoute.self, from: quota)
+        XCTAssertEqual(quotaRoute.destination, .pool)
+        XCTAssertEqual(quotaRoute.hostId, "studio")
+        let task = Data(#"{"aps":{"category":"VAPOR_TASK"},"vapor":{"eventType":"task_updated","hostId":"mini","taskId":"task-9"}}"#.utf8)
+        let taskRoute = try decoder.decode(PushRoute.self, from: task)
+        XCTAssertEqual(taskRoute.destination, .tasks)
+        XCTAssertEqual(taskRoute.taskId, "task-9")
+        XCTAssertEqual(taskRoute.hostId, "mini")
+    }
+
+    func testCloudTokensRequireTLSExceptExplicitLoopback() throws {
+        for raw in ["http://remote.example/api/relay", "https://user:pass@remote.example/api/relay", "https://remote.example/api/relay?token=x"] {
+            let client = VaporClient(mode: .cloudRelay(baseURL: URL(string: raw)!, token: "fixture"))
+            XCTAssertThrowsError(try client.buildRequest(method: "GET", path: "/v1/tasks"))
+            XCTAssertThrowsError(try client.buildWebSocketRequest())
+        }
+        let local = VaporClient(mode: .cloudRelay(baseURL: URL(string: "http://127.0.0.1:8080/api/relay")!, token: "fixture"))
+        XCTAssertEqual(try local.buildRequest(method: "GET", path: "/v1/tasks").url?.scheme, "http")
+        let auth = VaporClient(mode: .local(.defaultLocal), cloudBaseURL: URL(string: "http://remote.example")!)
+        XCTAssertThrowsError(try auth.buildStartDeviceAuthRequest(deviceName: "iPhone", kind: "ios"))
+    }
+
+    func testDuplicateAccountIdsAndLeaseTokensStayScopedToTheirHosts() {
+        let studio = AccountRecord(id: "codex:work", label: "Work", provider: .codex, hostId: "studio", readiness: .ready)
+        let mini = AccountRecord(id: "codex:work", label: "Work", provider: .codex, hostId: "mini", readiness: .ready)
+        var state = PoolState(accounts: [studio, mini], selectedHostId: "studio")
+        XCTAssertNotEqual(studio.hostIdentity, mini.hostIdentity)
+        XCTAssertEqual(state.filteredAccounts, [studio])
+        var heldMini = mini
+        heldMini.readiness = .held(reason: "Held remotely")
+        _ = PoolReducer.reduce(state: &state, event: .accountUpdated(heldMini), nowSecs: 1, hostId: "mini")
+        XCTAssertEqual(state.accounts[0].readiness, .ready)
+        XCTAssertEqual(state.accounts[1].readiness, heldMini.readiness)
+        for host in ["studio", "mini"] {
+            let lease = Lease(token: 1, sessionId: "session-\(host)", hostId: host, accountId: "codex:work", provider: .codex, tier: .frontier, acquiredAtSecs: 1, expiresAtSecs: 60)
+            _ = PoolReducer.reduce(state: &state, event: .leaseAcquired(lease), nowSecs: 1, hostId: host)
+        }
+        XCTAssertEqual(state.leases.count, 2)
+        _ = PoolReducer.reduce(state: &state, event: .leaseReleased(token: 1, sessionId: "session-mini"), nowSecs: 2, hostId: "mini")
+        XCTAssertEqual(state.leases.map(\.hostId), ["studio"])
     }
 
     func testPoolReducerHostFilteringAndSubscriptionGating() {

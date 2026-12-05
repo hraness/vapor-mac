@@ -2,6 +2,13 @@
 
 All notable changes to Vapor for macOS will be documented in this file.
 
+## 0.7.0
+
+- Share wire models, authenticated networking, secure token storage and visual components with a new iOS 17+ companion.
+- Connect the local Mac to Cloud Relay through device approval and secure CLI linking. Browse hosts, target dispatch and account actions, and recover revoked or expired access.
+- Add APNs signing configuration, push registration and host-aware notification navigation. The iOS app includes the canonical icon and fonts; signed distribution and physical-device delivery require separate release qualification.
+- Pin the Apple client to a contract fixture produced by the actual Worker integration test, and cover auth races and native subprocess cancellation.
+
 ## 0.6.0
 
 - **Unified `Home` View — Accounts & Usage Front and Center** — Collapsed `Tasks` and `Pool` into a single `Home` tab (`Home | Activity`). Blocked and working tasks render first only when present; completed history follows accounts and browser status so finished tasks never bury quota bars. Removed the empty alphabetical project folder dump and added `Probe` links when usage is unavailable.

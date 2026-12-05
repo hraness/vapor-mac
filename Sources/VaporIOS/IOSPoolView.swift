@@ -9,6 +9,11 @@ struct IOSPoolView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                if store.state.hosts.count > 1 {
+                    VaporHostFilterBar(hosts: store.state.hosts, selectedHostId: store.state.selectedHostId) {
+                        store.selectHost($0)
+                    }
+                }
                 if store.state.subscriptionRequired {
                     VaporUpgradeBanner(
                         upgradeURL: store.state.upgradeURL ?? RelayConnectionMode.defaultPricingURL
@@ -17,7 +22,7 @@ struct IOSPoolView: View {
                     .padding(.vertical, 8)
                 }
 
-                if store.state.accounts.isEmpty {
+                if store.state.filteredAccounts.isEmpty {
                     ScrollView {
                         VaporStatusCard(
                             title: "No pooled accounts yet",
@@ -30,7 +35,7 @@ struct IOSPoolView: View {
                     }
                 } else {
                     List {
-                        ForEach(store.state.accounts) { account in
+                        ForEach(store.state.filteredAccounts, id: \.hostIdentity) { account in
                             accountRow(account)
                                 .listRowBackground(VaporTheme.panelBg)
                         }
@@ -85,7 +90,7 @@ struct IOSPoolView: View {
                 if account.usage?.earnedResetAvailable == true {
                     Button("Claim Reset") {
                         Task {
-                            if let url = await store.claimReset(accountId: account.id) {
+                            if let url = await store.claimReset(accountId: account.id, hostId: account.hostId ?? account.pinnedHost) {
                                 await UIApplication.shared.open(url)
                             }
                         }
@@ -97,11 +102,11 @@ struct IOSPoolView: View {
                 Menu {
                     if account.readiness.isHeld {
                         Button("Unhold Account") {
-                            Task { await store.unholdAccount(id: account.id) }
+                            Task { await store.unholdAccount(id: account.id, hostId: account.hostId ?? account.pinnedHost) }
                         }
                     } else {
                         Button("Hold Account") {
-                            Task { await store.holdAccount(id: account.id) }
+                            Task { await store.holdAccount(id: account.id, hostId: account.hostId ?? account.pinnedHost) }
                         }
                     }
                 } label: {

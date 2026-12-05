@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import VaporMacCore
 
 enum IOSTab: String, CaseIterable, Hashable, Sendable {
@@ -14,6 +15,7 @@ enum IOSTab: String, CaseIterable, Hashable, Sendable {
 final class IOSPoolStore {
     var state = PoolState()
     var selectedTab: IOSTab = .tasks
+    var pushTaskId: String?
     var nowSecs: UInt64 = UInt64(Date().timeIntervalSince1970)
     var isBusy = false
     var errorMessage: String?
@@ -37,7 +39,9 @@ final class IOSPoolStore {
     private var refreshTask: Task<Void, Never>?
     private var tickTask: Task<Void, Never>?
     private var authPollTask: Task<Void, Never>?
+    private var authGeneration = UUID()
     private var inFlightCount = 0
+    private var taskMutationGeneration: UInt64 = 0
 
     var isSignedIn: Bool {
         guard let cloudToken else { return false }
@@ -45,11 +49,8 @@ final class IOSPoolStore {
     }
 
     var apnsEnvironment: String {
-        #if DEBUG
-        return "sandbox"
-        #else
-        return "production"
-        #endif
+        Bundle.main.object(forInfoDictionaryKey: "VaporAPNSEnvironment") as? String == "development"
+            ? "sandbox" : "production"
     }
 
     var client: VaporClient {
@@ -89,6 +90,7 @@ final class IOSPoolStore {
 
     func handleSceneDidEnterBackground() {
         stopTickTimer()
+        stopConnection()
     }
 
     func start() {
@@ -101,40 +103,47 @@ final class IOSPoolStore {
 
     func reconnect() {
         errorMessage = nil
+        stopConnection()
+        PoolReducer.markDisconnected(state: &state)
+        if isSignedIn { start() }
+    }
+
+    private func stopConnection() {
         wsLoopTask?.cancel()
         activeSocket?.cancel(with: .goingAway, reason: nil)
         wsLoopTask = nil
         activeSocket = nil
         refreshTask?.cancel()
         refreshTask = nil
-        PoolReducer.markDisconnected(state: &state)
-        if isSignedIn {
-            start()
-        }
+        taskMutationGeneration &+= 1
     }
 
     // MARK: - Sign In / Sign Out (`vapor.town`)
 
     func startSignIn() async -> URL? {
         cancelSignIn()
+        let generation = authGeneration
         isSigningIn = true
         errorMessage = nil
 
         do {
-            let startResp = try await client.startDeviceAuth()
+            let startResp = try await client.startDeviceAuth(deviceName: UIDevice.current.name, kind: "ios")
+            guard !Task.isCancelled, authGeneration == generation else { return nil }
             deviceAuth = startResp
             recorder.record(level: .info, event: "ios_auth_started", detail: startResp.userCode)
             let interval = max(2, startResp.interval)
-            let deadline = Date().addingTimeInterval(TimeInterval(max(60, startResp.expiresIn)))
+            let deadline = Date(timeIntervalSince1970: Double(startResp.expiresAtMs) / 1_000)
             authPollTask = Task { [weak self] in
                 await self?.pollAuthLoop(
                     deviceCode: startResp.deviceCode,
                     intervalSecs: interval,
-                    deadline: deadline
+                    deadline: deadline,
+                    generation: generation
                 )
             }
             return startResp.preferredVerificationURL
         } catch {
+            guard authGeneration == generation, !Task.isCancelled else { return nil }
             isSigningIn = false
             deviceAuth = nil
             errorMessage = error.localizedDescription
@@ -144,6 +153,7 @@ final class IOSPoolStore {
     }
 
     func cancelSignIn() {
+        authGeneration = UUID()
         authPollTask?.cancel()
         authPollTask = nil
         isSigningIn = false
@@ -152,12 +162,17 @@ final class IOSPoolStore {
 
     func signOut() {
         cancelSignIn()
-        wsLoopTask?.cancel()
-        activeSocket?.cancel(with: .goingAway, reason: nil)
-        wsLoopTask = nil
-        activeSocket = nil
-        refreshTask?.cancel()
-        refreshTask = nil
+        stopConnection()
+        if let token = cloudToken {
+            let previousClient = client
+            Task { [weak self] in
+                do { try await previousClient.revokeCurrentDevice(token: token) }
+                catch {
+                    self?.pushError = "Device sign-out could not reach vapor.town. Revoke this device from your account when you reconnect."
+                }
+            }
+        }
+        UIApplication.shared.unregisterForRemoteNotifications()
         keychain.delete()
         cloudToken = nil
         billing = nil
@@ -174,6 +189,7 @@ final class IOSPoolStore {
         }
         do {
             let status = try await client.fetchBillingStatus(token: token)
+            guard cloudToken == token, !Task.isCancelled else { return }
             billing = status
             if status.subscriptionRequired {
                 let url = status.upgradeUrl.flatMap(URL.init(string:)) ?? RelayConnectionMode.defaultPricingURL
@@ -182,19 +198,20 @@ final class IOSPoolStore {
                 PoolReducer.clearSubscriptionRequired(state: &state)
             }
         } catch VaporClientError.unauthorized {
-            signOut()
+            if cloudToken == token { signOut() }
         } catch {
             recorder.record(level: .warn, event: "ios_billing_failed", detail: error.localizedDescription)
         }
     }
 
-    private func pollAuthLoop(deviceCode: String, intervalSecs: Int, deadline: Date) async {
+    private func pollAuthLoop(deviceCode: String, intervalSecs: Int, deadline: Date, generation: UUID) async {
         var currentInterval = intervalSecs
-        while !Task.isCancelled && Date() < deadline {
+        while !Task.isCancelled && authGeneration == generation && Date() < deadline {
             try? await Task.sleep(for: .seconds(currentInterval))
             if Task.isCancelled { return }
             do {
                 let poll = try await client.pollDeviceAuth(deviceCode: deviceCode)
+                guard !Task.isCancelled, authGeneration == generation else { return }
                 switch poll.status {
                 case "approved", "complete", "authorized":
                     if let token = poll.accessToken, !token.isEmpty {
@@ -204,7 +221,9 @@ final class IOSPoolStore {
                         deviceAuth = nil
                         recorder.record(level: .info, event: "ios_auth_approved", detail: poll.email)
                         await refreshBilling()
+                        guard !Task.isCancelled, authGeneration == generation, cloudToken == token else { return }
                         await registerPushTokenIfReady()
+                        guard !Task.isCancelled, authGeneration == generation, cloudToken == token else { return }
                         start()
                         return
                     }
@@ -219,10 +238,18 @@ final class IOSPoolStore {
                     continue
                 }
             } catch {
+                guard !Task.isCancelled, authGeneration == generation else { return }
+                if case VaporClientError.httpError(let statusCode, _) = error,
+                   statusCode == 404 || statusCode == 410 {
+                    isSigningIn = false
+                    deviceAuth = nil
+                    errorMessage = error.localizedDescription
+                    return
+                }
                 recorder.record(level: .warn, event: "ios_auth_poll_error", detail: error.localizedDescription)
             }
         }
-        if !Task.isCancelled {
+        if !Task.isCancelled, authGeneration == generation {
             isSigningIn = false
             deviceAuth = nil
             errorMessage = "Sign-in timed out. Please try again."
@@ -245,6 +272,13 @@ final class IOSPoolStore {
         recorder.record(level: .warn, event: "apns_registration_error", detail: message)
     }
 
+    func handlePushRoute(_ route: PushRoute) {
+        selectedTab = route.destination == .pool ? .pool : .tasks
+        state.selectedHostId = route.hostId
+        pushTaskId = route.taskId
+        refreshAll()
+    }
+
     func registerPushTokenIfReady() async {
         guard let token = cloudToken, !token.isEmpty,
               let apnsTokenHex, !apnsTokenHex.isEmpty else {
@@ -256,6 +290,7 @@ final class IOSPoolStore {
                 environment: apnsEnvironment,
                 token: token
             )
+            guard cloudToken == token, !Task.isCancelled else { return }
             registeredDevice = device
             pushError = nil
             recorder.record(level: .info, event: "apns_token_registered", detail: device.id)
@@ -302,6 +337,8 @@ final class IOSPoolStore {
                     }
 
                     if let event = try? decoder.decode(PoolEvent.self, from: data) {
+                        if case .taskUpdated = event { taskMutationGeneration &+= 1 }
+                        if case .taskRemoved = event { taskMutationGeneration &+= 1 }
                         var shouldRefresh = false
                         if case .snapshot = event {
                             shouldRefresh = true
@@ -312,7 +349,8 @@ final class IOSPoolStore {
                             shouldRefresh = true
                         }
                         let now = UInt64(Date().timeIntervalSince1970)
-                        _ = PoolReducer.reduce(state: &state, event: event, nowSecs: now)
+                        let eventHost = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["host_id"] as? String
+                        _ = PoolReducer.reduce(state: &state, event: event, nowSecs: now, hostId: eventHost)
                         if shouldRefresh {
                             refreshAll()
                         }
@@ -325,6 +363,8 @@ final class IOSPoolStore {
                     activeSocket = nil
                 }
                 attempt += 1
+                await refreshBilling()
+                guard isSignedIn, !Task.isCancelled else { return }
                 let delay = PoolReducer.markReconnecting(state: &state, attempt: attempt)
                 recorder.record(level: .warn, event: "ios_ws_disconnected", detail: "attempt=\(attempt)")
                 try? await Task.sleep(for: .seconds(delay))
@@ -336,6 +376,7 @@ final class IOSPoolStore {
         guard isSignedIn else { return }
         refreshTask?.cancel()
         let activeClient = client
+        let startGeneration = taskMutationGeneration
         refreshTask = Task { [weak self] in
             guard let self else { return }
             async let snapshotRes: Result<PoolSnapshot, Error> = {
@@ -367,7 +408,7 @@ final class IOSPoolStore {
                 let now = UInt64(Date().timeIntervalSince1970)
                 _ = PoolReducer.reduce(state: &self.state, event: .snapshot(snapshot), nowSecs: now)
             }
-            if case .success(let list) = tasks {
+            if case .success(let list) = tasks, self.taskMutationGeneration == startGeneration {
                 PoolReducer.setTasks(state: &self.state, tasks: list)
             }
             if case .success(let list) = projects {
@@ -403,6 +444,7 @@ final class IOSPoolStore {
                 hostId: hostId
             )
             let resp = try await client.dispatchTask(req)
+            taskMutationGeneration &+= 1
             let now = UInt64(Date().timeIntervalSince1970)
             _ = PoolReducer.reduce(state: &state, event: .taskUpdated(resp.task), nowSecs: now)
             refreshAll()
@@ -417,8 +459,10 @@ final class IOSPoolStore {
         beginBusy()
         defer { endBusy() }
         do {
-            let resp = try await client.dismissTask(id: id)
+            let hostId = state.tasks.first(where: { $0.id == id })?.hostId
+            let resp = try await client.dismissTask(id: id, hostId: hostId)
             if resp.dismissed {
+                taskMutationGeneration &+= 1
                 let now = UInt64(Date().timeIntervalSince1970)
                 _ = PoolReducer.reduce(state: &state, event: .taskRemoved(taskId: id), nowSecs: now)
             }
@@ -431,40 +475,40 @@ final class IOSPoolStore {
         beginBusy()
         defer { endBusy() }
         do {
-            try await client.probeNow()
+            try await client.probeNow(hostId: state.selectedHostId)
             refreshAll()
         } catch {
             handleActionError(error)
         }
     }
 
-    func holdAccount(id: String) async {
+    func holdAccount(id: String, hostId: String? = nil) async {
         beginBusy()
         defer { endBusy() }
         do {
-            try await client.holdAccount(id: id, reason: "Held from Vapor iOS")
+            try await client.holdAccount(id: id, reason: "Held from Vapor iOS", hostId: hostId ?? state.selectedHostId)
             refreshAll()
         } catch {
             handleActionError(error)
         }
     }
 
-    func unholdAccount(id: String) async {
+    func unholdAccount(id: String, hostId: String? = nil) async {
         beginBusy()
         defer { endBusy() }
         do {
-            try await client.unholdAccount(id: id)
+            try await client.unholdAccount(id: id, hostId: hostId ?? state.selectedHostId)
             refreshAll()
         } catch {
             handleActionError(error)
         }
     }
 
-    func claimReset(accountId: String) async -> URL? {
+    func claimReset(accountId: String, hostId: String? = nil) async -> URL? {
         beginBusy()
         defer { endBusy() }
         do {
-            let resp = try await client.claimReset(accountId: accountId)
+            let resp = try await client.claimReset(accountId: accountId, hostId: hostId ?? state.selectedHostId)
             refreshAll()
             if !["restored", "submitted"].contains(resp.status),
                let raw = resp.claimUrl,

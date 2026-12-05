@@ -2,8 +2,8 @@ import Foundation
 
 /// Build and distribution metadata for Vapor for macOS.
 public enum VaporMacVersion {
-    public static let current = "0.6.0"
-    public static let buildNumber = "8"
+    public static let current = "0.7.0"
+    public static let buildNumber = "9"
     public static let sparklePublicKey = "q3Sn8WkrC5wZWxnaTYiCt/EMw2ioJXjHJ+vm21jgf2Q="
 }
 
@@ -326,6 +326,8 @@ public struct AccountRecord: Codable, Equatable, Hashable, Identifiable, Sendabl
     public let label: String
     public let provider: ProviderKind
     public let pinnedHost: String?
+    public let hostId: String?
+    public var hostIdentity: String { "\(hostId ?? pinnedHost ?? ""):\(id)" }
     public let configDir: String?
     public var readiness: AccountReadiness
     public var usage: UsageSnapshot?
@@ -338,6 +340,7 @@ public struct AccountRecord: Codable, Equatable, Hashable, Identifiable, Sendabl
         case label
         case provider
         case pinnedHost = "pinned_host"
+        case hostId = "host_id"
         case configDir = "config_dir"
         case readiness
         case usage
@@ -351,6 +354,7 @@ public struct AccountRecord: Codable, Equatable, Hashable, Identifiable, Sendabl
         label: String,
         provider: ProviderKind,
         pinnedHost: String? = nil,
+        hostId: String? = nil,
         configDir: String? = nil,
         readiness: AccountReadiness,
         usage: UsageSnapshot? = nil,
@@ -362,6 +366,7 @@ public struct AccountRecord: Codable, Equatable, Hashable, Identifiable, Sendabl
         self.label = label
         self.provider = provider
         self.pinnedHost = pinnedHost
+        self.hostId = hostId
         self.configDir = configDir
         self.readiness = readiness
         self.usage = usage
@@ -1237,32 +1242,33 @@ public struct CloudBillingStatus: Codable, Equatable, Hashable, Sendable {
         self.email = try container.decodeIfPresent(String.self, forKey: .email)
         self.plan = try container.decodeIfPresent(String.self, forKey: .plan) ?? "free"
         self.active = try container.decodeIfPresent(Bool.self, forKey: .active) ?? false
-        self.subscriptionRequired = try container.decodeIfPresent(Bool.self, forKey: .subscriptionRequired) ?? !self.active
+        self.subscriptionRequired = try container.decodeIfPresent(Bool.self, forKey: .subscriptionRequired)
+            ?? (self.plan != "pro" || !self.active)
         self.upgradeUrl = try container.decodeIfPresent(String.self, forKey: .upgradeUrl)
         self.manageUrl = try container.decodeIfPresent(String.self, forKey: .manageUrl)
     }
 
     public var isPro: Bool {
-        active && !subscriptionRequired
+        plan == "pro" && active && !subscriptionRequired
     }
 }
 
-/// Response returned by `POST https://vapor.town/api/auth/device/start`.
+/// Response returned by `POST https://vapor.town/api/device/start`.
 public struct DeviceAuthStartResponse: Codable, Equatable, Hashable, Sendable {
     public let deviceCode: String
     public let userCode: String
     public let verificationUrl: String
     public let verificationUrlComplete: String?
-    public let expiresIn: Int
+    public let expiresAtMs: UInt64
     public let interval: Int
 
     enum CodingKeys: String, CodingKey {
-        case deviceCode = "device_code"
-        case userCode = "user_code"
-        case verificationUrl = "verification_url"
-        case verificationUrlComplete = "verification_url_complete"
-        case expiresIn = "expires_in"
-        case interval
+        case deviceCode
+        case userCode
+        case verificationUrl
+        case verificationUrlComplete
+        case expiresAtMs
+        case interval = "intervalSecs"
     }
 
     public init(
@@ -1270,14 +1276,14 @@ public struct DeviceAuthStartResponse: Codable, Equatable, Hashable, Sendable {
         userCode: String,
         verificationUrl: String,
         verificationUrlComplete: String? = nil,
-        expiresIn: Int,
+        expiresAtMs: UInt64,
         interval: Int
     ) {
         self.deviceCode = deviceCode
         self.userCode = userCode
         self.verificationUrl = verificationUrl
         self.verificationUrlComplete = verificationUrlComplete
-        self.expiresIn = expiresIn
+        self.expiresAtMs = expiresAtMs
         self.interval = interval
     }
 
@@ -1289,7 +1295,7 @@ public struct DeviceAuthStartResponse: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// Response returned by `POST https://vapor.town/api/auth/device/poll`.
+/// Response returned by `POST https://vapor.town/api/device/poll`.
 public struct DeviceAuthPollResponse: Codable, Equatable, Hashable, Sendable {
     public let status: String
     public let accessToken: String?
@@ -1299,9 +1305,9 @@ public struct DeviceAuthPollResponse: Codable, Equatable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case status
-        case accessToken = "access_token"
-        case email
-        case plan
+        case accessToken = "token"
+        case user
+        case subscription
         case error
     }
 
@@ -1318,6 +1324,28 @@ public struct DeviceAuthPollResponse: Codable, Equatable, Hashable, Sendable {
         self.plan = plan
         self.error = error
     }
+
+    public init(from decoder: any Decoder) throws {
+        struct User: Decodable { let email: String }
+        struct Subscription: Decodable { let plan: String }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        status = try container.decode(String.self, forKey: .status)
+        accessToken = try container.decodeIfPresent(String.self, forKey: .accessToken)
+        email = try container.decodeIfPresent(User.self, forKey: .user)?.email
+        plan = try container.decodeIfPresent(Subscription.self, forKey: .subscription)?.plan
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        struct User: Encodable { let email: String }
+        struct Subscription: Encodable { let plan: String }
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(status, forKey: .status)
+        try container.encodeIfPresent(accessToken, forKey: .accessToken)
+        if let email { try container.encode(User(email: email), forKey: .user) }
+        if let plan { try container.encode(Subscription(plan: plan), forKey: .subscription) }
+        try container.encodeIfPresent(error, forKey: .error)
+    }
 }
 
 /// Registered mobile device returned by `POST https://vapor.town/api/devices/push-token`.
@@ -1329,7 +1357,7 @@ public struct RegisteredDevice: Codable, Equatable, Hashable, Identifiable, Send
     public let registeredAtSecs: UInt64?
 
     enum CodingKeys: String, CodingKey {
-        case id
+        case id = "deviceId"
         case platform
         case environment
         case tokenTail = "token_tail"
@@ -1349,6 +1377,15 @@ public struct RegisteredDevice: Codable, Equatable, Hashable, Identifiable, Send
         self.tokenTail = tokenTail
         self.registeredAtSecs = registeredAtSecs
     }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        environment = try container.decode(String.self, forKey: .environment)
+        platform = try container.decodeIfPresent(String.self, forKey: .platform) ?? "ios"
+        tokenTail = try container.decodeIfPresent(String.self, forKey: .tokenTail)
+        registeredAtSecs = try container.decodeIfPresent(UInt64.self, forKey: .registeredAtSecs)
+    }
 }
 
 /// Request payload for `POST https://vapor.town/api/devices/push-token`.
@@ -1359,10 +1396,10 @@ public struct PushTokenRegistrationRequest: Codable, Equatable, Hashable, Sendab
     public let bundleId: String
 
     enum CodingKeys: String, CodingKey {
-        case apnsToken = "apns_token"
+        case apnsToken
         case environment
         case platform
-        case bundleId = "bundle_id"
+        case bundleId
     }
 
     public init(
@@ -1411,7 +1448,7 @@ public enum RelayConnectionMode: Equatable, Hashable, Sendable {
         case .local(let endpoint):
             return endpoint.httpBaseURL
         case .cloudRelay(let baseURL, _):
-            return baseURL
+            return Self.isSecureCloudURL(baseURL) ? baseURL : nil
         }
     }
 
@@ -1420,6 +1457,7 @@ public enum RelayConnectionMode: Equatable, Hashable, Sendable {
         case .local(let endpoint):
             return endpoint.wsEventsURL
         case .cloudRelay(let baseURL, _):
+            guard Self.isSecureCloudURL(baseURL) else { return nil }
             guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
                 return nil
             }
@@ -1440,5 +1478,15 @@ public enum RelayConnectionMode: Equatable, Hashable, Sendable {
         case .cloudRelay(let baseURL, _):
             return baseURL.absoluteString
         }
+    }
+
+    public static func isSecureCloudURL(_ url: URL) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let host = components.host?.lowercased(), !host.isEmpty,
+              components.user == nil, components.password == nil,
+              components.query == nil, components.fragment == nil else { return false }
+        if components.scheme?.lowercased() == "https" { return true }
+        return components.scheme?.lowercased() == "http"
+            && ["localhost", "127.0.0.1", "[::1]", "::1"].contains(host)
     }
 }

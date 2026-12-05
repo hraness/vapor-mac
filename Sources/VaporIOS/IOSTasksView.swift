@@ -127,7 +127,17 @@ struct IOSTasksView: View {
                     }
                 )
             }
+            .onChange(of: store.state.tasks) { _, _ in openPushedTaskIfReady() }
+            .onChange(of: store.pushTaskId) { _, _ in openPushedTaskIfReady() }
+            .onAppear { openPushedTaskIfReady() }
         }
+    }
+
+    private func openPushedTaskIfReady() {
+        guard let id = store.pushTaskId,
+              let task = store.state.filteredTasks.first(where: { $0.id == id }) else { return }
+        inspectedTask = task
+        store.pushTaskId = nil
     }
 
     private func taskRow(_ task: TaskRecord) -> some View {
@@ -288,28 +298,8 @@ private struct IOSTaskDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var copiedSession = false
 
-    private var rexURL: URL? {
-        var components = URLComponents()
-        components.scheme = "rex"
-        components.host = "focus"
-        var items = [URLQueryItem(name: "session", value: task.rexSession)]
-        if let window = task.rexWindow, !window.isEmpty {
-            items.append(URLQueryItem(name: "window", value: window))
-        }
-        if let block = task.rexBlock, !block.isEmpty {
-            items.append(URLQueryItem(name: "block", value: block))
-        }
-        components.queryItems = items
-        return components.url
-    }
-
-    private var canOpenInRex: Bool {
-        guard let rexURL else { return false }
-        return UIApplication.shared.canOpenURL(rexURL)
-    }
-
     private var sessionSummary: String {
-        var parts = [task.rexSession]
+        var parts = ["Host: \(hostName ?? task.hostId ?? "Mac")", "Session: \(task.rexSession)"]
         if let window = task.rexWindow, !window.isEmpty { parts.append(window) }
         if let block = task.rexBlock, !block.isEmpty { parts.append(block) }
         return parts.joined(separator: " / ")
@@ -372,19 +362,15 @@ private struct IOSTaskDetailSheet: View {
                             .textSelection(.enabled)
 
                         HStack(spacing: 10) {
-                            if canOpenInRex, let rexURL {
-                                Button("Open in Rex") {
-                                    UIApplication.shared.open(rexURL)
-                                }
-                                .buttonStyle(VaporActionButtonStyle(variant: .accent))
-                            }
-
                             Button(copiedSession ? "Copied" : "Copy Session Info") {
                                 UIPasteboard.general.string = sessionSummary
                                 copiedSession = true
                             }
                             .buttonStyle(VaporActionButtonStyle(variant: .secondary))
                         }
+                        Text("In Rex, connect to \(hostName ?? task.hostId ?? "your Mac") and select this session.")
+                            .font(VaporFont.regular(12))
+                            .foregroundStyle(VaporTheme.inkMuted)
                     }
 
                     VaporHairline()

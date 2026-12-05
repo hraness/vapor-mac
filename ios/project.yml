@@ -16,6 +16,9 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: ../Sources/VaporIOS
+      - path: ../Sources/VaporApp/Resources/Fonts
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: VaporMac
         product: VaporMacCore
@@ -23,21 +26,36 @@ targets:
         product: VaporUI
     entitlements:
       path: VaporIOS.entitlements
+      properties:
+        aps-environment: $(APNS_ENVIRONMENT)
     info:
       path: Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        VaporAPNSEnvironment: $(APNS_ENVIRONMENT)
+        UIAppFonts:
+          - Fonts/OpenMonoNerd-Regular.ttf
+          - Fonts/OpenMonoNerd-Bold.ttf
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: town.vapor.ios
         PRODUCT_NAME: Vapor
         DEVELOPMENT_TEAM: 8AAP53VTW3
         SWIFT_VERSION: "6.0"
-        MARKETING_VERSION: "0.5.0"
-        CURRENT_PROJECT_VERSION: "7"
+        MARKETING_VERSION: "0.7.0"
+        CURRENT_PROJECT_VERSION: "9"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_STYLE: Automatic
+      configs:
+        Debug:
+          APNS_ENVIRONMENT: development
+        Release:
+          APNS_ENVIRONMENT: production
 schemes:
   VaporIOS:
     build:

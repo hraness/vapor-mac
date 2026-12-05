@@ -55,6 +55,8 @@ final class PoolStore {
     var cloudBilling: CloudBillingStatus?
     var cloudAuthSession: DeviceAuthStartResponse?
     var isSigningInToCloud = false
+    var isLinkingCloudHost = false
+    private var pendingCloudHostId: String?
 
     var isSignedInToCloud: Bool {
         guard let cloudToken else { return false }
@@ -99,6 +101,7 @@ final class PoolStore {
     var onBadgeChange: (@MainActor (PoolBadgeState) -> Void)?
 
     private let session: URLSession
+    private let openVerificationURL: (URL) -> Void
     private let keychain = KeychainTokenStore()
     private var wsLoopTask: Task<Void, Never>?
     private var activeSocket: URLSessionWebSocketTask?
@@ -106,6 +109,8 @@ final class PoolStore {
     private var refreshTasksTask: Task<Void, Never>?
     private var refreshBrowserTask: Task<Void, Never>?
     private var cloudAuthPollTask: Task<Void, Never>?
+    private var cloudAuthGeneration = UUID()
+    private var cloudCleanupTask: Task<Void, Never>?
     private var browserRefreshGeneration: UInt64 = 0
     private var taskMutationGeneration: UInt64 = 0
     private var lastReportedBadge: PoolBadgeState = .offline
@@ -127,8 +132,8 @@ final class PoolStore {
         VaporClient(mode: connectionMode, session: session)
     }
 
-    init() {
-        let env = ProcessInfo.processInfo.environment
+    init(session: URLSession? = nil, environment: [String: String]? = nil, openVerificationURL: ((URL) -> Void)? = nil) {
+        let env = environment ?? ProcessInfo.processInfo.environment
         let defaults = UserDefaults.standard
         let homeDir = NSHomeDirectory()
 
@@ -146,7 +151,7 @@ final class PoolStore {
 
         self.cloudRelayURLString = defaults.string(forKey: Self.cloudRelayURLKey)
             ?? RelayConnectionMode.defaultCloudRelayURL.absoluteString
-        self.cloudToken = KeychainTokenStore().load()
+        self.cloudToken = self.hasDaemonURLEnvOverride ? nil : KeychainTokenStore().load()
 
         if let envBrowserURL = env["VAPOR_BROWSER_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !envBrowserURL.isEmpty,
@@ -176,7 +181,8 @@ final class PoolStore {
         let config = URLSessionConfiguration.default
         config.waitsForConnectivity = false
         config.timeoutIntervalForRequest = 15
-        self.session = URLSession(configuration: config)
+        self.session = session ?? URLSession(configuration: config)
+        self.openVerificationURL = openVerificationURL ?? { NSWorkspace.shared.open($0) }
         self.localDaemonPath = LocalDaemonDiscovery.findExecutable(homeDirectory: homeDir)
 
         self.recorder.record(
@@ -293,26 +299,41 @@ final class PoolStore {
 
     func startCloudSignIn() async {
         cancelCloudSignIn()
+        let generation = cloudAuthGeneration
         isSigningInToCloud = true
         errorMessage = nil
+        await cloudCleanupTask?.value
+        guard cloudAuthGeneration == generation, !Task.isCancelled else { return }
 
         do {
-            let startResp = try await client.startDeviceAuth()
+            let localClient = VaporClient(mode: .local(endpoint), session: session)
+            let hostId = endpoint.isLocalLoopback ? (try? await localClient.fetchHosts().first?.hostId) : nil
+            guard cloudAuthGeneration == generation, !Task.isCancelled else { return }
+            if endpoint.isLocalLoopback && hostId == nil {
+                throw VaporClientError.httpError(statusCode: 0, message: "Update and start the Vapor daemon before connecting this Mac.")
+            }
+            pendingCloudHostId = hostId
+            let startResp = try await client.startDeviceAuth(
+                deviceName: Host.current().localizedName ?? "Vapor for Mac", kind: "mac", hostId: hostId
+            )
+            guard !Task.isCancelled, cloudAuthGeneration == generation else { return }
             cloudAuthSession = startResp
             recorder.record(level: .info, event: "cloud_auth_started", detail: startResp.userCode)
             if let url = startResp.preferredVerificationURL {
-                NSWorkspace.shared.open(url)
+                openVerificationURL(url)
             }
             let pollInterval = max(2, startResp.interval)
-            let deadline = Date().addingTimeInterval(TimeInterval(max(60, startResp.expiresIn)))
+            let deadline = Date(timeIntervalSince1970: Double(startResp.expiresAtMs) / 1_000)
             cloudAuthPollTask = Task { [weak self] in
                 await self?.pollCloudAuthLoop(
                     deviceCode: startResp.deviceCode,
                     intervalSecs: pollInterval,
-                    deadline: deadline
+                    deadline: deadline,
+                    generation: generation
                 )
             }
         } catch {
+            guard cloudAuthGeneration == generation, !Task.isCancelled else { return }
             isSigningInToCloud = false
             cloudAuthSession = nil
             errorMessage = error.localizedDescription
@@ -321,10 +342,12 @@ final class PoolStore {
     }
 
     func cancelCloudSignIn() {
+        cloudAuthGeneration = UUID()
         cloudAuthPollTask?.cancel()
         cloudAuthPollTask = nil
         isSigningInToCloud = false
         cloudAuthSession = nil
+        pendingCloudHostId = nil
     }
 
     func refreshCloudBilling() async {
@@ -334,6 +357,7 @@ final class PoolStore {
         }
         do {
             let billing = try await client.fetchBillingStatus(token: token)
+            guard cloudToken == token, !Task.isCancelled else { return }
             cloudBilling = billing
             if billing.subscriptionRequired && useCloudRelay {
                 let url = billing.upgradeUrl.flatMap(URL.init(string:)) ?? RelayConnectionMode.defaultPricingURL
@@ -342,14 +366,34 @@ final class PoolStore {
                 PoolReducer.clearSubscriptionRequired(state: &state)
             }
         } catch VaporClientError.unauthorized {
-            signOutOfCloud()
+            if cloudToken == token { signOutOfCloud() }
         } catch {
             recorder.record(level: .warn, event: "cloud_billing_failed", detail: error.localizedDescription)
         }
     }
 
     func signOutOfCloud() {
+        let previousPoll = cloudAuthPollTask
         cancelCloudSignIn()
+        let generation = cloudAuthGeneration
+        isLinkingCloudHost = false
+        if let token = cloudToken {
+            let previousClient = client
+            let localEndpoint = endpoint
+            cloudCleanupTask = Task { [weak self] in
+                do { try await previousClient.revokeCurrentDevice(token: token) }
+                catch {
+                    if self?.cloudAuthGeneration == generation {
+                        self?.errorMessage = "Cloud sign-out could not reach vapor.town. Revoke this device in your account when you reconnect."
+                    }
+                }
+                await previousPoll?.value
+                do { try await CloudHostLinker.unlink(token: token, endpoint: localEndpoint) }
+                catch {
+                    if self?.cloudAuthGeneration == generation { self?.errorMessage = error.localizedDescription }
+                }
+            }
+        }
         keychain.delete()
         cloudToken = nil
         cloudBilling = nil
@@ -359,13 +403,14 @@ final class PoolStore {
         reconnect()
     }
 
-    private func pollCloudAuthLoop(deviceCode: String, intervalSecs: Int, deadline: Date) async {
+    private func pollCloudAuthLoop(deviceCode: String, intervalSecs: Int, deadline: Date, generation: UUID) async {
         var currentInterval = intervalSecs
-        while !Task.isCancelled && Date() < deadline {
+        while !Task.isCancelled && cloudAuthGeneration == generation && Date() < deadline {
             try? await Task.sleep(for: .seconds(currentInterval))
             if Task.isCancelled { return }
             do {
                 let poll = try await client.pollDeviceAuth(deviceCode: deviceCode)
+                guard !Task.isCancelled, cloudAuthGeneration == generation else { return }
                 switch poll.status {
                 case "approved", "complete", "authorized":
                     if let token = poll.accessToken, !token.isEmpty {
@@ -375,7 +420,18 @@ final class PoolStore {
                         cloudAuthSession = nil
                         useCloudRelay = true
                         recorder.record(level: .info, event: "cloud_auth_approved", detail: poll.email)
+                        if pendingCloudHostId != nil {
+                            isLinkingCloudHost = true
+                            do { try await CloudHostLinker.link(token: token, endpoint: endpoint) }
+                            catch {
+                                if cloudAuthGeneration == generation, !Task.isCancelled { errorMessage = error.localizedDescription }
+                            }
+                            guard cloudAuthGeneration == generation, cloudToken == token, !Task.isCancelled else { return }
+                            isLinkingCloudHost = false
+                        }
+                        pendingCloudHostId = nil
                         await refreshCloudBilling()
+                        guard cloudAuthGeneration == generation, cloudToken == token, !Task.isCancelled else { return }
                         reconnect()
                         return
                     }
@@ -390,10 +446,18 @@ final class PoolStore {
                     continue
                 }
             } catch {
+                guard !Task.isCancelled, cloudAuthGeneration == generation else { return }
+                if case VaporClientError.httpError(let statusCode, _) = error,
+                   statusCode == 404 || statusCode == 410 {
+                    isSigningInToCloud = false
+                    cloudAuthSession = nil
+                    errorMessage = error.localizedDescription
+                    return
+                }
                 recorder.record(level: .warn, event: "cloud_auth_poll_error", detail: error.localizedDescription)
             }
         }
-        if !Task.isCancelled {
+        if !Task.isCancelled, cloudAuthGeneration == generation {
             isSigningInToCloud = false
             cloudAuthSession = nil
             errorMessage = "Cloud sign-in timed out. Please try again."
@@ -468,7 +532,8 @@ final class PoolStore {
                             taskMutationGeneration &+= 1
                         }
                         let now = UInt64(Date().timeIntervalSince1970)
-                        let intents = PoolReducer.reduce(state: &state, event: event, nowSecs: now)
+                        let eventHost = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["host_id"] as? String
+                        let intents = PoolReducer.reduce(state: &state, event: event, nowSecs: now, hostId: eventHost)
                         notifyBadgeIfNeeded()
                         if shouldFetchTasksAndProjects {
                             refreshTasksAndProjects()
@@ -536,6 +601,9 @@ final class PoolStore {
             for err in [tasksRes.failureError, projectsRes.failureError, healthRes.failureError].compactMap({ $0 }) {
                 if case VaporClientError.subscriptionRequired(let upgradeURL, _) = err {
                     PoolReducer.markSubscriptionRequired(state: &self.state, upgradeURL: upgradeURL)
+                } else if case VaporClientError.unauthorized = err {
+                    self.signOutOfCloud()
+                    return
                 }
             }
 
@@ -588,7 +656,7 @@ final class PoolStore {
     func focusTask(_ task: TaskRecord) async {
         let start = Date()
         await performBusyAction(eventName: "focus_task") {
-            let resp = try await self.client.focusTask(id: task.id)
+            let resp = try await self.client.focusTask(id: task.id, hostId: task.hostId)
             let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
             self.recorder.record(
                 level: .info,
@@ -596,7 +664,7 @@ final class PoolStore {
                 detail: "id=\(task.id) session=\(resp.rexSession)",
                 ms: elapsedMs
             )
-            if resp.needsAppActivate {
+            if resp.needsAppActivate && !self.client.mode.isCloudRelay {
                 Self.activateRex(sessionLabel: resp.rexSession)
             }
         }
@@ -604,7 +672,8 @@ final class PoolStore {
 
     func dismissTask(id: String) async {
         await performBusyAction {
-            let resp = try await self.client.dismissTask(id: id)
+            let hostId = self.state.tasks.first(where: { $0.id == id })?.hostId
+            let resp = try await self.client.dismissTask(id: id, hostId: hostId)
             if resp.dismissed {
                 self.taskMutationGeneration &+= 1
                 let now = UInt64(Date().timeIntervalSince1970)
@@ -641,19 +710,19 @@ final class PoolStore {
 
     // MARK: - HTTP Actions
 
-    func probeNow() async {
+    func probeNow(hostId: String? = nil) async {
         let start = Date()
         await performBusyAction(eventName: "probe_now") {
-            try await self.client.probeNow()
+            try await self.client.probeNow(hostId: hostId ?? self.state.selectedHostId)
             let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
             self.recorder.record(level: .info, event: "probe_now", detail: "ok", ms: elapsedMs)
         }
     }
 
-    func claimReset(accountId: String) async {
+    func claimReset(accountId: String, hostId: String? = nil) async {
         let start = Date()
         await performBusyAction(eventName: "claim_reset") {
-            let resp = try await self.client.claimReset(accountId: accountId)
+            let resp = try await self.client.claimReset(accountId: accountId, hostId: hostId ?? self.state.selectedHostId)
             let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
             self.recorder.record(
                 level: .info,
@@ -690,25 +759,25 @@ final class PoolStore {
         }
     }
 
-    func holdAccount(id: String, reason: String? = "Held from Vapor menu bar") async {
+    func holdAccount(id: String, reason: String? = "Held from Vapor menu bar", hostId: String? = nil) async {
         await performBusyAction {
-            try await self.client.holdAccount(id: id, reason: reason)
+            try await self.client.holdAccount(id: id, reason: reason, hostId: hostId ?? self.state.selectedHostId)
         }
     }
 
-    func unholdAccount(id: String) async {
+    func unholdAccount(id: String, hostId: String? = nil) async {
         await performBusyAction {
-            try await self.client.unholdAccount(id: id)
+            try await self.client.unholdAccount(id: id, hostId: hostId ?? self.state.selectedHostId)
         }
     }
 
     /// Returns active session count when `vapord` replies with `409 Conflict`, or `nil` on success.
-    func removeAccount(id: String, force: Bool = false) async -> UInt32? {
+    func removeAccount(id: String, force: Bool = false, hostId: String? = nil) async -> UInt32? {
         beginBusy()
         defer { endBusy() }
 
         do {
-            _ = try await client.removeAccount(id: id, force: force)
+            _ = try await client.removeAccount(id: id, force: force, hostId: hostId ?? state.selectedHostId)
             return nil
         } catch VaporClientError.conflict(let activeSessions) {
             return activeSessions

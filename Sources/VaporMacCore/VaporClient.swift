@@ -137,7 +137,8 @@ public struct VaporClient: Sendable {
         bearerToken: String? = nil,
         body: Data? = nil
     ) throws -> URLRequest {
-        guard let url = Self.joinURL(baseURL: cloudBaseURL, path: path) else {
+        guard RelayConnectionMode.isSecureCloudURL(cloudBaseURL),
+              let url = Self.joinURL(baseURL: cloudBaseURL, path: path) else {
             throw VaporClientError.invalidURL
         }
         var request = URLRequest(url: url)
@@ -155,27 +156,17 @@ public struct VaporClient: Sendable {
 
     /// Classifies non-2xx HTTP responses, detecting `401`, `402 Payment Required`, and `409 Conflict`.
     public static func classifyHTTPError(statusCode: Int, data: Data) -> VaporClientError {
+        let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let nestedError = payload?["error"] as? [String: Any]
+        let message = payload?["message"] as? String
+            ?? nestedError?["message"] as? String
+            ?? payload?["error"] as? String
         if statusCode == 401 {
             return .unauthorized
         }
         if statusCode == 402 {
-            struct SubscriptionPayload: Decodable {
-                let upgradeUrl: String?
-                let upgradeURLCamel: String?
-                let error: String?
-                let message: String?
-
-                enum CodingKeys: String, CodingKey {
-                    case upgradeUrl = "upgrade_url"
-                    case upgradeURLCamel = "upgradeUrl"
-                    case error
-                    case message
-                }
-            }
-            let payload = try? JSONDecoder().decode(SubscriptionPayload.self, from: data)
-            let rawURL = payload?.upgradeUrl ?? payload?.upgradeURLCamel
+            let rawURL = payload?["upgrade_url"] as? String ?? payload?["upgradeUrl"] as? String
             let upgradeURL = rawURL.flatMap(URL.init(string:)) ?? RelayConnectionMode.defaultPricingURL
-            let message = payload?.message ?? payload?.error
             return .subscriptionRequired(upgradeURL: upgradeURL, message: message)
         }
         if statusCode == 409,
@@ -184,7 +175,27 @@ public struct VaporClient: Sendable {
         }
         let rawMsg = String(data: data, encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return .httpError(statusCode: statusCode, message: rawMsg)
+        return .httpError(statusCode: statusCode, message: message ?? rawMsg)
+    }
+
+    public func buildStartDeviceAuthRequest(deviceName: String, kind: String, hostId: String? = nil) throws -> URLRequest {
+        struct Body: Encodable { let deviceName: String; let kind: String; let hostId: String? }
+        return try buildCloudRequest(
+            method: "POST", path: "/api/device/start", bearerToken: "",
+            body: JSONEncoder().encode(Body(deviceName: deviceName, kind: kind, hostId: hostId))
+        )
+    }
+
+    public func buildPollDeviceAuthRequest(deviceCode: String) throws -> URLRequest {
+        struct Body: Encodable { let deviceCode: String }
+        return try buildCloudRequest(
+            method: "POST", path: "/api/device/poll", bearerToken: "",
+            body: JSONEncoder().encode(Body(deviceCode: deviceCode))
+        )
+    }
+
+    private func hostQuery(_ hostId: String?) -> [URLQueryItem] {
+        hostId.map { [URLQueryItem(name: "host_id", value: $0)] } ?? []
     }
 
     // MARK: - Async Network Operations (macOS + iOS)
@@ -220,43 +231,43 @@ public struct VaporClient: Sendable {
         return try await sendDecoded(method: "POST", path: "/v1/dispatch", body: body)
     }
 
-    public func focusTask(id: String) async throws -> FocusTaskResponse {
+    public func focusTask(id: String, hostId: String? = nil) async throws -> FocusTaskResponse {
         let encoded = Self.encodePathSegment(id)
-        return try await sendDecoded(method: "POST", path: "/v1/tasks/\(encoded)/focus")
+        return try await sendDecoded(method: "POST", path: "/v1/tasks/\(encoded)/focus", queryItems: hostQuery(hostId))
     }
 
-    public func dismissTask(id: String) async throws -> DismissTaskResponse {
+    public func dismissTask(id: String, hostId: String? = nil) async throws -> DismissTaskResponse {
         let encoded = Self.encodePathSegment(id)
-        return try await sendDecoded(method: "DELETE", path: "/v1/tasks/\(encoded)")
+        return try await sendDecoded(method: "DELETE", path: "/v1/tasks/\(encoded)", queryItems: hostQuery(hostId))
     }
 
-    public func probeNow() async throws {
-        _ = try await sendRaw(method: "POST", path: "/v1/probe")
+    public func probeNow(hostId: String? = nil) async throws {
+        _ = try await sendRaw(method: "POST", path: "/v1/probe", queryItems: hostQuery(hostId))
     }
 
-    public func claimReset(accountId: String) async throws -> ClaimResetResponse {
+    public func claimReset(accountId: String, hostId: String? = nil) async throws -> ClaimResetResponse {
         let encoded = Self.encodePathSegment(accountId)
-        return try await sendDecoded(method: "POST", path: "/v1/accounts/\(encoded)/claim-reset")
+        return try await sendDecoded(method: "POST", path: "/v1/accounts/\(encoded)/claim-reset", queryItems: hostQuery(hostId))
     }
 
     public func importLocalAccounts() async throws -> ImportAccountsResponse {
         try await sendDecoded(method: "POST", path: "/v1/accounts/import")
     }
 
-    public func holdAccount(id: String, reason: String? = nil) async throws {
+    public func holdAccount(id: String, reason: String? = nil, hostId: String? = nil) async throws {
         let encoded = Self.encodePathSegment(id)
         let body = try JSONEncoder().encode(HoldAccountRequest(reason: reason))
-        _ = try await sendRaw(method: "POST", path: "/v1/accounts/\(encoded)/hold", body: body)
+        _ = try await sendRaw(method: "POST", path: "/v1/accounts/\(encoded)/hold", queryItems: hostQuery(hostId), body: body)
     }
 
-    public func unholdAccount(id: String) async throws {
+    public func unholdAccount(id: String, hostId: String? = nil) async throws {
         let encoded = Self.encodePathSegment(id)
-        _ = try await sendRaw(method: "POST", path: "/v1/accounts/\(encoded)/unhold")
+        _ = try await sendRaw(method: "POST", path: "/v1/accounts/\(encoded)/unhold", queryItems: hostQuery(hostId))
     }
 
-    public func removeAccount(id: String, force: Bool = false) async throws -> DeleteAccountResponse {
+    public func removeAccount(id: String, force: Bool = false, hostId: String? = nil) async throws -> DeleteAccountResponse {
         let encoded = Self.encodePathSegment(id)
-        let query = force ? [URLQueryItem(name: "force", value: "true")] : []
+        let query = hostQuery(hostId) + (force ? [URLQueryItem(name: "force", value: "true")] : [])
         return try await sendDecoded(method: "DELETE", path: "/v1/accounts/\(encoded)", queryItems: query)
     }
 
@@ -267,26 +278,19 @@ public struct VaporClient: Sendable {
 
     // MARK: - vapor.town Cloud Auth, Billing & APNs Push Registration
 
-    public func startDeviceAuth() async throws -> DeviceAuthStartResponse {
-        let request = try buildCloudRequest(method: "POST", path: "/api/auth/device/start", bearerToken: "")
+    public func startDeviceAuth(deviceName: String, kind: String, hostId: String? = nil) async throws -> DeviceAuthStartResponse {
+        let request = try buildStartDeviceAuthRequest(deviceName: deviceName, kind: kind, hostId: hostId)
         return try await executeDecoded(request)
     }
 
     public func pollDeviceAuth(deviceCode: String) async throws -> DeviceAuthPollResponse {
-        struct PollBody: Encodable {
-            let deviceCode: String
-            enum CodingKeys: String, CodingKey {
-                case deviceCode = "device_code"
-            }
-        }
-        let body = try JSONEncoder().encode(PollBody(deviceCode: deviceCode))
-        let request = try buildCloudRequest(
-            method: "POST",
-            path: "/api/auth/device/poll",
-            bearerToken: "",
-            body: body
-        )
+        let request = try buildPollDeviceAuthRequest(deviceCode: deviceCode)
         return try await executeDecoded(request)
+    }
+
+    public func revokeCurrentDevice(token: String) async throws {
+        let request = try buildCloudRequest(method: "DELETE", path: "/api/device/current", bearerToken: token)
+        _ = try await executeRaw(request)
     }
 
     public func fetchBillingStatus(token: String? = nil) async throws -> CloudBillingStatus {

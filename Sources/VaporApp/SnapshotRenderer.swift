@@ -89,6 +89,34 @@ enum SnapshotRenderer {
                 store.state.connection = .disconnected
                 return AnyView(makeRoot(store: store))
             }),
+            ("08-cloud-host-control.png", {
+                let store = makeCloudStore(nowSecs: baseNow)
+                precondition(store.state.filteredAccounts.allSatisfy { $0.hostId == "studio" })
+                precondition(store.state.filteredTasks.allSatisfy { $0.hostId == "studio" })
+                return AnyView(makeRoot(store: store))
+            }),
+            ("09-cloud-subscription.png", {
+                let store = makeCloudStore(nowSecs: baseNow)
+                PoolReducer.markSubscriptionRequired(state: &store.state, upgradeURL: nil)
+                return AnyView(makeRoot(store: store))
+            }),
+            ("10-cloud-sign-in-recovery.png", {
+                let store = makeStore(nowSecs: baseNow, page: .settings, tab: .home, tasks: [])
+                store.cloudToken = nil
+                store.errorMessage = "Your sign-in expired. Sign in again to reconnect."
+                precondition(!store.isSignedInToCloud)
+                return AnyView(makeRoot(store: store))
+            }),
+            ("11-cloud-device-approval.png", {
+                let store = makeStore(nowSecs: baseNow, page: .settings, tab: .home, tasks: [])
+                store.cloudToken = nil
+                store.isSigningInToCloud = true
+                store.cloudAuthSession = DeviceAuthStartResponse(
+                    deviceCode: "fixture", userCode: "VAPR-1234", verificationUrl: "https://vapor.town/device",
+                    expiresAtMs: (baseNow + 600) * 1_000, interval: 3
+                )
+                return AnyView(makeRoot(store: store))
+            }),
         ]
 
         var writtenPaths: [String] = []
@@ -175,6 +203,28 @@ enum SnapshotRenderer {
     }
 
     // MARK: - Realistic Synthetic State
+
+    private static func makeCloudStore(nowSecs: UInt64) -> PoolStore {
+        let store = makeStore(nowSecs: nowSecs, page: .pool, tab: .home, tasks: [])
+        store.cloudToken = "fixture"
+        store.cloudBilling = CloudBillingStatus(plan: "pro", active: true)
+        store.state.hosts = [
+            HostSummary(hostId: "studio", name: "Mac Studio", online: true, lastSeenSecs: nowSecs, projectCount: 1, activeTasks: 1),
+            HostSummary(hostId: "laptop", name: "MacBook", online: false, lastSeenSecs: nowSecs - 60, projectCount: 1, activeTasks: 0),
+        ]
+        store.state.selectedHostId = "studio"
+        let account = sampleAccounts(nowSecs: nowSecs)[0]
+        store.state.accounts = ["studio", "laptop"].map { host in
+            AccountRecord(id: account.id, label: account.label, provider: account.provider, hostId: host,
+                          readiness: account.readiness, usage: account.usage)
+        }
+        let task = sampleActiveTasks(nowSecs: nowSecs)[0]
+        store.state.tasks = [TaskRecord(id: task.id, prompt: task.prompt, title: task.title, provider: task.provider,
+            cwd: task.cwd, project: task.project, rexSession: task.rexSession, state: task.state,
+            headline: task.headline, createdAtSecs: task.createdAtSecs, updatedAtSecs: task.updatedAtSecs, hostId: "studio")]
+        store.state.projects = [ProjectInfo(name: "vapor", path: "/home/dev/src/vapor", activeRexSession: true, hostId: "studio")]
+        return store
+    }
 
     private static func makeStore(
         nowSecs: UInt64,

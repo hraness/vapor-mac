@@ -37,6 +37,10 @@ python3 scripts/scenario-server.py --self-test
 
 ## Home View Journeys
 
+Cloud client changes require the real Worker golden fixture in `Tests/VaporMacCoreTests/Fixtures/cloud-contract-v1.json` to match vaportown byte for byte. Run `swift test` on macOS for the native auth-race and subprocess cancellation tests as well as core tests. `bash scripts/check-ios.sh` and `bash scripts/check-ios.sh Release` verify generated APNs configuration and both companion builds. No test may use a real token or provider account.
+
+The offscreen `cloud-host-and-auth-recovery` journey renders real Mac views with synthetic host, subscription and device-approval state. Replay it with the pinned `ra walk` command below in the `mac-native` lane. It checks layout and state projection; the actual Worker integration and Swift network tests cover protocol behavior. Signed iOS distribution and real APNs delivery need separate live evidence.
+
 Start with the pinned journey map:
 
 ```bash

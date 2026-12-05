@@ -221,6 +221,11 @@ struct SettingsView: View {
 
             if store.isSignedInToCloud {
                 VStack(alignment: .leading, spacing: 8) {
+                    if store.isLinkingCloudHost {
+                        Text("Connecting this Mac…")
+                            .font(VaporFont.regular(12))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                    }
                     if let email = store.cloudBilling?.email, !email.isEmpty {
                         Text(email)
                             .font(VaporFont.regular(12.5))

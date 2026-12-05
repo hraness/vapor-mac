@@ -45,6 +45,7 @@ targets.append(
         ]
     )
 )
+targets.append(.testTarget(name: "VaporAppTests", dependencies: ["VaporApp"]))
 #endif
 
 let package = Package(

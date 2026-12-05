@@ -405,13 +405,18 @@ struct PoolView: View {
     // MARK: - Unified Home View (Active Tasks if any -> Accounts & Usage -> Vapor Browser)
 
     private var homeContent: some View {
-        let accounts = store.state.accounts
+        let accounts = store.state.filteredAccounts
         let readyCount = accounts.filter { $0.readiness.isReady }.count
-        let lastAccountId = accounts.last?.id
+        let lastAccountId = accounts.last?.hostIdentity
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if store.state.tasks.contains(where: {
+                if store.state.hosts.count > 1 {
+                    VaporHostFilterBar(hosts: store.state.hosts, selectedHostId: store.state.selectedHostId) {
+                        store.selectHost($0)
+                    }
+                }
+                if store.state.filteredTasks.contains(where: {
                     $0.state == .waiting || $0.state == .failed || $0.state == .working || $0.state == .launching
                 }) {
                     TasksView(store: store, completedOnly: false)
@@ -437,9 +442,9 @@ struct PoolView: View {
                         .padding(.horizontal, VaporTheme.horizontalMargin)
                 } else {
                     VStack(spacing: 0) {
-                        ForEach(accounts) { account in
+                        ForEach(accounts, id: \.hostIdentity) { account in
                             accountRow(account)
-                            if account.id != lastAccountId {
+                            if account.hostIdentity != lastAccountId {
                                 VaporHairline(subtle: true)
                                     .padding(.leading, 38)
                             }
@@ -492,7 +497,7 @@ struct PoolView: View {
 
                 if account.usage?.earnedResetAvailable == true {
                     Button("Claim Reset") {
-                        Task { await store.claimReset(accountId: account.id) }
+                        Task { await store.claimReset(accountId: account.id, hostId: account.hostId ?? account.pinnedHost) }
                     }
                     .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
                     .disabled(store.isBusy)
@@ -501,18 +506,18 @@ struct PoolView: View {
                 Menu {
                     if account.readiness.isHeld {
                         Button("Unhold") {
-                            Task { await store.unholdAccount(id: account.id) }
+                            Task { await store.unholdAccount(id: account.id, hostId: account.hostId ?? account.pinnedHost) }
                         }
                     } else {
                         Button("Hold") {
-                            Task { await store.holdAccount(id: account.id) }
+                            Task { await store.holdAccount(id: account.id, hostId: account.hostId ?? account.pinnedHost) }
                         }
                     }
                     Divider()
                     Button("Remove", role: .destructive) {
                         Task {
-                            if let active = await store.removeAccount(id: account.id, force: false) {
-                                pendingForceRemove = (account.id, active)
+                            if let active = await store.removeAccount(id: account.id, force: false, hostId: account.hostId) {
+                                pendingForceRemove = (account.hostIdentity, active)
                             }
                         }
                     }
@@ -545,7 +550,7 @@ struct PoolView: View {
                         .foregroundStyle(VaporTheme.inkSubtle)
 
                     Button("Probe") {
-                        Task { await store.probeNow() }
+                        Task { await store.probeNow(hostId: account.hostId) }
                     }
                     .buttonStyle(.plain)
                     .font(VaporFont.regular(12))
@@ -555,7 +560,7 @@ struct PoolView: View {
                 .padding(.leading, 38)
             }
 
-            if let pending = pendingForceRemove, pending.id == account.id {
+            if let pending = pendingForceRemove, pending.id == account.hostIdentity {
                 HStack(spacing: 8) {
                     Text("\(pending.activeSessions) active lease\(pending.activeSessions == 1 ? "" : "s"). Force remove?")
                         .font(VaporFont.regular(12))
@@ -567,7 +572,7 @@ struct PoolView: View {
                     .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
                     Button("Force Remove") {
                         pendingForceRemove = nil
-                        Task { _ = await store.removeAccount(id: account.id, force: true) }
+                        Task { _ = await store.removeAccount(id: account.id, force: true, hostId: account.hostId) }
                     }
                     .buttonStyle(VaporActionButtonStyle(variant: .destructive, compact: true))
                 }

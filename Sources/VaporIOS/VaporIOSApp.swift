@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import VaporMacCore
 import VaporUI
 
@@ -7,6 +8,13 @@ struct VaporIOSApp: App {
     @UIApplicationDelegateAdaptor(PushNotificationDelegate.self) private var pushDelegate
     @Environment(\.scenePhase) private var scenePhase
     @State private var store = IOSPoolStore()
+
+    init() {
+        VaporFontRegistry.setAvailable(
+            regular: UIFont(name: VaporFontRegistry.regularPostScriptName, size: 12) != nil,
+            bold: UIFont(name: VaporFontRegistry.boldPostScriptName, size: 12) != nil
+        )
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -22,6 +30,10 @@ struct VaporIOSApp: App {
             .onAppear {
                 pushDelegate.store = store
                 store.handleSceneBecameActive()
+                if store.isSignedIn { pushDelegate.requestAuthorizationAndRegister() }
+            }
+            .onChange(of: store.isSignedIn) { _, signedIn in
+                if signedIn { pushDelegate.requestAuthorizationAndRegister() }
             }
             .onChange(of: scenePhase) { _, newPhase in
                 switch newPhase {

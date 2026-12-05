@@ -1,18 +1,27 @@
 import Foundation
 import UIKit
 import UserNotifications
+import VaporMacCore
 
 /// Handles APNs device token registration and push notification deep-links on iOS.
 @MainActor
 final class PushNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    weak var store: IOSPoolStore?
+    weak var store: IOSPoolStore? {
+        didSet {
+            if let pendingToken { store?.handleAPNsDeviceToken(pendingToken) }
+            if let pendingError { store?.handlePushRegistrationError(pendingError) }
+            if let pendingRoute { store?.handlePushRoute(pendingRoute) }
+        }
+    }
+    private var pendingToken: String?
+    private var pendingError: String?
+    private var pendingRoute: PushRoute?
 
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
-        requestAuthorizationAndRegister()
         return true
     }
 
@@ -21,12 +30,14 @@ final class PushNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNot
         center.requestAuthorization(options: [.alert, .badge, .sound]) { [weak self] granted, error in
             Task { @MainActor [weak self] in
                 if let error {
+                    self?.pendingError = error.localizedDescription
                     self?.store?.handlePushRegistrationError(error.localizedDescription)
                     return
                 }
                 if granted {
                     UIApplication.shared.registerForRemoteNotifications()
                 } else {
+                    self?.pendingError = "Push notifications are disabled in iOS Settings."
                     self?.store?.handlePushRegistrationError("Push notifications are disabled in iOS Settings.")
                 }
             }
@@ -38,6 +49,7 @@ final class PushNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNot
         didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
     ) {
         let hexToken = deviceToken.map { String(format: "%02x", $0) }.joined()
+        pendingToken = hexToken
         store?.handleAPNsDeviceToken(hexToken)
     }
 
@@ -45,6 +57,7 @@ final class PushNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNot
         _ application: UIApplication,
         didFailToRegisterForRemoteNotificationsWithError error: Error
     ) {
+        pendingError = error.localizedDescription
         store?.handlePushRegistrationError(error.localizedDescription)
     }
 
@@ -59,18 +72,11 @@ final class PushNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNot
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let userInfo = response.notification.request.content.userInfo
-        let category = response.notification.request.content.categoryIdentifier
-        let targetTab: IOSTab
-        if let route = userInfo["tab"] as? String, route.lowercased() == "pool" {
-            targetTab = .pool
-        } else if category == "limit_hit" || category == "reset_eligible" || category == "handoff_committed" {
-            targetTab = .pool
-        } else {
-            targetTab = .tasks
-        }
+        guard let data = try? JSONSerialization.data(withJSONObject: response.notification.request.content.userInfo),
+              let route = try? JSONDecoder().decode(PushRoute.self, from: data) else { return }
         await MainActor.run { [weak self] in
-            self?.store?.selectedTab = targetTab
+            self?.pendingRoute = route
+            self?.store?.handlePushRoute(route)
         }
     }
 }

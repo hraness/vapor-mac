@@ -12,7 +12,7 @@ struct IOSHostsView: View {
                     ScrollView {
                         VaporStatusCard(
                             title: "No Macs connected",
-                            message: "Enable Cloud Relay in Vapor on your Mac (or run `vapor relay login`) to connect your workstation.",
+                            message: "On your Mac, run `vapor login`, then `vapor daemon install` and `vapor daemon restart` to connect your workstation.",
                             dotColor: VaporTheme.inkSubtle
                         )
                         .padding(16)
