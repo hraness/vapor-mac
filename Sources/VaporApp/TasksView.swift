@@ -79,7 +79,7 @@ private struct TaskRowView: View {
             accounts: store.state.accounts
         )
         let meta = TaskPresentation.metaLine(task: task, modelLabel: model.shortLabel)
-        let since = task.attention?.sinceSecs ?? task.updatedAtSecs
+        let since = (task.needsYou ? task.attention?.sinceSecs : nil) ?? task.updatedAtSecs
 
         ZStack(alignment: .trailing) {
             Button {

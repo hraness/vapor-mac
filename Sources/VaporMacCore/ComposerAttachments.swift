@@ -133,7 +133,18 @@ public enum ComposerPrompt {
 
     static func uniquePaths(_ attachments: [ComposerAttachment]) -> [String] {
         var seen = Set<String>()
-        return attachments.map(\.path).filter { seen.insert($0).inserted }
+        return attachments.map(\.path).filter { isSendablePath($0) && seen.insert($0).inserted }
+    }
+
+    /// Whether a path can be listed in a prompt. Each attachment is one line of the prompt, so
+    /// a path holding a line break or another control character could add lines that read as
+    /// the person's own words. Such a path is never sent.
+    public static func isSendablePath(_ path: String) -> Bool {
+        !path.isEmpty && !path.unicodeScalars.contains { scalar in
+            scalar.properties.generalCategory == .control
+                || scalar.properties.generalCategory == .lineSeparator
+                || scalar.properties.generalCategory == .paragraphSeparator
+        }
     }
 
     /// Last path component without touching the file system; trailing slashes are ignored and "/" stays "/".

@@ -49,7 +49,9 @@ enum ComposerAttachmentStore {
             guard resolved.isFileURL else { continue }
             let path = resolved.standardizedFileURL.path
             var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else {
+            guard ComposerPrompt.isSendablePath(path),
+                  FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+            else {
                 missing.append(ComposerPrompt.displayName(forPath: path))
                 continue
             }
@@ -167,7 +169,11 @@ enum ComposerAttachmentStore {
             guard types.contains(where: { UTType($0.rawValue)?.conforms(to: .image) == true }) else {
                 return false
             }
-            return !(types.first == .string && (types.contains(.html) || types.contains(.rtf) || types.contains(.rtfd)))
+            // A text selection copied from a spreadsheet or a slide carries a picture of
+            // itself, in whatever order the app lists its types. It is still text.
+            let isText = types.contains(.string)
+                && (types.contains(.html) || types.contains(.rtf) || types.contains(.rtfd))
+            return !isText
         }
     }
 
@@ -594,13 +600,19 @@ final class VaporComposerTextView: NSTextView {
             return false
         }
         for receiver in receivers {
-            receiver.receivePromisedFiles(atDestination: directory, options: [:], operationQueue: Self.promiseQueue) { [weak self] url, error in
+            receiver.receivePromisedFiles(atDestination: directory, options: [:], operationQueue: Self.promiseQueue) { @Sendable [weak self] url, error in
                 let failed = error != nil
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     if failed {
                         self.onNotice?("Couldn't attach dropped file")
                     } else {
+                        // The sending app may keep the original's dates; count the file
+                        // as new from now so the weekly clean-up leaves it alone.
+                        try? FileManager.default.setAttributes(
+                            [.modificationDate: Date()],
+                            ofItemAtPath: url.path
+                        )
                         let imported = ComposerAttachmentStore.importFiles([url])
                         self.deliver(ComposerPasteboardContents(attachments: imported.attachments))
                     }
@@ -856,6 +868,7 @@ private struct VaporComposerTextArea: NSViewRepresentable {
         private let composerUndoManager = UndoManager()
         private var handledFocusRequest = 0
         private var wantsFocus = false
+        private var hadFocusWhenDisabled = false
 
         init(_ parent: VaporComposerTextArea) {
             self.parent = parent
@@ -870,9 +883,19 @@ private struct VaporComposerTextArea: NSViewRepresentable {
                 textView.isSelectable = parent.isEnabled
                 textView.alphaValue = parent.isEnabled ? 1 : 0.45
                 if !parent.isEnabled {
-                    Task { @MainActor [weak textView] in
+                    Task { @MainActor [weak self, weak textView] in
                         guard let textView, let window = textView.window, window.firstResponder === textView else { return }
                         window.makeFirstResponder(nil)
+                        // The connection dropped under the cursor; put the cursor back
+                        // when it returns.
+                        self?.hadFocusWhenDisabled = true
+                    }
+                } else if hadFocusWhenDisabled {
+                    hadFocusWhenDisabled = false
+                    Task { @MainActor [weak textView] in
+                        // Only if nothing else took the keyboard in the meantime.
+                        guard let textView, let window = textView.window, window.firstResponder === window else { return }
+                        window.makeFirstResponder(textView)
                     }
                 }
             }

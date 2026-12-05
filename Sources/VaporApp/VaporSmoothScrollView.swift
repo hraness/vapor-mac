@@ -138,6 +138,18 @@ final class VaporScrollController {
         scrollTo(y: 0, animated: animated)
     }
 
+    /// Scrolls just far enough that the band from `top` to `bottom` (document coordinates)
+    /// is visible. Does nothing when it already is.
+    func reveal(top: CGFloat, bottom: CGFloat) {
+        guard let scrollView else { return }
+        let visible = scrollView.contentView.bounds
+        if top < visible.minY {
+            scrollTo(y: top, animated: false)
+        } else if bottom > visible.maxY {
+            scrollTo(y: bottom - visible.height, animated: false)
+        }
+    }
+
     func scrollTo(y: CGFloat, animated: Bool = true) {
         guard let scrollView else { return }
         let clipView = scrollView.contentView

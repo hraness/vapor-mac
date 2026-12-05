@@ -93,7 +93,7 @@ struct PoolView: View {
                     // accepts drops; Return makes a new line and ⌘↩ dispatches.
                     VaporComposer(
                         text: $store.dispatchPrompt,
-                        attachments: $store.composerAttachments,
+                        attachments: composerAttachments,
                         placeholder: "Dispatch a task to Rex...",
                         isEnabled: isConnected,
                         focusRequest: store.promptFocusRequest,
@@ -105,6 +105,12 @@ struct PoolView: View {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 7)
                 .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                // The whole box is the prompt: a click on its margin or its mark puts the
+                // cursor in the text.
+                .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                .onTapGesture {
+                    store.promptFocusRequest &+= 1
+                }
                 .background(
                     RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                         .fill(VaporTheme.fieldBg)
@@ -231,8 +237,12 @@ struct PoolView: View {
                             VaporGlyphIcon(glyph: .paperclip, size: 14)
                         }
                         .buttonStyle(VaporToolButtonStyle())
-                        .disabled(!isConnected)
-                        .help("Attach files or images (or paste, or drop them on the prompt)")
+                        .disabled(!isConnected || !attachmentsReachTheAgent || store.isChoosingFiles)
+                        .help(
+                            attachmentsReachTheAgent
+                                ? "Attach files or images (or paste, or drop them on the prompt)"
+                                : Self.remoteAttachmentNotice
+                        )
                         .accessibilityLabel("Attach files")
                         .accessibilityIdentifier("vapor.dispatch.attach")
 
@@ -383,10 +393,37 @@ struct PoolView: View {
             && ComposerPrompt.canSubmit(text: store.dispatchPrompt, attachments: store.composerAttachments)
     }
 
+    /// Attachments are sent as paths on this Mac. An agent started by a daemon on another
+    /// machine cannot open them.
+    private var attachmentsReachTheAgent: Bool {
+        store.endpoint.isLocalLoopback
+    }
+
+    private static let remoteAttachmentNotice =
+        "Attachments need a daemon on this Mac: an agent on another machine cannot open these files"
+
+    /// The prompt's attachments. Files pasted or dropped while the daemon is on another
+    /// machine are refused with the reason instead of being sent as paths that lead nowhere.
+    private var composerAttachments: Binding<[ComposerAttachment]> {
+        Binding(
+            get: { store.composerAttachments },
+            set: { updated in
+                if updated.count > store.composerAttachments.count, !attachmentsReachTheAgent {
+                    store.showNotice(VaporNotice(tone: .warning, message: Self.remoteAttachmentNotice))
+                    return
+                }
+                store.composerAttachments = updated
+            }
+        )
+    }
+
     /// Opens the system file chooser and attaches what was picked. The panel is kept open
     /// while the chooser is up, and the prompt takes focus again afterwards.
     private func chooseAttachments() {
+        guard !store.isChoosingFiles, attachmentsReachTheAgent else { return }
         let chooser = NSOpenPanel()
+        // Above the floating panel, which would otherwise cover part of the file list.
+        chooser.level = .modalPanel
         chooser.canChooseFiles = true
         chooser.canChooseDirectories = true
         chooser.allowsMultipleSelection = true
@@ -404,7 +441,14 @@ struct PoolView: View {
                         store.composerAttachments.append(attachment)
                     }
                 }
-                store.promptFocusRequest &+= 1
+                // The chooser held the keyboard. Give it back to the panel, then to the
+                // prompt, if the panel is still up and still talking to the daemon.
+                if let panel = NSApp.windows.first(where: { $0 is FloatingPanel && $0.isVisible }) {
+                    panel.makeKey()
+                }
+                if isConnected {
+                    store.promptFocusRequest &+= 1
+                }
             }
         }
     }

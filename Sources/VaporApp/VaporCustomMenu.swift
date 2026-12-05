@@ -60,6 +60,12 @@ final class VaporOverlayCoordinator {
 
     var isMenuOpen: Bool { activeMenu != nil }
 
+    /// Called when a menu with a search field closes. The field held the keyboard, so
+    /// whoever opened the menu has to take it back.
+    @ObservationIgnored var onSearchMenuDismiss: (() -> Void)?
+    /// Bumped whenever the arrow keys move the highlight, so the list can keep it in view.
+    private(set) var keyboardMoves = 0
+
     func isOpen(id: String) -> Bool {
         activeMenu?.id == id
     }
@@ -116,10 +122,14 @@ final class VaporOverlayCoordinator {
     }
 
     func dismiss() {
+        let hadSearch = activeMenu?.search != nil
         activeMenu = nil
         highlightedIndex = nil
         visibleItems = []
         query = ""
+        if hadSearch {
+            onSearchMenuDismiss?()
+        }
     }
 
     func moveHighlight(delta: Int) {
@@ -128,6 +138,7 @@ final class VaporOverlayCoordinator {
         let current = highlightedIndex ?? (delta > 0 ? -1 : 0)
         let next = (current + delta + count) % count
         highlightedIndex = next
+        keyboardMoves &+= 1
     }
 
     @discardableResult
@@ -479,6 +490,7 @@ private struct VaporFloatingMenuSurface: View {
     let needsScroll: Bool
 
     @FocusState private var isSearchFocused: Bool
+    @State private var scrollController = VaporScrollController()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -488,8 +500,11 @@ private struct VaporFloatingMenuSurface: View {
             }
 
             if needsScroll {
-                VaporSmoothScrollView {
+                VaporSmoothScrollView(controller: scrollController) {
                     itemsStack
+                }
+                .onChange(of: coordinator.keyboardMoves) {
+                    revealHighlightedRow()
                 }
                 .frame(
                     height: maxHeight - (menu.search != nil ? VaporMenuOverlayHost.searchHeight : 0)
@@ -512,6 +527,20 @@ private struct VaporFloatingMenuSurface: View {
         .compositingGroup()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("vapor.menu.\(menu.id)")
+    }
+
+    /// Keeps the row the arrow keys moved to inside the scrolled list.
+    private func revealHighlightedRow() {
+        guard let index = coordinator.highlightedIndex else { return }
+        let items = coordinator.visibleItems
+        guard items.indices.contains(index) else { return }
+        // Mirrors `itemsStack`: 4 pt padding, 28 pt rows, 9 pt for a divider before a row.
+        var top: CGFloat = 4
+        for (offset, item) in items.enumerated() where offset <= index {
+            if item.isDividerBefore && offset > 0 { top += 9 }
+            if offset < index { top += 28 }
+        }
+        scrollController.reveal(top: top - 4, bottom: top + 28 + 4)
     }
 
     private func searchField(_ search: VaporMenuSearch) -> some View {

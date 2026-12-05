@@ -457,6 +457,10 @@ final class PoolStore {
                self.taskMutationGeneration == startGeneration,
                let tasks = try? decoder.decode([TaskRecord].self, from: taskData) {
                 PoolReducer.setTasks(state: &self.state, tasks: tasks)
+                // The menu bar count comes from the task list, which only this request
+                // carries in full: sessions already waiting when the app starts or
+                // reconnects must show at once.
+                self.notifyBadgeIfNeeded()
             }
             if let projectData,
                let projects = try? decoder.decode([ProjectInfo].self, from: projectData) {
@@ -534,6 +538,7 @@ final class PoolStore {
                 self.taskMutationGeneration &+= 1
                 let now = UInt64(Date().timeIntervalSince1970)
                 _ = PoolReducer.reduce(state: &self.state, event: .taskRemoved(taskId: id), nowSecs: now)
+                self.notifyBadgeIfNeeded()
             }
         }
     }
