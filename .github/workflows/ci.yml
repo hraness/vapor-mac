@@ -84,6 +84,20 @@ jobs:
       - name: Run tests (warnings-as-errors)
         run: swift test -Xswiftc -warnings-as-errors
 
+      - name: Render synthetic Home, Cloud, and Browser visual checkpoints
+        env:
+          RA_WALK_DIR: ${{ runner.temp }}/home-preview
+        run: bash scripts/replay-home.sh
+
+      - name: Save synthetic native Home checkpoints
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: home-preview
+          path: ${{ runner.temp }}/home-preview/*.png
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
+
       - name: Install XcodeGen for the iOS companion
         run: command -v xcodegen >/dev/null || brew install xcodegen
 
