@@ -14,60 +14,80 @@ enum SnapshotRenderer {
 
         let baseNow: UInt64 = 1_765_000_600
         let specs: [(filename: String, makeView: () -> AnyView)] = [
-            ("01-tasks-empty.png", {
+            ("01-home-accounts-first.png", {
                 let store = makeStore(
                     nowSecs: baseNow,
                     page: .pool,
-                    tab: .tasks,
-                    tasks: []
+                    tab: .home,
+                    tasks: [],
+                    selectedProject: "0thernet-oh-pin-20261119",
+                    browserTabs: []
                 )
                 return AnyView(makeRoot(store: store))
             }),
-            ("02-tasks-active.png", {
+            ("02-home-with-active-tasks.png", {
                 let store = makeStore(
                     nowSecs: baseNow,
                     page: .pool,
-                    tab: .tasks,
-                    tasks: sampleTasks(nowSecs: baseNow),
-                    dispatchPrompt: "audit rate-limit backoff in vapord"
+                    tab: .home,
+                    tasks: sampleActiveTasks(nowSecs: baseNow),
+                    dispatchPrompt: "audit rate-limit backoff in vapord",
+                    selectedProject: nil
                 )
                 return AnyView(makeRoot(store: store))
             }),
-            ("03-pool.png", {
-                let store = makeStore(
-                    nowSecs: baseNow,
-                    page: .pool,
-                    tab: .pool,
-                    tasks: sampleTasks(nowSecs: baseNow)
-                )
-                return AnyView(makeRoot(store: store))
-            }),
-            ("04-activity.png", {
+            ("03-activity.png", {
                 let store = makeStore(
                     nowSecs: baseNow,
                     page: .pool,
                     tab: .activity,
-                    tasks: sampleTasks(nowSecs: baseNow)
+                    tasks: sampleActiveTasks(nowSecs: baseNow)
                 )
                 return AnyView(makeRoot(store: store))
             }),
-            ("05-add-account.png", {
+            ("04-add-account.png", {
                 let store = makeStore(
                     nowSecs: baseNow,
                     page: .addAccount,
-                    tab: .pool,
-                    tasks: sampleTasks(nowSecs: baseNow)
+                    tab: .home,
+                    tasks: sampleActiveTasks(nowSecs: baseNow)
                 )
                 return AnyView(makeRoot(store: store, addAccountInitialLabel: "work@vapor.town"))
             }),
-            ("06-settings.png", {
+            ("05-settings.png", {
                 let store = makeStore(
                     nowSecs: baseNow,
                     page: .settings,
-                    tab: .pool,
-                    tasks: sampleTasks(nowSecs: baseNow)
+                    tab: .home,
+                    tasks: sampleActiveTasks(nowSecs: baseNow)
                 )
                 return AnyView(makeRoot(store: store, canCheckForUpdates: true))
+            }),
+            ("06-home-completed-tasks.png", {
+                let tasks = sampleActiveTasks(nowSecs: baseNow).map { task in
+                    TaskRecord(
+                        id: task.id,
+                        prompt: task.prompt,
+                        title: task.title,
+                        provider: task.provider,
+                        cwd: task.cwd,
+                        project: task.project,
+                        rexSession: task.rexSession,
+                        rexWindow: task.rexWindow,
+                        rexBlock: task.rexBlock,
+                        state: .exited,
+                        headline: "Finished",
+                        createdAtSecs: task.createdAtSecs,
+                        updatedAtSecs: task.updatedAtSecs
+                    )
+                }
+                let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: tasks)
+                return AnyView(makeRoot(store: store))
+            }),
+            ("07-home-offline.png", {
+                let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: [])
+                store.state.connection = .disconnected
+                return AnyView(makeRoot(store: store))
             }),
         ]
 
@@ -161,13 +181,17 @@ enum SnapshotRenderer {
         page: PopoverPage,
         tab: MainTab,
         tasks: [TaskRecord],
-        dispatchPrompt: String = ""
+        dispatchPrompt: String = "",
+        selectedProject: String? = nil,
+        browserTabs: [BrowserTab]? = nil
     ) -> PoolStore {
         let store = PoolStore()
         store.nowSecs = nowSecs
         store.page = page
         store.selectedTab = tab
         store.dispatchPrompt = dispatchPrompt
+        store.selectedProject = selectedProject
+        store.localDaemonPath = "/usr/local/bin/vapord"
         store.selectedProvider = .claude
         store.daemonVersion = "0.1.0"
         store.state = PoolState(
@@ -181,31 +205,10 @@ enum SnapshotRenderer {
             recentActivity: sampleActivity(nowSecs: nowSecs),
             nextActivitySeq: 12
         )
+        let resolvedTabs = browserTabs ?? sampleBrowserTabs()
         store.browserStatus = .running(
-            version: "0.2.1",
-            tabs: [
-                BrowserTab(
-                    tabId: "tab-1",
-                    profile: "work",
-                    url: "https://github.com/hraness/vapor-mac/pulls",
-                    title: "Pull requests · hraness/vapor-mac",
-                    epoch: 4
-                ),
-                BrowserTab(
-                    tabId: "tab-2",
-                    profile: "default",
-                    url: "https://vapor.town/docs/cli",
-                    title: "Vapor CLI Reference",
-                    epoch: 2
-                ),
-                BrowserTab(
-                    tabId: "tab-3",
-                    profile: "work",
-                    url: "https://console.anthropic.com/usage",
-                    title: "Usage & Quotas",
-                    epoch: 1
-                ),
-            ],
+            version: "0.3.0",
+            tabs: resolvedTabs,
             profiles: [
                 BrowserProfileSummary(profile: "default", storeId: "store-1", openTabs: 1, persisted: true),
                 BrowserProfileSummary(profile: "work", storeId: "store-2", openTabs: 2, persisted: true),
@@ -214,8 +217,28 @@ enum SnapshotRenderer {
         return store
     }
 
+    private static func sampleBrowserTabs() -> [BrowserTab] {
+        [
+            BrowserTab(
+                tabId: "tab-1",
+                profile: "work",
+                url: "https://github.com/hraness/vapor-mac/pulls",
+                title: "Pull requests · hraness/vapor-mac",
+                epoch: 4
+            ),
+            BrowserTab(
+                tabId: "tab-2",
+                profile: "default",
+                url: "https://vapor.town/docs/cli",
+                title: "Vapor CLI Reference",
+                epoch: 2
+            ),
+        ]
+    }
+
     private static func sampleProjects() -> [ProjectInfo] {
         [
+            ProjectInfo(name: "0thernet-oh-pin-20261119", path: "/home/dev/src/0thernet-oh-pin-20261119", activeRexSession: true),
             ProjectInfo(name: "vapor", path: "/home/dev/src/vapor", activeRexSession: true),
             ProjectInfo(name: "vapor-mac", path: "/home/dev/src/vapor-mac", activeRexSession: true),
             ProjectInfo(name: "vapor-browser", path: "/home/dev/src/vapor-browser", activeRexSession: false),
@@ -274,26 +297,8 @@ enum SnapshotRenderer {
         ]
     }
 
-    private static func sampleTasks(nowSecs: UInt64) -> [TaskRecord] {
+    private static func sampleActiveTasks(nowSecs: UInt64) -> [TaskRecord] {
         [
-            TaskRecord(
-                id: "task-01",
-                prompt: "Rebuild Vapor.app with Rex design language and OpenMono Nerd",
-                title: "rex-panel-redesign",
-                provider: .claude,
-                cwd: "/home/dev/src/vapor-mac",
-                project: "vapor-mac",
-                rexSession: "vapor-mac",
-                rexWindow: "ui",
-                rexBlock: "blk-11",
-                accountId: "claude:work",
-                sessionId: "sess-101",
-                pid: 4821,
-                state: .working,
-                headline: "Applying OpenMono Nerd & flat Rex layout",
-                createdAtSecs: nowSecs - 135,
-                updatedAtSecs: nowSecs - 4
-            ),
             TaskRecord(
                 id: "task-02",
                 prompt: "Verify WebSocket reconnect backoff under packet loss",
@@ -313,40 +318,22 @@ enum SnapshotRenderer {
                 updatedAtSecs: nowSecs - 30
             ),
             TaskRecord(
-                id: "task-03",
-                prompt: "Add tab-group snapshot endpoint to vapor-browser",
-                title: "browser-tab-groups",
-                provider: .antigravity,
-                cwd: "/home/dev/src/vapor-browser",
-                project: "vapor-browser",
-                rexSession: "vapor-browser",
-                rexWindow: "rpc",
-                rexBlock: "blk-03",
-                accountId: "antigravity:local",
-                sessionId: "sess-103",
-                pid: 5112,
-                state: .launching,
-                headline: "Starting isolated agent session in Rex",
-                createdAtSecs: nowSecs - 18,
-                updatedAtSecs: nowSecs - 2
-            ),
-            TaskRecord(
-                id: "task-04",
-                prompt: "Run Swift 6 strict concurrency audit on VaporMacCore",
-                title: "swift6-concurrency-audit",
+                id: "task-01",
+                prompt: "Rebuild Vapor.app with unified Home view and 14pt symmetry",
+                title: "unified-home-layout",
                 provider: .claude,
                 cwd: "/home/dev/src/vapor-mac",
                 project: "vapor-mac",
                 rexSession: "vapor-mac",
-                rexWindow: "tests",
-                rexBlock: "blk-02",
+                rexWindow: "ui",
+                rexBlock: "blk-11",
                 accountId: "claude:work",
-                sessionId: "sess-099",
-                pid: 4410,
-                state: .idle,
-                headline: "All 42 VaporMacCoreTests passed (0 warnings)",
-                createdAtSecs: nowSecs - 1_320,
-                updatedAtSecs: nowSecs - 180
+                sessionId: "sess-101",
+                pid: 4821,
+                state: .working,
+                headline: "Aligning accounts & tasks to 14pt grid",
+                createdAtSecs: nowSecs - 135,
+                updatedAtSecs: nowSecs - 4
             ),
         ]
     }
@@ -358,7 +345,7 @@ enum SnapshotRenderer {
                 timestampSecs: nowSecs - 14,
                 kind: "task_working",
                 category: .tasks,
-                summary: "rex-panel-redesign running",
+                summary: "unified-home-layout running",
                 detail: "vapor-mac/ui"
             ),
             ActivityEntry(

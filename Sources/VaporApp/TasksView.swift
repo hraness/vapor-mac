@@ -2,8 +2,10 @@ import SwiftUI
 import VaporMacCore
 import VaporUI
 
+/// Attention-needed work precedes accounts; completed history follows them.
 struct TasksView: View {
     let store: PoolStore
+    let completedOnly: Bool
 
     private var visibleTasks: [TaskRecord] {
         store.state.filteredTasks
@@ -28,136 +30,42 @@ struct TasksView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if store.state.hosts.count > 1 {
-                VaporHostFilterBar(
-                    hosts: store.state.hosts,
-                    selectedHostId: store.state.selectedHostId
-                ) { hostId in
-                    store.selectHost(hostId)
-                }
-                VaporHairline(subtle: true)
-            }
-
-            if visibleTasks.isEmpty {
-                emptyState
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        if !blockedTasks.isEmpty {
-                            VaporSectionHeader("Blocked", dotColor: VaporTheme.err)
-                            ForEach(blockedTasks) { task in
-                                TaskRowView(task: task, store: store, showHostBadge: showHostBadges)
-                            }
-                        }
-
-                        if !workingTasks.isEmpty {
-                            VaporSectionHeader("Working")
-                            ForEach(workingTasks) { task in
-                                TaskRowView(task: task, store: store, showHostBadge: showHostBadges)
-                            }
-                        }
-
-                        if !doneTasks.isEmpty {
-                            VaporSectionHeader("Done")
-                            ForEach(doneTasks) { task in
-                                TaskRowView(task: task, store: store, showHostBadge: showHostBadges)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.top, 2)
-                    .padding(.bottom, 10)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            }
-        }
-    }
-
-    // MARK: - Calm Flat Projects Empty State
-
-    private var emptyState: some View {
-        let visibleProjects = store.state.filteredProjects
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
-                if !visibleProjects.isEmpty {
-                    VaporSectionHeader("Projects")
-
+        if !store.state.tasks.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                if !completedOnly && !blockedTasks.isEmpty {
+                    VaporSectionHeader("Blocked", dotColor: VaporTheme.err)
+                        .padding(.horizontal, VaporTheme.horizontalMargin)
                     VStack(spacing: 2) {
-                        ForEach(visibleProjects.prefix(10)) { project in
-                            ProjectRowButton(
-                                project: project,
-                                isSelected: store.selectedProject == project.name
-                            ) {
-                                store.selectedProject = project.name
-                                store.shouldFocusPrompt = true
-                            }
+                        ForEach(blockedTasks) { task in
+                            TaskRowView(task: task, store: store)
                         }
                     }
-                } else {
-                    VaporSectionHeader("Tasks")
-
-                    Text("Type a prompt above to dispatch an isolated agent session in Rex.")
-                        .font(VaporFont.regular(12.5))
-                        .foregroundStyle(VaporTheme.inkMuted)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                    .padding(.horizontal, 6)
                 }
-            }
-            .padding(.horizontal, 8)
-            .padding(.top, 2)
-            .padding(.bottom, 10)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-}
 
-private struct ProjectRowButton: View {
-    let project: ProjectInfo
-    let isSelected: Bool
-    let onSelect: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: onSelect) {
-            HStack(spacing: 10) {
-                Image(systemName: "folder")
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(isSelected ? VaporTheme.ink : VaporTheme.inkMuted)
-                    .frame(width: 22, alignment: .center)
-
-                Text(project.name)
-                    .font(isSelected ? VaporFont.bold(13) : VaporFont.regular(13))
-                    .foregroundStyle(isSelected ? VaporTheme.ink : VaporTheme.ink.opacity(0.92))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 6)
-
-                if project.activeRexSession {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(VaporTheme.ok)
-                            .frame(width: 6, height: 6)
-                        Text("active")
-                            .font(VaporFont.regular(12))
-                            .foregroundStyle(VaporTheme.inkMuted)
+                if !completedOnly && !workingTasks.isEmpty {
+                    VaporSectionHeader("Working")
+                        .padding(.horizontal, VaporTheme.horizontalMargin)
+                    VStack(spacing: 2) {
+                        ForEach(workingTasks) { task in
+                            TaskRowView(task: task, store: store)
+                        }
                     }
+                    .padding(.horizontal, 6)
+                }
+
+                if completedOnly && !doneTasks.isEmpty {
+                    VaporSectionHeader("Done")
+                        .padding(.horizontal, VaporTheme.horizontalMargin)
+                    VStack(spacing: 2) {
+                        ForEach(doneTasks) { task in
+                            TaskRowView(task: task, store: store)
+                        }
+                    }
+                    .padding(.horizontal, 6)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? VaporTheme.tabActiveBg : (isHovered ? VaporTheme.rowHover : Color.clear))
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            isHovered = hovering
         }
     }
 }
@@ -206,7 +114,7 @@ private struct TaskRowView: View {
             .buttonStyle(.plain)
             .help("Dismiss task")
             .padding(.top, 10)
-            .padding(.trailing, 10)
+            .padding(.trailing, 8)
             .opacity(isHovering ? 1 : 0)
             .allowsHitTesting(isHovering)
         }

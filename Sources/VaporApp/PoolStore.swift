@@ -10,8 +10,7 @@ enum PopoverPage: Equatable {
 }
 
 enum MainTab: String, CaseIterable, Equatable {
-    case tasks
-    case pool
+    case home
     case activity
 }
 
@@ -25,7 +24,7 @@ final class PoolStore {
 
     var state = PoolState()
     var page: PopoverPage = .pool
-    var selectedTab: MainTab = .tasks
+    var selectedTab: MainTab = .home
     var dispatchPrompt = ""
     var selectedProject: String?
     var selectedProvider: ProviderKind = .claude
@@ -581,7 +580,7 @@ final class PoolStore {
                 ms: elapsedMs
             )
             self.dispatchPrompt = ""
-            self.selectedTab = .tasks
+            self.selectedTab = .home
             self.refreshTasksAndProjects()
         }
     }

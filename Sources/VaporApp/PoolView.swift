@@ -56,6 +56,7 @@ struct PoolView: View {
 
             bottomBar
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(VaporTheme.panelBg)
         .onChange(of: store.shouldFocusPrompt) { _, _ in
             focusPromptIfNeeded()
@@ -68,7 +69,7 @@ struct PoolView: View {
         }
     }
 
-    // MARK: - Top Command / Dispatch Area (Zero Wasted Header Chrome)
+    // MARK: - Top Command / Dispatch Area (Strict 14pt Horizontal Symmetry)
 
     private var topCommandArea: some View {
         let projectActive = store.state.projects.first(where: { $0.name == store.selectedProject })?.activeRexSession ?? false
@@ -76,7 +77,7 @@ struct PoolView: View {
 
         return VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                // Recessed `#2a2b30` dispatch pill (`38pt`-min, `8pt` radius)
+                // Recessed `#2a2b30` full-width dispatch pill (`38pt`-min, `8pt` radius)
                 HStack(alignment: .top, spacing: 8) {
                     Text("›")
                         .font(VaporFont.bold(14))
@@ -105,7 +106,7 @@ struct PoolView: View {
                 }
                 .padding(.horizontal, 11)
                 .padding(.vertical, 9)
-                .frame(minHeight: 38, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(VaporTheme.fieldBg)
@@ -118,59 +119,61 @@ struct PoolView: View {
                         )
                 )
 
-                // Slim `28pt` control row underneath
+                // Slim `28pt` control row underneath — project pill capped at 148pt so right icons never shift
                 HStack(spacing: 6) {
                     if isConnected {
-                        Menu {
-                            Button {
-                                store.selectedProject = nil
-                            } label: {
-                                if store.selectedProject == nil {
-                                    Label("Auto", systemImage: "checkmark")
-                                } else {
-                                    Text("Auto")
+                        CappedWidthLayout(maxWidth: 148) {
+                            Menu {
+                                Button {
+                                    store.selectedProject = nil
+                                } label: {
+                                    if store.selectedProject == nil {
+                                        Label("Auto", systemImage: "checkmark")
+                                    } else {
+                                        Text("Auto")
+                                    }
                                 }
-                            }
 
-                            if !store.state.projects.isEmpty {
-                                Divider()
-                                ForEach(store.state.projects) { project in
-                                    Button {
-                                        store.selectedProject = project.name
-                                    } label: {
-                                        let label = project.activeRexSession ? "\(project.name) (Rex)" : project.name
-                                        if store.selectedProject == project.name {
-                                            Label(label, systemImage: "checkmark")
-                                        } else {
-                                            Text(label)
+                                if !store.state.projects.isEmpty {
+                                    Divider()
+                                    ForEach(store.state.projects) { project in
+                                        Button {
+                                            store.selectedProject = project.name
+                                        } label: {
+                                            let label = project.activeRexSession ? "\(project.name) (Rex)" : project.name
+                                            if store.selectedProject == project.name {
+                                                Label(label, systemImage: "checkmark")
+                                            } else {
+                                                Text(label)
+                                            }
                                         }
                                     }
                                 }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Circle()
+                                        .fill(store.selectedProject == nil ? VaporTheme.inkSubtle : (projectActive ? VaporTheme.ok : VaporTheme.inkMuted))
+                                        .frame(width: 6, height: 6)
+                                    Text(store.selectedProject ?? "Auto")
+                                        .font(VaporFont.regular(12))
+                                        .foregroundStyle(VaporTheme.ink.opacity(0.90))
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    Text("▾")
+                                        .font(VaporFont.regular(11.5))
+                                        .foregroundStyle(VaporTheme.inkMuted)
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(VaporTheme.fieldBg)
+                                )
                             }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(store.selectedProject == nil ? VaporTheme.inkSubtle : (projectActive ? VaporTheme.ok : VaporTheme.inkMuted))
-                                    .frame(width: 6, height: 6)
-                                Text(store.selectedProject ?? "Auto")
-                                    .font(VaporFont.regular(12))
-                                    .foregroundStyle(VaporTheme.ink.opacity(0.90))
-                                    .lineLimit(1)
-                                Text("▾")
-                                    .font(VaporFont.regular(11.5))
-                                    .foregroundStyle(VaporTheme.inkMuted)
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(VaporTheme.fieldBg)
-                            )
+                            .menuStyle(.button)
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("vapor.dispatch.project")
                         }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
-                        .fixedSize()
-                        .accessibilityIdentifier("vapor.dispatch.project")
 
                         Menu {
                             ForEach([ProviderKind.claude, .codex], id: \.rawValue) { provider in
@@ -207,23 +210,25 @@ struct PoolView: View {
                         .menuStyle(.button)
                         .buttonStyle(.plain)
                         .fixedSize()
+                        .layoutPriority(1)
                         .accessibilityIdentifier("vapor.dispatch.provider")
                     } else {
                         Text(connectionSubtitle)
                             .font(VaporFont.regular(12))
                             .foregroundStyle(VaporTheme.inkMuted)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                     }
 
                     Spacer(minLength: 4)
 
-                    Circle()
-                        .fill(statusDotColor)
-                        .frame(width: 7, height: 7)
-                        .help(connectionSubtitle)
-                        .padding(.trailing, 4)
-
                     HStack(spacing: 2) {
+                        Circle()
+                            .fill(statusDotColor)
+                            .frame(width: 7, height: 7)
+                            .help(connectionSubtitle)
+                            .padding(.trailing, 4)
+
                         Button {
                             Task { await store.probeNow() }
                         } label: {
@@ -253,16 +258,21 @@ struct PoolView: View {
                         .help("Settings")
                         .accessibilityIdentifier("vapor.header.settings")
                     }
+                    .fixedSize()
+                    .layoutPriority(1)
                 }
+                .frame(maxWidth: .infinity)
                 .frame(height: 28)
             }
-            .padding(12)
+            .padding(.horizontal, VaporTheme.horizontalMargin)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
 
             VaporHairline()
         }
     }
 
-    // MARK: - Rex-Style Bottom Bar (`38pt` tall, `0.5pt` top hairline)
+    // MARK: - Rex-Style Bottom Bar (`38pt` tall, `0.5pt` top hairline, 2 clean tabs)
 
     private var bottomBar: some View {
         let activeCount = store.state.tasks.filter { $0.state.isActive }.count
@@ -272,21 +282,15 @@ struct PoolView: View {
 
             HStack(spacing: 4) {
                 bottomTabButton(
-                    tab: .tasks,
-                    title: "Tasks",
-                    count: activeCount,
-                    accessibilityId: "vapor.tab.tasks"
-                )
-                bottomTabButton(
-                    tab: .pool,
-                    title: "Pool",
-                    count: nil,
-                    accessibilityId: "vapor.tab.pool"
+                    tab: .home,
+                    title: "Home",
+                    activeCount: activeCount,
+                    accessibilityId: "vapor.tab.home"
                 )
                 bottomTabButton(
                     tab: .activity,
                     title: "Activity",
-                    count: nil,
+                    activeCount: 0,
                     accessibilityId: "vapor.tab.activity"
                 )
 
@@ -317,7 +321,7 @@ struct PoolView: View {
                     }
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, VaporTheme.horizontalMargin)
             .frame(height: VaporTheme.bottomBarHeight)
             .background(VaporTheme.panelBg)
         }
@@ -326,7 +330,7 @@ struct PoolView: View {
     private func bottomTabButton(
         tab: MainTab,
         title: String,
-        count: Int?,
+        activeCount: Int,
         accessibilityId: String
     ) -> some View {
         let isSelected = store.selectedTab == tab
@@ -339,11 +343,16 @@ struct PoolView: View {
                     .font(isSelected ? VaporFont.bold(12) : VaporFont.regular(12))
                     .foregroundStyle(isSelected ? VaporTheme.ink : VaporTheme.inkMuted)
 
-                if let count, count > 0 {
-                    Text("\(count)")
-                        .font(VaporFont.regular(11.5))
-                        .monospacedDigit()
-                        .foregroundStyle(isSelected ? VaporTheme.ink : VaporTheme.inkMuted)
+                if activeCount > 0 {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(VaporTheme.ok)
+                            .frame(width: 5, height: 5)
+                        Text("\(activeCount)")
+                            .font(VaporFont.regular(11.5))
+                            .monospacedDigit()
+                            .foregroundStyle(isSelected ? VaporTheme.ink : VaporTheme.inkMuted)
+                    }
                 }
             }
             .padding(.horizontal, 9)
@@ -385,50 +394,71 @@ struct PoolView: View {
             disconnectedView
         } else {
             switch store.selectedTab {
-            case .tasks:
-                TasksView(store: store)
-            case .pool:
-                poolContent
+            case .home:
+                homeContent
             case .activity:
                 ActivityView(store: store)
             }
         }
     }
 
-    // MARK: - Pool Tab (Flat Accounts + Flat Vapor Browser)
+    // MARK: - Unified Home View (Active Tasks if any -> Accounts & Usage -> Vapor Browser)
 
-    private var poolContent: some View {
+    private var homeContent: some View {
         let accounts = store.state.accounts
+        let readyCount = accounts.filter { $0.readiness.isReady }.count
         let lastAccountId = accounts.last?.id
 
         return ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
-                VaporSectionHeader("Accounts")
+            VStack(alignment: .leading, spacing: 0) {
+                if store.state.tasks.contains(where: {
+                    $0.state == .waiting || $0.state == .failed || $0.state == .working || $0.state == .launching
+                }) {
+                    TasksView(store: store, completedOnly: false)
+
+                    VaporHairline()
+                        .padding(.horizontal, VaporTheme.horizontalMargin)
+                        .padding(.top, 8)
+                }
+
+                // Accounts & Usage — ALWAYS front and center
+                VaporSectionHeader("Accounts") {
+                    if !accounts.isEmpty {
+                        Text("\(readyCount) ready")
+                            .font(VaporFont.regular(12))
+                            .monospacedDigit()
+                            .foregroundStyle(VaporTheme.inkMuted)
+                    }
+                }
+                .padding(.horizontal, VaporTheme.horizontalMargin)
 
                 if accounts.isEmpty {
                     emptyPoolView
+                        .padding(.horizontal, VaporTheme.horizontalMargin)
                 } else {
                     VStack(spacing: 0) {
                         ForEach(accounts) { account in
                             accountRow(account)
                             if account.id != lastAccountId {
                                 VaporHairline(subtle: true)
-                                    .padding(.leading, 48)
-                                    .padding(.trailing, 10)
+                                    .padding(.leading, 38)
                             }
                         }
                     }
+                    .padding(.horizontal, VaporTheme.horizontalMargin)
                 }
 
                 VaporHairline()
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, VaporTheme.horizontalMargin)
                     .padding(.top, 8)
 
                 browserSection
+
+                TasksView(store: store, completedOnly: true)
             }
-            .padding(.horizontal, 8)
             .padding(.top, 2)
             .padding(.bottom, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -508,6 +538,21 @@ struct PoolView: View {
                     }
                 }
                 .padding(.leading, 38)
+            } else {
+                HStack(spacing: 8) {
+                    Text("No usage probed yet")
+                        .font(VaporFont.regular(12))
+                        .foregroundStyle(VaporTheme.inkSubtle)
+
+                    Button("Probe") {
+                        Task { await store.probeNow() }
+                    }
+                    .buttonStyle(.plain)
+                    .font(VaporFont.regular(12))
+                    .foregroundStyle(VaporTheme.inkMuted)
+                    .disabled(store.isBusy)
+                }
+                .padding(.leading, 38)
             }
 
             if let pending = pendingForceRemove, pending.id == account.id {
@@ -530,7 +575,6 @@ struct PoolView: View {
                 .padding(.top, 2)
             }
         }
-        .padding(.horizontal, 10)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -550,6 +594,7 @@ struct PoolView: View {
                     .buttonStyle(VaporToolButtonStyle())
                     .help("Recheck Vapor Browser")
                 }
+                .padding(.horizontal, VaporTheme.horizontalMargin)
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Shared headless WebKit browser for agents.")
@@ -575,7 +620,7 @@ struct PoolView: View {
                         .help("Copy install command")
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, VaporTheme.horizontalMargin)
                 .padding(.vertical, 6)
 
             case .stopped:
@@ -584,6 +629,7 @@ struct PoolView: View {
                         .font(VaporFont.regular(12))
                         .foregroundStyle(VaporTheme.warn)
                 }
+                .padding(.horizontal, VaporTheme.horizontalMargin)
 
                 HStack(spacing: 8) {
                     Button("Start Daemon") {
@@ -598,7 +644,7 @@ struct PoolView: View {
                     }
                     .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, VaporTheme.horizontalMargin)
                 .padding(.vertical, 6)
 
             case .running(let version, let tabs, _):
@@ -621,12 +667,13 @@ struct PoolView: View {
                         }
                     }
                 }
+                .padding(.horizontal, VaporTheme.horizontalMargin)
 
                 if tabs.isEmpty {
                     Text("No open browser tabs.")
                         .font(VaporFont.regular(12))
                         .foregroundStyle(VaporTheme.inkMuted)
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, VaporTheme.horizontalMargin)
                         .padding(.vertical, 4)
                 } else {
                     VStack(spacing: 2) {
@@ -641,10 +688,11 @@ struct PoolView: View {
                                 .font(VaporFont.regular(12))
                                 .foregroundStyle(VaporTheme.inkMuted)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 10)
+                                .padding(.horizontal, 8)
                                 .padding(.top, 2)
                         }
                     }
+                    .padding(.horizontal, 6)
                 }
             }
         }
@@ -714,9 +762,8 @@ struct PoolView: View {
                     .buttonStyle(VaporActionButtonStyle(variant: .inverted))
                 }
             }
-            .padding(.horizontal, 10)
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, VaporTheme.horizontalMargin)
         .padding(.top, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -741,7 +788,6 @@ struct PoolView: View {
                 .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
             }
         }
-        .padding(.horizontal, 10)
         .padding(.vertical, 6)
     }
 
@@ -765,7 +811,7 @@ struct PoolView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, VaporTheme.horizontalMargin)
             .padding(.vertical, 8)
             .background(tint.opacity(0.12))
 
@@ -842,7 +888,7 @@ private struct BrowserTabRowView: View {
             .disabled(isBusy)
             .accessibilityIdentifier("vapor.browser.closeTab.\(tab.tabId)")
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -851,5 +897,26 @@ private struct BrowserTabRowView: View {
         .onHover { hovering in
             isHovered = hovering
         }
+    }
+}
+
+/// Shrink-wraps its child when narrower than `maxWidth`, and caps + truncates at `maxWidth` when wider.
+private struct CappedWidthLayout: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let cappedWidth = min(proposal.width ?? maxWidth, maxWidth)
+        let ideal = subview.sizeThatFits(ProposedViewSize(width: cappedWidth, height: proposal.height))
+        return CGSize(width: min(ideal.width, cappedWidth), height: ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        subview.place(
+            at: bounds.origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
     }
 }
