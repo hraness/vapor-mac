@@ -52,6 +52,9 @@ struct MainWindowView: View {
         .onChange(of: model.ordered(store).map(\.id)) { _, _ in
             model.syncSelection(store)
         }
+        .onChange(of: model.filter) { _, _ in
+            model.syncSelection(store)
+        }
         .onChange(of: store.lastDispatchedTaskId) { _, id in
             // A session started from here is the one to look at next.
             guard let id, model.pane == .newSession else { return }
@@ -160,7 +163,7 @@ struct MainWindowView: View {
     }
 
     private var offline: some View {
-        DaemonRecoveryView(store: store)
+        DaemonRecoveryView(store: store, onShowSettings: { model.showSettings(.general) })
             .frame(maxWidth: 460, alignment: .leading)
             .padding(.horizontal, MainWindowMetrics.detailPadding - VaporTheme.horizontalMargin)
             .padding(.top, 8)

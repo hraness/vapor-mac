@@ -49,7 +49,7 @@ struct MainSettingsView: View {
                     AccountsSection(store: store, overlayCoordinator: overlayCoordinator, detailed: true)
                 }
             } else {
-                DaemonRecoveryView(store: store)
+                DaemonRecoveryView(store: store, onShowSettings: { model.showSettings(.general) })
                     .frame(maxWidth: Self.columnWidth, alignment: .leading)
                     .padding(.horizontal, columnInset)
             }
@@ -136,7 +136,7 @@ struct ExtensionsSection: View {
                     .buttonStyle(.plain)
                     .font(VaporFont.regular(10.5))
                     .foregroundStyle(VaporTheme.inkSubtle)
-                    .disabled(store.isLoadingPlugins || !store.isConnected)
+                    .disabled(store.isLoadingPlugins || !store.isConnected || store.connectionMode.isCloudRelay)
                     .help("Read the extensions folder again")
                     .accessibilityIdentifier("vapor.main.extensions.reload")
                 }
@@ -147,6 +147,7 @@ struct ExtensionsSection: View {
                 .foregroundStyle(VaporTheme.inkMuted)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
                 .padding(.bottom, 10)
 
             if let error = store.pluginsError {
@@ -157,7 +158,11 @@ struct ExtensionsSection: View {
                     .padding(.bottom, 8)
             }
 
-            if !store.isConnected {
+            if store.connectionMode.isCloudRelay {
+                // Extensions are files on the machine that runs vapord, and the relay
+                // carries sessions and accounts only.
+                note("Extensions are managed on the Mac that runs vapord. Open Vapor there to see them.")
+            } else if !store.isConnected {
                 note("Extensions are listed once vapord is running.")
             } else if let plugins = store.plugins {
                 if plugins.isEmpty {
@@ -172,12 +177,12 @@ struct ExtensionsSection: View {
                         }
                     }
                 }
-            } else {
+            } else if store.pluginsError == nil {
                 note("Loading…")
             }
         }
         .task(id: store.isConnected) {
-            if store.isConnected {
+            if store.isConnected, !store.connectionMode.isCloudRelay {
                 await store.refreshPlugins()
             }
         }

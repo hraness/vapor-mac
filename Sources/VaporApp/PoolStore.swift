@@ -979,12 +979,19 @@ final class PoolStore {
             recorder.record(level: .info, event: "rename_task", detail: "id=\(task.id) pinned=\(wanted != nil)")
             renamed = true
         } catch VaporClientError.httpError(let statusCode, _) where statusCode == 404 || statusCode == 405 {
-            // The session is known (it is on screen), so a missing route means an older daemon.
-            showNotice(VaporNotice(
-                tone: .warning,
-                message: "Renaming sessions needs vapord 0.5 or newer. Update with the install command, then try again."
-            ))
-            recorder.record(level: .warn, event: "rename_task_unsupported", detail: "status=\(statusCode)")
+            // A daemon that can rename answers 404 only for a session it no longer has;
+            // an older one has no such route at all.
+            if DaemonCapabilities.supportsRename(version: daemonVersion) {
+                showNotice(VaporNotice(tone: .warning, message: "That session is gone, so it cannot be renamed."))
+                recorder.record(level: .warn, event: "rename_task_gone", detail: "id=\(task.id)")
+            } else {
+                let running = daemonVersion.map { " This one is \($0)." } ?? ""
+                showNotice(VaporNotice(
+                    tone: .warning,
+                    message: "Renaming sessions needs vapord 0.5 or newer.\(running) Update vapord, then try again."
+                ))
+                recorder.record(level: .warn, event: "rename_task_unsupported", detail: "status=\(statusCode)")
+            }
         } catch {
             errorMessage = error.localizedDescription
             recorder.record(level: .error, event: "rename_task_failed", detail: error.localizedDescription)
@@ -1004,7 +1011,10 @@ final class PoolStore {
             pluginsError = nil
         } catch VaporClientError.httpError(let statusCode, _) where reload && (statusCode == 404 || statusCode == 405) {
             pluginsError = "Reloading extensions needs vapord 0.5 or newer. Restart the daemon to pick up changes."
-            plugins = try? await client.fetchPlugins()
+            // Keep the list already shown if the plain fetch fails as well.
+            if let listed = try? await client.fetchPlugins() {
+                plugins = listed
+            }
         } catch {
             pluginsError = error.localizedDescription
         }

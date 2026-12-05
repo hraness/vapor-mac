@@ -61,13 +61,23 @@ final class VaporOverlayScroller: NSScroller {
 /// sizes its document cleanly to the viewport width, and maintains scroll position
 /// across SwiftUI state updates with zero layout jitter.
 private final class VaporHostingScrollView<Content: View>: NSScrollView {
-    private let hostingController: NSHostingController<Content>
+    private let hostingController: NSHostingController<VaporScrollDocument<Content>>
     private var hostingView: NSView { hostingController.view }
     private var lastScrollResetToken: Int = 0
+    private let heightRelay = VaporScrollHeightRelay()
 
     init(rootView: Content) {
-        self.hostingController = NSHostingController(rootView: rootView)
+        self.hostingController = NSHostingController(
+            rootView: VaporScrollDocument(content: rootView, relay: heightRelay)
+        )
         super.init(frame: .zero)
+        // Content can change height on its own, with no update from the view that owns
+        // this scroll view: a list that loads, a row that expands. The document frame
+        // must follow, or SwiftUI centres the taller content in the old frame and its
+        // top slides out of reach.
+        heightRelay.onChange = { [weak self] in
+            self?.needsLayout = true
+        }
 
         let clipView = VaporGPUClipView(frame: .zero)
         self.contentView = clipView
@@ -107,7 +117,7 @@ private final class VaporHostingScrollView<Content: View>: NSScrollView {
     }
 
     func update(rootView: Content, scrollToTopTrigger: Int) {
-        hostingController.rootView = rootView
+        hostingController.rootView = VaporScrollDocument(content: rootView, relay: heightRelay)
         syncDocumentFrame()
 
         if scrollToTopTrigger != lastScrollResetToken {
@@ -139,6 +149,37 @@ private final class VaporHostingScrollView<Content: View>: NSScrollView {
             hostingView.frame = NSRect(origin: .zero, size: newSize)
         }
         hostingView.layoutSubtreeIfNeeded()
+    }
+}
+
+/// Carries "the content's height changed" from SwiftUI back to the scroll view.
+@MainActor
+private final class VaporScrollHeightRelay {
+    var onChange: (() -> Void)?
+}
+
+private struct VaporScrollHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// The scrolled content, reporting its own height whenever it changes.
+private struct VaporScrollDocument<Content: View>: View {
+    let content: Content
+    let relay: VaporScrollHeightRelay
+
+    var body: some View {
+        content
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: VaporScrollHeightKey.self, value: proxy.size.height)
+                }
+            )
+            .onPreferenceChange(VaporScrollHeightKey.self) { [relay] _ in
+                Task { @MainActor in relay.onChange?() }
+            }
     }
 }
 

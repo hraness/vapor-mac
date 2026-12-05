@@ -63,6 +63,7 @@ final class MainWindowModel {
     var windowButtonsInset: CGFloat = 78
 
     @ObservationIgnored private var lastOrder: [String] = []
+    @ObservationIgnored private var lastFilter = ""
     /// Set by a keyboard move so the list scrolls the new selection into view once.
     @ObservationIgnored var revealsSelection = false
 
@@ -76,6 +77,17 @@ final class MainWindowModel {
         SessionBrowser.ordered(visibleGroups(store))
     }
 
+    /// The listed sessions that have a row on screen. Recent folds to its first few
+    /// unless it was opened or a filter is narrowing the list.
+    func drawn(_ store: PoolStore) -> [TaskRecord] {
+        let groups = visibleGroups(store)
+        let folds = filter.isEmpty && !showsAllRecent && groups.done.count > TaskPresentation.recentLimit
+        guard folds else { return SessionBrowser.ordered(groups) }
+        let hidden = Set(groups.done.dropFirst(TaskPresentation.recentLimit).map(\.id))
+        // A selection inside the fold stays selectable: it was put there on purpose.
+        return SessionBrowser.ordered(groups).filter { !hidden.contains($0.id) || $0.id == selection }
+    }
+
     func selectedTask(_ store: PoolStore) -> TaskRecord? {
         guard let selection else { return nil }
         return store.state.filteredTasks.first { $0.id == selection }
@@ -83,15 +95,18 @@ final class MainWindowModel {
 
     /// Keeps the selection on a listed session as the list changes under it.
     func syncSelection(_ store: PoolStore) {
-        let ordered = ordered(store)
+        // Only rows that are drawn can be selected: the folded part of Recent is not.
+        let ordered = drawn(store)
         let resolved = SessionBrowser.resolveSelection(
             current: selection,
             previousOrder: lastOrder,
-            ordered: ordered
+            ordered: ordered,
+            queryChanged: filter != lastFilter
         )
         if resolved != selection {
             selection = resolved
         }
+        lastFilter = filter
         lastOrder = ordered.map(\.id)
         if let renamingTaskId, !ordered.contains(where: { $0.id == renamingTaskId }) {
             cancelRename()
@@ -117,7 +132,8 @@ final class MainWindowModel {
         {
             showsAllRecent = true
         }
-        revealsSelection = true
+        // Only a move scrolls the list: at either end there is nothing new to bring in.
+        revealsSelection = next != selection
         select(next)
     }
 
@@ -135,7 +151,11 @@ final class MainWindowModel {
         pane = .settings
     }
 
+    /// The filter belongs to the session list, so asking for it from another pane goes
+    /// back to the list, where its arrows and Return work.
     func focusFilter() {
+        cancelRename()
+        pane = .sessions
         filterFocusRequest &+= 1
     }
 
@@ -165,19 +185,21 @@ final class MainWindowModel {
         Task { await store.renameTask(task, to: draft) }
     }
 
-    /// Escape backs out of the innermost thing: an edit, then the filter, then a side pane.
+    /// Escape backs out of the innermost thing: an edit, then a side pane, then the filter.
+    /// A side pane goes first: leaving New session or Settings should not also clear a
+    /// filter typed earlier.
     /// Returns false when there was nothing to back out of.
     func handleEscape() -> Bool {
         if renamingTaskId != nil {
             cancelRename()
             return true
         }
-        if !filter.isEmpty {
-            filter = ""
-            return true
-        }
         if pane != .sessions {
             pane = .sessions
+            return true
+        }
+        if !filter.isEmpty {
+            filter = ""
             return true
         }
         return false

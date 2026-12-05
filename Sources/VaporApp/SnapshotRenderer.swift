@@ -468,16 +468,16 @@ enum SnapshotRenderer {
     /// Draws the real main window, title bar and window buttons included, without ever
     /// putting it on screen, and writes down what the title bar measured and which view
     /// a click in it would reach. The strips under the bar depend on both.
-    private static func renderMainWindowChrome(to dirURL: URL, baseNow: UInt64) throws -> [String] {
+    /// Draws the main window as a real `NSWindow`, title bar and window buttons included,
+    /// without ever ordering it on screen. Returns the window's frame view and the
+    /// hosting view inside it, for callers that go on to hit-test.
+    @discardableResult
+    static func renderMainWindowInChrome(
+        store: PoolStore,
+        model: MainWindowModel,
+        to pngURL: URL
+    ) throws -> (frameView: NSView, hosting: NSView) {
         let size = MainWindowMetrics.defaultSize
-        let store = makeStore(
-            nowSecs: baseNow, page: .pool, tab: .home,
-            tasks: mainWindowTasks(nowSecs: baseNow), selectedProject: "vapor"
-        )
-        let model = MainWindowModel()
-        model.syncSelection(store)
-        model.select("task-long")
-
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -513,12 +513,27 @@ enum SnapshotRenderer {
                 userInfo: [NSLocalizedDescriptionKey: "Could not allocate the main window bitmap."])
         }
         frameView.cacheDisplay(in: bounds, to: rep)
-        let pngURL = dirURL.appendingPathComponent("42-main-window-chrome.png")
         guard let png = rep.representation(using: .png, properties: [:]) else {
             throw NSError(domain: "VaporSnapshotRenderer", code: 6,
                 userInfo: [NSLocalizedDescriptionKey: "Could not encode the main window bitmap."])
         }
         try png.write(to: pngURL, options: .atomic)
+        return (frameView, hosting)
+    }
+
+    private static func renderMainWindowChrome(to dirURL: URL, baseNow: UInt64) throws -> [String] {
+        let size = MainWindowMetrics.defaultSize
+        let store = makeStore(
+            nowSecs: baseNow, page: .pool, tab: .home,
+            tasks: mainWindowTasks(nowSecs: baseNow), selectedProject: "vapor"
+        )
+        let model = MainWindowModel()
+        model.syncSelection(store)
+        model.select("task-long")
+
+        let pngURL = dirURL.appendingPathComponent("42-main-window-chrome.png")
+        let (frameView, hosting) = try renderMainWindowInChrome(store: store, model: model, to: pngURL)
+        let bounds = frameView.bounds
 
         // Which view takes a click at a point in the strip, measured from the top left.
         func hit(_ x: CGFloat, fromTop y: CGFloat) -> String {

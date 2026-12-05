@@ -44,7 +44,7 @@ That installs `Vapor.app` and the [`vapor`](https://github.com/hraness/vapor) co
 
 Then open Vapor. The first time, the menu says the local service is offline: press **Start Daemon** (it then starts at login). Choose **Sync Local Logins**, and press `⌘⇧V` from anywhere.
 
-[Vapor Browser](https://github.com/hraness/vapor-browser) comes inside the app; **Open VaporBrowser** in the menu (`⌘⇧B`) starts it. The [Claude reset helper](https://github.com/hraness/vapor-plugin-claude-reset) is a separate, optional install.
+[Vapor Browser](https://github.com/hraness/vapor-browser) comes inside the app; the globe button at the foot of the menu and of the window (`⌘⇧B`) starts it. The [Claude reset helper](https://github.com/hraness/vapor-plugin-claude-reset) is a separate, optional install.
 
 ## What the menu does
 
@@ -67,7 +67,7 @@ Then open Vapor. The first time, the menu says the local service is offline: pre
   <tr>
     <td><strong>Add an account.</strong> <em>Sync local</em> finds the accounts you are signed in to. <em>Add account</em> makes a separate sign-in for a second or third Claude or Codex subscription and opens the vendor's own sign-in. Credentials stay where the vendor's CLI keeps them.</td>
     <td><strong>Claim a reset, pause an account.</strong> When a Codex account has a reset banked, or a Claude account looks eligible for one, its row shows <em>Claim Reset</em>. Codex resets are also claimed on their own at a limit. <em>Pause Routing</em> keeps new work off an account.</td>
-    <td><strong>Keep an eye on the browser.</strong> If <a href="https://github.com/hraness/vapor-browser">Vapor Browser</a> is running, the menu lists the tabs your agents have open and lets you close them. <em>Open VaporBrowser</em> (<code>⌘⇧B</code>) starts it and brings its window forward.</td>
+    <td><strong>Keep an eye on the browser.</strong> If <a href="https://github.com/hraness/vapor-browser">Vapor Browser</a> is running, the menu lists the tabs your agents have open and lets you close them. The globe button (<code>⌘⇧B</code>) starts it and brings its window forward.</td>
   </tr>
 </table>
 
@@ -78,6 +78,19 @@ Also in the menu:
 - **Settings**: launch at login, notifications, update check, a button that copies a diagnostics report, and an endpoint field for pointing the menu at a Vapor service on another machine.
 - **`@project`** at the start of a prompt names the project inline. The project picker has a search field and lists projects open in Rex first.
 - **A prompt that grows** to ten lines. Return makes a new line; `⌘↩` sends.
+
+## The window
+
+<p align="center">
+  <img alt="The Vapor window: sessions listed down the left under Needs you and Working, and the selected session on the right with the permission it is waiting on, an Answer in Rex button, its prompt and its project, folder, client and account." src="docs/images/window.png" width="820" />
+</p>
+
+**Open Vapor** at the foot of the menu (`⌘O`, or Option-click the menu bar icon, or open the app from Spotlight) opens a full window for watching and opening sessions. While it is open Vapor has a Dock icon, with a count of the sessions waiting on you.
+
+- **Every session in one list**: the ones that need you first, then what is working, then what finished. `↑` `↓` or `J` `K` move through it and `↩` opens the selected session in Rex, in its own pane. `⌘K` filters by name, prompt, project or account.
+- **The whole session on the right**: what it is asking for, its prompt, and where it runs. `⌘R` renames it; a name you give is kept, while unnamed sessions keep following what the agent is doing. Renaming needs `vapor` 0.5 or newer.
+- **New session** (`⌘N`) is the same prompt as in the menu, with room to write.
+- **Settings** (`⌘,`) holds accounts and their usage, the browser, extensions, activity and the general settings.
 
 ## What you need
 

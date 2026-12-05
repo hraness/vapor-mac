@@ -16,6 +16,13 @@ enum MarketingRenderer {
         try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
 
         let now: UInt64 = 1_765_000_600
+        // The main window: every session down the side, the selected one in full.
+        let windowStore = makeStore(nowSecs: now, accounts: pool(nowSecs: now), tasks: activeTasks(nowSecs: now))
+        let windowURL = dirURL.appendingPathComponent("window.png")
+        let windowModel = MainWindowModel()
+        windowModel.syncSelection(windowStore)
+        try SnapshotRenderer.renderMainWindowInChrome(store: windowStore, model: windowModel, to: windowURL)
+
         let scenes: [(filename: String, makeView: () -> AnyView)] = [
             // Type a task, pick a project and an agent, send it. Accounts and usage stay in view.
             ("dispatch.png", {
@@ -129,7 +136,7 @@ enum MarketingRenderer {
             }),
         ]
 
-        var written: [String] = []
+        var written: [String] = [windowURL.path]
         for scene in scenes {
             let fileURL = dirURL.appendingPathComponent(scene.filename)
             try SnapshotRenderer.renderPNG(view: scene.makeView(), to: fileURL)

@@ -49,14 +49,21 @@ public enum SessionBrowser {
     /// The selection to show for the current list. A selection that is still listed stays,
     /// whatever section it moved to. One that is gone gives way to the row that took its
     /// place, so the eye does not have to travel; with no earlier position, the first row.
+    /// `queryChanged` says the list changed because the filter text did. A selection the
+    /// new query hides then moves to the first match, the one a search is expected to
+    /// offer, rather than to whatever row sits where the old one was.
     public static func resolveSelection(
         current: String?,
         previousOrder: [String],
-        ordered: [TaskRecord]
+        ordered: [TaskRecord],
+        queryChanged: Bool = false
     ) -> String? {
         guard !ordered.isEmpty else { return nil }
         if let current, ordered.contains(where: { $0.id == current }) {
             return current
+        }
+        if queryChanged {
+            return ordered.first?.id
         }
         if let current, let oldIndex = previousOrder.firstIndex(of: current) {
             return ordered[min(oldIndex, ordered.count - 1)].id
@@ -175,5 +182,25 @@ public enum AccountsSummary {
         guard !accounts.isEmpty else { return true }
         return !accounts.contains(where: { $0.readiness.isReady })
             || accounts.contains(where: { $0.usage?.earnedResetAvailable == true })
+    }
+}
+
+/// What a daemon of a given version can do, for features newer than the oldest daemon
+/// this app still talks to.
+public enum DaemonCapabilities {
+    /// Renaming sessions and reloading extensions arrived in vapord 0.5.
+    public static func supportsRename(version: String?) -> Bool {
+        isAtLeast(version, major: 0, minor: 5)
+    }
+
+    /// Compares the leading `major.minor` of a version such as `0.5.1` or `0.5.0-rc1`.
+    /// An unknown or unreadable version is treated as too old.
+    public static func isAtLeast(_ version: String?, major: Int, minor: Int) -> Bool {
+        guard let version else { return false }
+        let numbers = version.split(separator: ".").prefix(2).map { part -> Int? in
+            Int(part.prefix { $0.isNumber })
+        }
+        guard numbers.count == 2, let have = numbers[0], let haveMinor = numbers[1] else { return false }
+        return have > major || (have == major && haveMinor >= minor)
     }
 }

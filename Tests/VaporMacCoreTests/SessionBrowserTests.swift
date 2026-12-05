@@ -96,6 +96,32 @@ final class SessionBrowserTests: XCTestCase {
         XCTAssertNil(SessionBrowser.resolveSelection(current: "a", previousOrder: ["a"], ordered: []))
     }
 
+    func testAFilterThatHidesTheSelectionSelectsTheFirstMatch() {
+        // Row 6 was selected; the query leaves rows 1, 3 and 9. Return must open row 1.
+        let previous = (1...9).map { "t\($0)" }
+        let matches = [task("t1"), task("t3"), task("t9")]
+        XCTAssertEqual(
+            SessionBrowser.resolveSelection(current: "t6", previousOrder: previous, ordered: matches, queryChanged: true),
+            "t1"
+        )
+        // A selection the query keeps stays where it is.
+        XCTAssertEqual(
+            SessionBrowser.resolveSelection(current: "t3", previousOrder: previous, ordered: matches, queryChanged: true),
+            "t3"
+        )
+    }
+
+    func testDaemonVersionGatesRenaming() {
+        XCTAssertFalse(DaemonCapabilities.supportsRename(version: nil))
+        XCTAssertFalse(DaemonCapabilities.supportsRename(version: "0.4.0"))
+        XCTAssertFalse(DaemonCapabilities.supportsRename(version: "0.3.1-scenario"))
+        XCTAssertFalse(DaemonCapabilities.supportsRename(version: "garbage"))
+        XCTAssertTrue(DaemonCapabilities.supportsRename(version: "0.5.0"))
+        XCTAssertTrue(DaemonCapabilities.supportsRename(version: "0.5.0-rc1"))
+        XCTAssertTrue(DaemonCapabilities.supportsRename(version: "0.10.2"))
+        XCTAssertTrue(DaemonCapabilities.supportsRename(version: "1.0.0"))
+    }
+
     func testFactsLeaveOutWhatIsEmptyAndShortenTheHomeFolder() {
         let t = task("a", project: "acme-api", created: 1_000, updated: 1_000)
         let facts = SessionFacts.facts(

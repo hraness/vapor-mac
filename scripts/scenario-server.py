@@ -81,12 +81,48 @@ def ws_read_frame(conn: socket.socket, buffered: bytearray | None = None) -> tup
     return opcode, payload
 
 
+# What `GET /v1/plugins` answers: one built-in extension, one from the extensions folder,
+# and one whose last run failed.
+SCENARIO_PLUGINS: list[dict[str, Any]] = [
+    {
+        "name": "session-namer",
+        "mode": "hook",
+        "events": [],
+        "capabilities": ["name_task"],
+        "command": [],
+        "manifest_path": "builtin:session-namer",
+        "enabled": True,
+        "builtin": True,
+    },
+    {
+        "name": "claude-reset",
+        "mode": "worker",
+        "events": ["reset_eligible"],
+        "capabilities": ["claim_reset:claude"],
+        "command": ["vapor-plugin-claude-reset"],
+        "manifest_path": "/Users/dev/.config/vapor/plugins/claude-reset/plugin.toml",
+        "enabled": True,
+    },
+    {
+        "name": "notify",
+        "mode": "hook",
+        "events": ["task_lifecycle"],
+        "capabilities": [],
+        "command": ["./notify.sh"],
+        "manifest_path": "/Users/dev/.config/vapor/plugins/notify/plugin.toml",
+        "enabled": True,
+        "last_error": "exit 1: WEBHOOK_URL is not set",
+    },
+]
+
+
 class ScenarioState:
     def __init__(self, scenario: str) -> None:
         self.scenario = scenario
         self.lock = threading.Lock()
         self.ws_clients: list[socket.socket] = []
         self.task_counter = 2
+        self.focus_log: list[str] = []
         t = now_secs()
 
         self.projects: list[dict[str, Any]] = [
@@ -388,6 +424,14 @@ def make_vapord_handler(state: ScenarioState) -> type[BaseHTTPRequestHandler]:
                 with state.lock:
                     self.send_json(state.projects)
                 return
+            if path == "/v1/plugins":
+                self.send_json(SCENARIO_PLUGINS)
+                return
+            if path == "/__scenario/focus-log":
+                # Test hook: which sessions the app asked to bring forward, in order.
+                with state.lock:
+                    self.send_json(list(state.focus_log))
+                return
             self.send_json({"error": "not found"}, status=404)
 
         def do_POST(self) -> None:
@@ -464,10 +508,37 @@ def make_vapord_handler(state: ScenarioState) -> type[BaseHTTPRequestHandler]:
                 self.send_json({"imported": imported, "skipped": []})
                 return
 
+            if path.startswith("/v1/tasks/") and path.endswith("/rename"):
+                task_id = urllib.parse.unquote(path[len("/v1/tasks/") : -len("/rename")])
+                title = body.get("title")
+                with state.lock:
+                    match = next((t for t in state.tasks if t["id"] == task_id), None)
+                    if match is not None:
+                        if isinstance(title, str) and title.strip():
+                            match["title"] = title.strip()
+                            match["title_pinned"] = True
+                        else:
+                            # Back to the automatic name: the first words of the prompt.
+                            match["title"] = "-".join(str(match.get("prompt", "")).lower().split()[:4])[:28] or task_id
+                            match.pop("title_pinned", None)
+                        match["updated_at_secs"] = now_secs()
+                        renamed = dict(match)
+                if match is None:
+                    self.send_json({"error": "task not found"}, status=404)
+                    return
+                state.broadcast({"type": "task_updated", **renamed})
+                self.send_json(renamed)
+                return
+
+            if path == "/v1/plugins/reload":
+                self.send_json(SCENARIO_PLUGINS)
+                return
+
             if path.startswith("/v1/tasks/") and path.endswith("/focus"):
                 task_id = urllib.parse.unquote(path[len("/v1/tasks/") : -len("/focus")])
                 with state.lock:
                     match = next((t for t in state.tasks if t["id"] == task_id), None)
+                    state.focus_log.append(task_id)
                 self.send_json(
                     {
                         "focused_block": True,
@@ -678,6 +749,27 @@ def run_self_test() -> int:
         assert json.loads(conn.getresponse().read())["status"] == "ok"
         conn.request("GET", "/v1/tasks")
         assert len(json.loads(conn.getresponse().read())) == 2
+
+        # 1b. Rename pins a name, null hands it back; extensions list; focus is logged.
+        conn.request("POST", "/v1/tasks/task-01/rename", body=json.dumps({"title": "  My name  "}),
+                     headers={"Content-Type": "application/json"})
+        renamed = json.loads(conn.getresponse().read())
+        assert renamed["title"] == "My name" and renamed["title_pinned"] is True
+        conn.request("POST", "/v1/tasks/task-01/rename", body=json.dumps({"title": None}),
+                     headers={"Content-Type": "application/json"})
+        unpinned = json.loads(conn.getresponse().read())
+        assert "title_pinned" not in unpinned and unpinned["title"]
+        conn.request("POST", "/v1/tasks/nope/rename", body=json.dumps({"title": "x"}),
+                     headers={"Content-Type": "application/json"})
+        missing = conn.getresponse()
+        missing.read()
+        assert missing.status == 404
+        conn.request("GET", "/v1/plugins")
+        assert [p["name"] for p in json.loads(conn.getresponse().read())][0] == "session-namer"
+        conn.request("POST", "/v1/tasks/task-02/focus", body="{}", headers={"Content-Type": "application/json"})
+        assert json.loads(conn.getresponse().read())["focused_block"] is True
+        conn.request("GET", "/__scenario/focus-log")
+        assert json.loads(conn.getresponse().read()) == ["task-02"]
 
         # 2. WebSocket handshake + snapshot + dispatch broadcast
         ws = socket.create_connection(("127.0.0.1", v_port), timeout=5)

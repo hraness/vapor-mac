@@ -10,6 +10,16 @@ All notable changes to Vapor for macOS will be documented in this file.
 - **Settings in the window.** Accounts and usage, the browser, extensions, the activity log and general preferences are tabs. Extensions lists what the daemon has loaded, what each one handles and its last error, with Open Folder and Reload.
 - **VaporBrowser from anywhere.** A browser button sits in the window's sidebar and in the panel footer, and Command-Shift-B works in both.
 - The panel's session rows gain **Show Details**, which opens the window on that session.
+- **A count on the Dock icon** of the sessions waiting on you, while the window is open.
+- **Quicker ways in.** A row under the pointer shows a button that opens it in Rex, a double-click does the same, and a finished session offers **Dispatch Again**, which puts its prompt and project back in New session.
+- **Usage in full.** Accounts in the window's Settings show 5-hour and weekly meters with the time each resets.
+- **With no sessions** the window opens on New session, and with no accounts it says to add one first.
+- Typing a filter selects the first match, so Return opens what the search found.
+- Selecting text in a prompt to copy it no longer takes the arrow keys away from the list.
+- The panel closes when you click in the window, as it does for a click anywhere else.
+- Closing the window hands the screen back to the app you were in.
+- A minimised, hidden or covered window no longer keeps usage checks running.
+- A list that loads or grows after it appears (extensions, accounts) no longer slides its first lines out of reach.
 
 ## 0.9.2
 

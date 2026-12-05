@@ -35,7 +35,36 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         self.onCheckForUpdates = onCheckForUpdates
         self.onQuit = onQuit
         super.init()
+        // A menu's search field takes the keyboard; when the menu closes, the prompt
+        // gets it back if the prompt is what is on screen.
+        overlayCoordinator.onSearchMenuDismiss = { [weak self] in
+            guard let self, self.paneKind == .newSession, self.store.isConnected else { return }
+            self.store.promptFocusRequest &+= 1
+        }
     }
+
+    /// Called once the window has closed and the app is a menu bar app again.
+    var onClosed: (() -> Void)?
+
+    /// An editable field in the window holds the keyboard. Selected read-only text, such
+    /// as a prompt being copied, does not count: the list keeps its keys.
+    var isEditingText: Bool {
+        (window?.firstResponder as? NSTextView)?.isEditable == true
+    }
+
+    /// Whether a Session menu command has something to act on right now. The menu's key
+    /// equivalents are tried before a text field sees the key, so a command that is not
+    /// valid must say so or it would take Command-Delete and Command-R from the field.
+    func canPerform(_ command: SessionCommand) -> Bool {
+        guard isKey, model.pane == .sessions, let task = model.selectedTask(store) else { return false }
+        switch command {
+        case .open: return SessionActions.canOpenInRex(task)
+        case .rename: return model.renamingTaskId == nil
+        case .dismiss: return !isEditingText
+        }
+    }
+
+    enum SessionCommand { case open, rename, dismiss }
 
     var isVisible: Bool { window?.isVisible == true }
     var isKey: Bool { window?.isKeyWindow == true }
@@ -62,18 +91,48 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             NSApp.setActivationPolicy(.regular)
             NSApp.mainMenu = MainMenuBuilder.build()
         }
-        store.isMainWindowOpen = true
         store.recordPanelEvent("main_window_opened", detail: taskId != nil ? "session" : "\(pane.map { "\($0)" } ?? "front")")
         if window.isMiniaturized {
             window.deminiaturize(nil)
         }
         let wasVisible = window.isVisible
+        if !wasVisible, !window.styleMask.contains(.fullScreen) {
+            // A window closed in full screen never reported leaving it; measure again
+            // so New session cannot sit under the window buttons.
+            model.windowButtonsInset = 78
+            Self.measureChrome(window, into: model)
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         installKeyMonitor()
+        syncVisibility()
         if !wasVisible {
             settleInitialFocus(in: window)
         }
+    }
+
+    /// Tells the store whether the window can actually be seen. A window that is
+    /// minimised, hidden with the app, fully covered or behind a locked screen must not
+    /// keep the clock ticking and the usage probes running.
+    private func syncVisibility() {
+        guard let window else {
+            store.isMainWindowOpen = false
+            return
+        }
+        store.isMainWindowOpen = window.isVisible && !window.isMiniaturized
+            && window.occlusionState.contains(.visible)
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        syncVisibility()
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        syncVisibility()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        syncVisibility()
     }
 
     /// A window that has just opened gives the keyboard to the session list, so arrows,
@@ -212,10 +271,16 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         model.cancelRename()
         store.isMainWindowOpen = false
         store.recordPanelEvent("main_window_closed", detail: "")
-        if managesActivationPolicy {
-            // Back to a menu bar app: no Dock icon and no app menu until it is opened again.
-            NSApp.mainMenu = nil
-            NSApp.setActivationPolicy(.accessory)
+        // The close may have come from this app's own menu (Command-W), which must not
+        // be torn down while its action is still running: finish on the next turn.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window?.isVisible != true else { return }
+            if self.managesActivationPolicy {
+                // Back to a menu bar app: no Dock icon and no app menu until it is opened again.
+                NSApp.mainMenu = nil
+                NSApp.setActivationPolicy(.accessory)
+            }
+            self.onClosed?()
         }
     }
 
@@ -271,7 +336,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             control: event.modifierFlags.contains(.control),
             context: MainWindowKeys.Context(
                 pane: paneKind,
-                isTyping: textView != nil,
+                isTyping: textView?.isEditable == true,
                 isFilterFocused: model.isFilterFocused,
                 isRenaming: model.renamingTaskId != nil,
                 isComposerFocused: window.firstResponder is VaporComposerTextView,

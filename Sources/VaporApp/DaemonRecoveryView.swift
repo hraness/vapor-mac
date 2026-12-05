@@ -7,7 +7,18 @@ import VaporUI
 /// in again or upgrade. Shown in place of the lists on every surface.
 struct DaemonRecoveryView: View {
     @Bindable var store: PoolStore
+    /// Where "Settings" and "Sign In" lead. The panel turns to its settings page; the
+    /// main window shows its own.
+    var onShowSettings: (() -> Void)? = nil
     @State private var copiedInstall = false
+
+    private func showSettings() {
+        if let onShowSettings {
+            onShowSettings()
+        } else {
+            store.page = .settings
+        }
+    }
 
     private static let installCommand = "curl -fsSL https://raw.githubusercontent.com/hraness/vapor/main/scripts/install.sh | sh"
 
@@ -37,7 +48,7 @@ struct DaemonRecoveryView: View {
                             .accessibilityIdentifier("vapor.cloud.retry")
                         }
                         Button(store.isSignedInToCloud ? "Sign In Again" : "Sign In") {
-                            store.page = .settings
+                            showSettings()
                             Task { await store.startCloudSignIn() }
                         }
                         .buttonStyle(VaporActionButtonStyle(variant: .secondary))
@@ -106,7 +117,7 @@ struct DaemonRecoveryView: View {
                         .buttonStyle(VaporActionButtonStyle(variant: .inverted))
 
                         Button("Settings") {
-                            store.page = .settings
+                            showSettings()
                         }
                         .buttonStyle(VaporActionButtonStyle(variant: .secondary))
 

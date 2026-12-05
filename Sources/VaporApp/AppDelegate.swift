@@ -30,12 +30,19 @@ final class FloatingPanel: NSPanel {
 
 @main
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let store = PoolStore()
     private let overlayCoordinator = VaporOverlayCoordinator()
     private var statusItem: NSStatusItem?
     private var panel: FloatingPanel?
     private var previousFrontmostApp: NSRunningApplication?
+    /// The last other app that was in front, so closing the main window can hand the
+    /// screen back to it instead of leaving this app in front with nothing to show.
+    private var lastOtherFrontmostApp: NSRunningApplication?
+    private var appActivationObserver: NSObjectProtocol?
+    private var inAppClickMonitor: Any?
+    private var lastNotificationClick = Date.distantPast
+    private var pendingReopen: DispatchWorkItem?
     private var dogfoodWindow: NSWindow?
     private var sigusr1Source: DispatchSourceSignal?
     private var updaterController: SPUStandardUpdaterController?
@@ -48,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var toggleGate = PanelToggleGate()
     private var isClosingPanel = false
     private var mainWindowController: MainWindowController?
+    private var mainWindowDriver: MainWindowDriver?
 
     private static var isWindowMode: Bool {
         ProcessInfo.processInfo.environment["VAPOR_MAC_WINDOW_MODE"] == "1"
@@ -134,7 +142,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         NotificationManager.shared.onNotificationClick = { [weak self] in
-            self?.showPanel(focusPrompt: false)
+            guard let self else { return }
+            // The click also reaches the app as a "reopen"; the panel is the answer to
+            // a notification, not the main window as well.
+            self.lastNotificationClick = Date()
+            self.pendingReopen?.cancel()
+            self.pendingReopen = nil
+            self.showPanel(focusPrompt: false)
+        }
+
+        appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                guard let self, let app,
+                      app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+                self.lastOtherFrontmostApp = app
+            }
+        }
+
+        // The panel closes on a click anywhere else. Clicks in other apps come through
+        // the global monitor; a click in this app's own main window never does.
+        inAppClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            if let self, let panel = self.panel, panel.isVisible,
+               let window = event.window, window === self.mainWindowController?.window {
+                self.closePanel(reason: "click_main_window", restoreFocus: false)
+            }
+            return event
         }
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -169,10 +204,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if Self.opensMainWindowAtLaunch {
             showMainWindow()
-            if let shot = ProcessInfo.processInfo.environment["VAPOR_MAC_MAIN_WINDOW_SHOT"], !shot.isEmpty {
+            let environment = ProcessInfo.processInfo.environment
+            if let shot = environment["VAPOR_MAC_MAIN_WINDOW_SHOT"], !shot.isEmpty {
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .seconds(2.5))
                     self?.mainWindowController?.writeEvidence(to: shot)
+                    // An unattended run may also drive the window with its own events.
+                    if let script = MainWindowDriver.scriptPath(in: environment),
+                       let self, let controller = self.mainWindowController {
+                        let driver = MainWindowDriver(
+                            controller: controller,
+                            store: self.store,
+                            outputDirectory: URL(fileURLWithPath: shot).deletingLastPathComponent()
+                        )
+                        self.mainWindowDriver = driver
+                        await driver.run(scriptAt: script)
+                    }
                 }
             }
         }
@@ -237,7 +284,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Opening the app again while it runs (Finder, Spotlight, the Dock) shows the main
     /// window: the menu bar icon is already there for the panel.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showMainWindow()
+        // A click on one of this app's notifications is delivered as a reopen too, before
+        // or after the click itself. Wait a moment so the two can be told apart.
+        guard Date().timeIntervalSince(lastNotificationClick) > 1 else { return false }
+        pendingReopen?.cancel()
+        let reopen = DispatchWorkItem { [weak self] in
+            self?.pendingReopen = nil
+            self?.showMainWindow()
+        }
+        pendingReopen = reopen
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: reopen)
         return false
     }
 
@@ -262,8 +318,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             onQuit: { NSApplication.shared.terminate(nil) }
         )
+        controller.onClosed = { [weak self] in
+            self?.mainWindowDidClose()
+        }
         mainWindowController = controller
         controller.show(pane: pane, selecting: taskId)
+    }
+
+    /// With its window closed the app is a menu bar app again and has nothing in front.
+    /// Hand the screen back to the app the person was last in, as closing the panel does.
+    private func mainWindowDidClose() {
+        guard NSApp.isActive, panel?.isVisible != true,
+              let app = lastOtherFrontmostApp, !app.isTerminated else { return }
+        NSApp.yieldActivation(to: app)
+        app.activate()
     }
 
     @objc func menuShowSettings(_ sender: Any?) { showMainWindow(pane: .settings) }
@@ -291,6 +359,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             closePanel(reason: "close_key")
         } else {
             NSApp.keyWindow?.performClose(sender)
+        }
+    }
+
+    /// Menu items are asked before their key equivalents fire, so this is also what
+    /// keeps Command-Delete and Command-R for a text field that is being typed in.
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(menuOpenSelected(_:)):
+            return mainWindowController?.canPerform(.open) == true
+        case #selector(menuRenameSelected(_:)):
+            return mainWindowController?.canPerform(.rename) == true
+        case #selector(menuDismissSelected(_:)):
+            return mainWindowController?.canPerform(.dismiss) == true
+        case #selector(menuFocusFilter(_:)):
+            // From the panel this would close it and raise the window behind it.
+            return mainWindowController?.isKey == true
+        default:
+            return true
         }
     }
 
