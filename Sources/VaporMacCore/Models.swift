@@ -3,7 +3,7 @@ import Foundation
 /// Build and distribution metadata for Vapor for macOS.
 public enum VaporMacVersion {
     public static let current = "0.9.0"
-    public static let buildNumber = "17"
+    public static let buildNumber = "18"
     public static let sparklePublicKey = "q3Sn8WkrC5wZWxnaTYiCt/EMw2ioJXjHJ+vm21jgf2Q="
 }
 
@@ -371,6 +371,8 @@ public struct AccountRecord: Codable, Equatable, Hashable, Identifiable, Sendabl
     public let label: String
     public let provider: ProviderKind
     public let pinnedHost: String?
+    public let hostId: String?
+    public var hostIdentity: String { "\(hostId ?? pinnedHost ?? ""):\(id)" }
     public let configDir: String?
     public var readiness: AccountReadiness
     public var usage: UsageSnapshot?
@@ -383,6 +385,7 @@ public struct AccountRecord: Codable, Equatable, Hashable, Identifiable, Sendabl
         case label
         case provider
         case pinnedHost = "pinned_host"
+        case hostId = "host_id"
         case configDir = "config_dir"
         case readiness
         case usage
@@ -396,6 +399,7 @@ public struct AccountRecord: Codable, Equatable, Hashable, Identifiable, Sendabl
         label: String,
         provider: ProviderKind,
         pinnedHost: String? = nil,
+        hostId: String? = nil,
         configDir: String? = nil,
         readiness: AccountReadiness,
         usage: UsageSnapshot? = nil,
@@ -407,6 +411,7 @@ public struct AccountRecord: Codable, Equatable, Hashable, Identifiable, Sendabl
         self.label = label
         self.provider = provider
         self.pinnedHost = pinnedHost
+        self.hostId = hostId
         self.configDir = configDir
         self.readiness = readiness
         self.usage = usage
@@ -809,6 +814,7 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
     public let headline: String
     public let createdAtSecs: UInt64
     public let updatedAtSecs: UInt64
+    public let hostId: String?
     public let tier: ModelTier?
     public let model: String?
     /// Set only while the task waits on a person. Daemons before 0.4 never send it.
@@ -843,6 +849,7 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
         case headline
         case createdAtSecs = "created_at_secs"
         case updatedAtSecs = "updated_at_secs"
+        case hostId = "host_id"
         case tier
         case model
         case attention
@@ -866,6 +873,7 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
         headline: String,
         createdAtSecs: UInt64,
         updatedAtSecs: UInt64,
+        hostId: String? = nil,
         tier: ModelTier? = nil,
         model: String? = nil,
         attention: TaskAttention? = nil,
@@ -887,6 +895,7 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
         self.headline = headline
         self.createdAtSecs = createdAtSecs
         self.updatedAtSecs = updatedAtSecs
+        self.hostId = hostId
         self.tier = tier
         self.model = model
         self.attention = attention
@@ -900,17 +909,28 @@ public struct DispatchRequest: Codable, Equatable, Hashable, Sendable {
     public let project: String?
     public let cwd: String?
     public let provider: ProviderKind?
+    public let hostId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case prompt
+        case project
+        case cwd
+        case provider
+        case hostId = "host_id"
+    }
 
     public init(
         prompt: String,
         project: String? = nil,
         cwd: String? = nil,
-        provider: ProviderKind? = nil
+        provider: ProviderKind? = nil,
+        hostId: String? = nil
     ) {
         self.prompt = prompt
         self.project = project
         self.cwd = cwd
         self.provider = provider
+        self.hostId = hostId
     }
 }
 
@@ -970,21 +990,35 @@ public struct ProjectInfo: Codable, Equatable, Hashable, Identifiable, Sendable 
     public let activeRexSession: Bool
     /// For a linked git worktree, the name of the repository it belongs to.
     public let worktreeOf: String?
+    public let hostId: String?
 
-    public var id: String { path }
+    public var id: String {
+        if let hostId, !hostId.isEmpty {
+            return "\(hostId):\(path)"
+        }
+        return path
+    }
 
     enum CodingKeys: String, CodingKey {
         case name
         case path
         case activeRexSession = "active_rex_session"
         case worktreeOf = "worktree_of"
+        case hostId = "host_id"
     }
 
-    public init(name: String, path: String, activeRexSession: Bool, worktreeOf: String? = nil) {
+    public init(
+        name: String,
+        path: String,
+        activeRexSession: Bool,
+        worktreeOf: String? = nil,
+        hostId: String? = nil
+    ) {
         self.name = name
         self.path = path
         self.activeRexSession = activeRexSession
         self.worktreeOf = worktreeOf
+        self.hostId = hostId
     }
 }
 
@@ -1318,4 +1352,331 @@ public enum BrowserStatus: Equatable, Sendable {
     case notInstalled
     case stopped(binaryPath: String)
     case running(version: String, tabs: [BrowserTab], profiles: [BrowserProfileSummary])
+}
+
+// MARK: - Vapor Cloud Relay & Multi-Host Models (`vapor.town`)
+
+/// Summary of a Mac host connected to the Vapor Cloud Relay (`GET /v1/hosts`).
+public struct HostSummary: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public let hostId: String
+    public let name: String
+    public let online: Bool
+    public let lastSeenSecs: UInt64
+    public let projectCount: Int
+    public let activeTasks: Int
+
+    public var id: String { hostId }
+
+    enum CodingKeys: String, CodingKey {
+        case hostId = "host_id"
+        case name
+        case online
+        case lastSeenSecs = "last_seen_secs"
+        case projectCount = "project_count"
+        case activeTasks = "active_tasks"
+    }
+
+    public init(
+        hostId: String,
+        name: String,
+        online: Bool,
+        lastSeenSecs: UInt64,
+        projectCount: Int,
+        activeTasks: Int
+    ) {
+        self.hostId = hostId
+        self.name = name
+        self.online = online
+        self.lastSeenSecs = lastSeenSecs
+        self.projectCount = projectCount
+        self.activeTasks = activeTasks
+    }
+}
+
+/// Billing and subscription status returned by `GET https://vapor.town/api/billing/status`.
+public struct CloudBillingStatus: Codable, Equatable, Hashable, Sendable {
+    public let email: String?
+    public let plan: String
+    public let active: Bool
+    public let subscriptionRequired: Bool
+    public let upgradeUrl: String?
+    public let manageUrl: String?
+
+    enum CodingKeys: String, CodingKey {
+        case email
+        case plan
+        case active
+        case subscriptionRequired = "subscription_required"
+        case upgradeUrl = "upgrade_url"
+        case manageUrl = "manage_url"
+    }
+
+    public init(
+        email: String? = nil,
+        plan: String,
+        active: Bool,
+        subscriptionRequired: Bool = false,
+        upgradeUrl: String? = nil,
+        manageUrl: String? = nil
+    ) {
+        self.email = email
+        self.plan = plan
+        self.active = active
+        self.subscriptionRequired = subscriptionRequired
+        self.upgradeUrl = upgradeUrl
+        self.manageUrl = manageUrl
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.email = try container.decodeIfPresent(String.self, forKey: .email)
+        self.plan = try container.decodeIfPresent(String.self, forKey: .plan) ?? "free"
+        self.active = try container.decodeIfPresent(Bool.self, forKey: .active) ?? false
+        self.subscriptionRequired = try container.decodeIfPresent(Bool.self, forKey: .subscriptionRequired)
+            ?? (self.plan != "pro" || !self.active)
+        self.upgradeUrl = try container.decodeIfPresent(String.self, forKey: .upgradeUrl)
+        self.manageUrl = try container.decodeIfPresent(String.self, forKey: .manageUrl)
+    }
+
+    public var isPro: Bool {
+        plan == "pro" && active && !subscriptionRequired
+    }
+}
+
+/// Response returned by `POST https://vapor.town/api/device/start`.
+public struct DeviceAuthStartResponse: Codable, Equatable, Hashable, Sendable {
+    public let deviceCode: String
+    public let userCode: String
+    public let verificationUrl: String
+    public let verificationUrlComplete: String?
+    public let expiresAtMs: UInt64
+    public let interval: Int
+
+    enum CodingKeys: String, CodingKey {
+        case deviceCode
+        case userCode
+        case verificationUrl
+        case verificationUrlComplete
+        case expiresAtMs
+        case interval = "intervalSecs"
+    }
+
+    public init(
+        deviceCode: String,
+        userCode: String,
+        verificationUrl: String,
+        verificationUrlComplete: String? = nil,
+        expiresAtMs: UInt64,
+        interval: Int
+    ) {
+        self.deviceCode = deviceCode
+        self.userCode = userCode
+        self.verificationUrl = verificationUrl
+        self.verificationUrlComplete = verificationUrlComplete
+        self.expiresAtMs = expiresAtMs
+        self.interval = interval
+    }
+
+    public var preferredVerificationURL: URL? {
+        if let complete = verificationUrlComplete, let url = URL(string: complete) {
+            return url
+        }
+        return URL(string: verificationUrl)
+    }
+}
+
+/// Response returned by `POST https://vapor.town/api/device/poll`.
+public struct DeviceAuthPollResponse: Codable, Equatable, Hashable, Sendable {
+    public let status: String
+    public let accessToken: String?
+    public let email: String?
+    public let plan: String?
+    public let error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case status
+        case accessToken = "token"
+        case user
+        case subscription
+        case error
+    }
+
+    public init(
+        status: String,
+        accessToken: String? = nil,
+        email: String? = nil,
+        plan: String? = nil,
+        error: String? = nil
+    ) {
+        self.status = status
+        self.accessToken = accessToken
+        self.email = email
+        self.plan = plan
+        self.error = error
+    }
+
+    public init(from decoder: any Decoder) throws {
+        struct User: Decodable { let email: String }
+        struct Subscription: Decodable { let plan: String }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        status = try container.decode(String.self, forKey: .status)
+        accessToken = try container.decodeIfPresent(String.self, forKey: .accessToken)
+        email = try container.decodeIfPresent(User.self, forKey: .user)?.email
+        plan = try container.decodeIfPresent(Subscription.self, forKey: .subscription)?.plan
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        struct User: Encodable { let email: String }
+        struct Subscription: Encodable { let plan: String }
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(status, forKey: .status)
+        try container.encodeIfPresent(accessToken, forKey: .accessToken)
+        if let email { try container.encode(User(email: email), forKey: .user) }
+        if let plan { try container.encode(Subscription(plan: plan), forKey: .subscription) }
+        try container.encodeIfPresent(error, forKey: .error)
+    }
+}
+
+/// Registered mobile device returned by `POST https://vapor.town/api/devices/push-token`.
+public struct RegisteredDevice: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let platform: String
+    public let environment: String
+    public let tokenTail: String?
+    public let registeredAtSecs: UInt64?
+
+    enum CodingKeys: String, CodingKey {
+        case id = "deviceId"
+        case platform
+        case environment
+        case tokenTail = "token_tail"
+        case registeredAtSecs = "registered_at_secs"
+    }
+
+    public init(
+        id: String,
+        platform: String,
+        environment: String,
+        tokenTail: String? = nil,
+        registeredAtSecs: UInt64? = nil
+    ) {
+        self.id = id
+        self.platform = platform
+        self.environment = environment
+        self.tokenTail = tokenTail
+        self.registeredAtSecs = registeredAtSecs
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        environment = try container.decode(String.self, forKey: .environment)
+        platform = try container.decodeIfPresent(String.self, forKey: .platform) ?? "ios"
+        tokenTail = try container.decodeIfPresent(String.self, forKey: .tokenTail)
+        registeredAtSecs = try container.decodeIfPresent(UInt64.self, forKey: .registeredAtSecs)
+    }
+}
+
+/// Request payload for `POST https://vapor.town/api/devices/push-token`.
+public struct PushTokenRegistrationRequest: Codable, Equatable, Hashable, Sendable {
+    public let apnsToken: String
+    public let environment: String
+    public let platform: String
+    public let bundleId: String
+
+    enum CodingKeys: String, CodingKey {
+        case apnsToken
+        case environment
+        case platform
+        case bundleId
+    }
+
+    public init(
+        apnsToken: String,
+        environment: String,
+        platform: String = "ios",
+        bundleId: String = "town.vapor.ios"
+    ) {
+        self.apnsToken = apnsToken
+        self.environment = environment
+        self.platform = platform
+        self.bundleId = bundleId
+    }
+}
+
+/// Connection mode selecting between a local `vapord` daemon and the `vapor.town` Cloud Relay.
+public enum RelayConnectionMode: Equatable, Hashable, Sendable {
+    public static let defaultCloudRelayURL = URL(string: "https://vapor.town/api/relay")!
+    public static let defaultCloudBaseURL = URL(string: "https://vapor.town")!
+    public static let defaultPricingURL = URL(string: "https://vapor.town/pricing")!
+
+    case local(DaemonEndpoint)
+    case cloudRelay(baseURL: URL, token: String)
+
+    public var isCloudRelay: Bool {
+        if case .cloudRelay = self { return true }
+        return false
+    }
+
+    public var isLocalLoopback: Bool {
+        if case .local(let endpoint) = self {
+            return endpoint.isLocalLoopback
+        }
+        return false
+    }
+
+    public var bearerToken: String? {
+        if case .cloudRelay(_, let token) = self, !token.isEmpty {
+            return token
+        }
+        return nil
+    }
+
+    public var httpBaseURL: URL? {
+        switch self {
+        case .local(let endpoint):
+            return endpoint.httpBaseURL
+        case .cloudRelay(let baseURL, _):
+            return Self.isSecureCloudURL(baseURL) ? baseURL : nil
+        }
+    }
+
+    public var wsEventsURL: URL? {
+        switch self {
+        case .local(let endpoint):
+            return endpoint.wsEventsURL
+        case .cloudRelay(let baseURL, _):
+            guard Self.isSecureCloudURL(baseURL) else { return nil }
+            guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
+                return nil
+            }
+            let scheme = components.scheme?.lowercased() ?? "https"
+            components.scheme = (scheme == "http" || scheme == "ws") ? "ws" : "wss"
+            let trimmedPath = components.path.hasSuffix("/")
+                ? String(components.path.dropLast())
+                : components.path
+            components.path = trimmedPath + "/v1/events"
+            return components.url
+        }
+    }
+
+    public var displayURLString: String {
+        switch self {
+        case .local(let endpoint):
+            return endpoint.rawString
+        case .cloudRelay(let baseURL, _):
+            return baseURL.absoluteString
+        }
+    }
+
+    public static func isSecureCloudURL(_ url: URL) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let host = components.host?.lowercased(), !host.isEmpty,
+              components.user == nil, components.password == nil,
+              components.query == nil, components.fragment == nil else { return false }
+        if components.scheme?.lowercased() == "https" { return true }
+        return components.scheme?.lowercased() == "http"
+            && ["localhost", "127.0.0.1", "[::1]", "::1"].contains(host)
+    }
 }

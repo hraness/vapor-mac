@@ -1,5 +1,6 @@
 import SwiftUI
 import VaporMacCore
+import VaporUI
 
 struct ActivityView: View {
     @Bindable var store: PoolStore

@@ -3,6 +3,7 @@ import Darwin
 import Sparkle
 import SwiftUI
 import VaporMacCore
+import VaporUI
 
 /// Borderless Raycast/Linear-style floating panel anchored below the menu bar status item.
 final class FloatingPanel: NSPanel {

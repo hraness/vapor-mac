@@ -5,6 +5,9 @@
 - **Always use custom Rex-native UI components**: Never use stock macOS `Menu`, `NSMenu`, `NSPopover`, `Picker`, `NSPopUpButton`, `.contextMenu`, or stock Aqua toggles/buttons/chrome in Vapor menu bar or Mac app surfaces. Use `VaporMenuTrigger` + `VaporOverlayCoordinator` (with full `Esc` / `↑` / `↓` / `Return` keyboard navigation and auto-flipping root overlay positioning), `VaporMiniSegmented`, `VaporToggleStyle`, and `VaporActionButtonStyle`.
 - **GPU-composited 120Hz smooth scrolling**: Never use raw SwiftUI `ScrollView` for main content lists or subpages. Use `VaporSmoothScrollView` (layer-backed `NSScrollView` + `VaporGPUClipView` with `layerContentsRedrawPolicy = .onSetNeedsDisplay` and custom matte `VaporOverlayScroller`) so scrolling feels buttery smooth and instantaneous like Zed.
 - **Always release & auto-update**: After merging user-facing changes to `main`, bump `VaporMacVersion.current` + `buildNumber` in `Sources/VaporMacCore/Models.swift`, push the matching `vX.Y.Z` tag so GitHub Actions publishes the signed Sparkle release, AND immediately bundle (`scripts/bundle-app.sh`), install to `/Applications/Vapor.app`, and relaunch `Vapor.app` locally for an instant dev loop.
+- **Bundled browser compatibility**: Package a separately admitted, signed and verified stable VaporBrowser 0.3.3 or newer, which keeps the authenticated page visible when control returns. Pass the exact artifact with `--browser-app PATH`; default discovered helpers and explicit paths both pass `scripts/verify-browser-helper.py` before the existing output is replaced. This compatibility guard retains the existing signing/verification path and does not replace artifact provenance or live qualification. `scripts/verify-repo.sh` includes bounded guard regressions.
+- **Hosted Browser admission**: The release workflow calls `scripts/release-bundle-app.sh`. It stages only the exact stable release in `Resources/Builtins/browser-release.json`, verifying the tag's source commit, asset ID, GitHub digest, release checksums, extracted app version/build, Developer ID team, stapled notarization and Gatekeeper acceptance before the parent bundle can be replaced. Pin updates require independently admitted canonical release evidence; never use `/latest` or a local helper to satisfy hosted release admission. The staging regression tests and offline pin check are part of `scripts/verify-repo.sh`.
+- **Preserve admitted helper bytes**: The release wrapper passes `--preserve-browser-signature`. The bundler verifies and copies that Browser without re-signing its executable or nested frameworks; it still signs the parent, parent Sparkle framework and other helpers inside out. `scripts/verify-embedded-browser.py` then compares every file, mode and symbolic-link target against the admitted source. Qualification of the final parent artifact must repeat that comparison after download.
 
 ## Architecture & Linux-First CI
 
@@ -43,6 +46,12 @@ python3 scripts/scenario-server.py --self-test
 
 ## Home View Journeys
 
+Cloud client changes require the real Worker golden fixture in `Tests/VaporMacCoreTests/Fixtures/cloud-contract-v1.json` to match vaportown byte for byte. Run `swift test` on macOS for the native auth-race and subprocess cancellation tests as well as core tests. `bash scripts/check-ios.sh` and `bash scripts/check-ios.sh Release` verify generated APNs configuration and both companion builds. No test may use a real token or provider account.
+
+The offscreen `cloud-host-and-auth-recovery` journey renders real Mac views with synthetic host, subscription and device-approval state. Replay it with the pinned `ra walk` command below in the `mac-ui` lane. It checks layout and state projection; the actual Worker integration and Swift network tests cover protocol behavior. Signed iOS distribution and real APNs delivery need separate live evidence.
+
+Cloud fixtures use an injected cloud connection mode with a fixture token while retaining a saved local endpoint. Initialization still overrides the local endpoint to skip Keychain, disables lifecycle connections, and injects no-op service/auth writers. Inspect both disconnected and subscription-gated checkpoints: they must offer Cloud Relay retry/sign-in/upgrade recovery without starting or installing the local daemon. `CloudRecoveryTests` verify billing recheck and subscription recovery with mocked HTTP.
+
 Start with the pinned journey map:
 
 ```bash
@@ -52,11 +61,24 @@ bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra
 Replay the real SwiftUI Home views with synthetic state and inspect every checkpoint:
 
 ```bash
-host-run --lane=mac-native --mode=heavy --label=vapor-home-journey -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk home-accounts-and-tasks
-host-run --lane=mac-native --mode=heavy --label=vapor-home-recovery -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk home-daemon-recovery
-host-run --lane=mac-native --mode=heavy --label=vapor-project-picker -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk project-picker
-host-run --lane=mac-native --mode=heavy --label=vapor-needs-you -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk needs-you-badge
-host-run --lane=mac-native --mode=heavy --label=vapor-compose -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk compose-a-prompt
+host-run --lane=mac-ui --mode=heavy --label=vapor-home-journey --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk home-accounts-and-tasks
+host-run --lane=mac-ui --mode=heavy --label=vapor-home-recovery --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk home-daemon-recovery
+host-run --lane=mac-ui --mode=heavy --label=vapor-browser-journey --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk browser-open-and-recovery
+host-run --lane=mac-ui --mode=heavy --label=vapor-project-picker --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk project-picker
+host-run --lane=mac-ui --mode=heavy --label=vapor-needs-you --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk needs-you-badge
+host-run --lane=mac-ui --mode=heavy --label=vapor-compose --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk compose-a-prompt
 ```
 
 These journeys require macOS and render offscreen with activation prohibited. They inspect the Needs you, Working and Ready sections, long project labels, many sessions with a multiline composer, attachment chips, finished-only history, the searchable project picker with worktrees, the menu bar count badge, and daemon-offline recovery affordances; they do not exercise network or click behavior. Run the scenario-server + `agent-desktop` harness above in the `mac-ui` lane for typing a two-line prompt (Return makes a new line and the field grows), keyboard dispatch with a task-row and Needs you assertion on Home, tab closing, inline Add account, and Settings navigation. No native UI harness may run directly on the owner's screen.
+
+The browser journey uses the real Home view with synthetic existing tabs, an empty browser, stopped/missing installation states and a recoverable error. The persistent **Open VaporBrowser** action remains available when vapord is offline; clicking a tab row shows that specific tab. `BrowserOpenTests` exercise typed `listTabs` → `openTab` (only when empty) → `showWindow` RPC, service-start failure, installer recovery and repeated-click protection using a mock URLSession and injected process callbacks. Run headless native tests with full Xcode selected: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --disable-sandbox` under `host-run --lane=mac-native --mode=heavy`. The journey requires the `mac-ui` lane even though its windows are never ordered onscreen; do not add `--local` to bypass placement.
+
+## iOS View Journey
+
+Replay the real companion screens with Debug-only synthetic state through the required UI lane:
+
+```bash
+host-run --lane=mac-ui --mode=heavy --label=vapor-ios-journey --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk ios-cloud-state-recovery
+```
+
+The dedicated runner needs Xcode, XcodeGen and an available iOS simulator runtime. The script creates a fresh owned simulator, verifies app-exported projection assertions before each screenshot, then terminates the app and shuts down/deletes only that simulator. It fails outside a `mac-ui` lease. Preview initialization skips Keychain and lifecycle networking, blocks accidental HTTP, disables interaction and never requests APNs permissions. The checkpoints cover onboarding, selected-host tasks/quotas and subscription/login recovery; they are layout/state evidence, not a real auth interaction or live APNs qualification. Inspect every PNG and `runner.json` cleanup evidence. Never add `--local` to bypass placement.

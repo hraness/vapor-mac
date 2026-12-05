@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Real iOS screens on an isolated simulator. Run through host-run's mac-ui lane.
+set -euo pipefail
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT_DIR="${RA_WALK_DIR:-$ROOT_DIR/dist/ios-journey}"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+
+python3 - <<'PY'
+import json, os, sys
+try:
+    lease = json.loads(os.environ.get('LOCAL_EFFICIENCY_LEASE', 'null'))
+except ValueError:
+    lease = None
+if not isinstance(lease, dict) or lease.get('lane') != 'mac-ui':
+    sys.exit('Use host-run --lane=mac-ui to replay iOS views; direct simulator UI runs are not allowed.')
+PY
+
+mkdir -p "$OUT_DIR"
+bash "$ROOT_DIR/scripts/check-ios.sh"
+APP_PATH="$ROOT_DIR/dist/ios-Debug/Build/Products/Debug-iphonesimulator/Vapor.app"
+BUNDLE_ID="town.vapor.ios"
+TASK_DEVICE=""
+
+cleanup() {
+    task_result=$?
+    trap - EXIT INT TERM
+    if [[ -n "$TASK_DEVICE" ]]; then
+        xcrun simctl terminate "$TASK_DEVICE" "$BUNDLE_ID" >/dev/null 2>&1 || true
+        xcrun simctl shutdown "$TASK_DEVICE" >/dev/null 2>&1 || true
+        if xcrun simctl delete "$TASK_DEVICE"; then
+            python3 - "$OUT_DIR/runner.json" "$TASK_DEVICE" <<'PY'
+import json, pathlib, subprocess, sys
+record_path = pathlib.Path(sys.argv[1])
+record = json.loads(record_path.read_text())
+device_id = sys.argv[2]
+devices = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', '-j']))
+remaining = any(d.get('udid') == device_id for group in devices['devices'].values() for d in group)
+record['cleanup'] = {'ownedSimulatorRemoved': not remaining}
+record_path.write_text(json.dumps(record, indent=2) + '\n')
+if remaining:
+    sys.exit('Task-owned simulator remained after cleanup.')
+PY
+            cleanup_result=$?
+            if [[ "$cleanup_result" -ne 0 && "$task_result" -eq 0 ]]; then task_result="$cleanup_result"; fi
+        else
+            if [[ "$task_result" -eq 0 ]]; then task_result=1; fi
+        fi
+    fi
+    exit "$task_result"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+python3 - "$OUT_DIR/runner.json" <<'PY'
+import json, pathlib, re, subprocess, sys
+inventory = lambda kind: json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', kind, '-j']))[kind]
+runtimes = [r for r in inventory('runtimes') if r.get('isAvailable') and '.iOS-' in r['identifier']]
+if not runtimes:
+    sys.exit('No available iOS simulator runtime; provision one on the dedicated runner.')
+version = lambda r: tuple(int(n) for n in re.findall(r'\d+', r['version']))
+runtime = max(runtimes, key=version)
+types = inventory('devicetypes')
+parse = lambda v: tuple((list(map(int, re.findall(r'\d+', v))) + [0, 0, 0])[:3])
+runtime_version = parse(runtime['version'])
+compatible = [t for t in types if t['name'].startswith('iPhone')
+              and parse(t.get('minRuntimeVersionString', '0')) <= runtime_version
+              and runtime_version <= parse(t.get('maxRuntimeVersionString', '65535.255.255'))]
+device_type = next((t for name in ['iPhone 16', 'iPhone 17', 'iPhone 16 Pro', 'iPhone 15'] for t in compatible if t['name'] == name), None)
+if device_type is None and compatible:
+    device_type = compatible[-1]
+if device_type is None:
+    sys.exit('No supported iPhone simulator device type; provision one on the dedicated runner.')
+record = {'runtime': runtime['identifier'], 'runtimeVersion': runtime['version'],
+          'deviceType': device_type['identifier'], 'deviceName': device_type['name'], 'previewBuild': 'Debug',
+          'liveAPNsQualified': False}
+pathlib.Path(sys.argv[1]).write_text(json.dumps(record, indent=2) + '\n')
+PY
+RUNTIME_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["runtime"])' "$OUT_DIR/runner.json")"
+DEVICE_TYPE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["deviceType"])' "$OUT_DIR/runner.json")"
+TASK_DEVICE="$(xcrun simctl create "Vapor visual $(date +%s)-$$" "$DEVICE_TYPE" "$RUNTIME_ID")"
+python3 - "$OUT_DIR/runner.json" "$TASK_DEVICE" <<'PY'
+import json, pathlib, re, sys
+if not re.fullmatch(r'[A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}', sys.argv[2]):
+    sys.exit('simctl did not return an owned simulator UUID.')
+p = pathlib.Path(sys.argv[1]); d = json.loads(p.read_text()); d['ownedSimulator'] = sys.argv[2]
+p.write_text(json.dumps(d, indent=2) + '\n')
+PY
+xcrun simctl boot "$TASK_DEVICE"
+xcrun simctl bootstatus "$TASK_DEVICE" -b
+xcrun simctl status_bar "$TASK_DEVICE" override --time '9:41' --batteryState charged --batteryLevel 100
+xcrun simctl install "$TASK_DEVICE" "$APP_PATH"
+APP_DATA="$(xcrun simctl get_app_container "$TASK_DEVICE" "$BUNDLE_ID" data)"
+CHECKPOINT="$APP_DATA/Documents/preview-checkpoint.json"
+
+for pair in \
+    'onboarding:01-ios-onboarding' \
+    'tasks:02-ios-multi-host-tasks' \
+    'pool:03-ios-selected-host-pool' \
+    'subscription-expired:04-ios-subscription-recovery' \
+    'auth-expired:05-ios-sign-in-recovery' \
+    'device-approval:06-ios-device-approval'; do
+    scenario="${pair%%:*}"
+    checkpoint_name="${pair#*:}"
+    xcrun simctl terminate "$TASK_DEVICE" "$BUNDLE_ID" >/dev/null 2>&1 || true
+    rm -f "$CHECKPOINT"
+    SIMCTL_CHILD_VAPOR_IOS_PREVIEW_SCENARIO="$scenario" \
+        xcrun simctl launch "$TASK_DEVICE" "$BUNDLE_ID"
+    ready=0
+    for attempt in $(seq 1 100); do
+        if [[ -s "$CHECKPOINT" ]]; then ready=1; break; fi
+        sleep 0.2
+    done
+    if [[ "$ready" != 1 ]]; then
+        echo "No iOS app checkpoint for $scenario" >&2
+        exit 1
+    fi
+    cp "$CHECKPOINT" "$OUT_DIR/$checkpoint_name.json"
+    python3 - "$OUT_DIR/$checkpoint_name.json" "$scenario" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['scenario'] == sys.argv[2], d
+assert d['passed'], d
+assert d['networkAttempts'] == 0 and not d['keychainLoaded'] and not d['pushRegistrationRequested'], d
+print('Verified iOS projection:', d['scenario'])
+PY
+    xcrun simctl io "$TASK_DEVICE" screenshot "$OUT_DIR/$checkpoint_name.png"
+done
+echo "iOS preview checkpoints verified; live push delivery remains unqualified."

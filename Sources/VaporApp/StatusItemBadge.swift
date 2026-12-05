@@ -1,5 +1,6 @@
 import AppKit
 import VaporMacCore
+import VaporUI
 
 /// Draws the menu bar "Needs you" badge: a filled amber capsule with the number of sessions
 /// waiting on the person. It is large enough to read at a glance next to the template icon

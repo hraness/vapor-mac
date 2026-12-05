@@ -1,0 +1,438 @@
+import SwiftUI
+import VaporMacCore
+
+// MARK: - Shared Quota Bar (5h / 7d)
+
+public struct VaporQuotaBar: View {
+    public let title: String
+    public let window: QuotaWindow
+    public let nowSecs: UInt64
+
+    public init(title: String, window: QuotaWindow, nowSecs: UInt64) {
+        self.title = title
+        self.window = window
+        self.nowSecs = nowSecs
+    }
+
+    public var body: some View {
+        let fraction = window.clampedFractionUsed
+        let barColor = VaporTheme.quotaColor(for: fraction)
+
+        HStack(spacing: 8) {
+            Text(title)
+                .font(VaporFont.regular(12))
+                .foregroundStyle(VaporTheme.inkMuted)
+                .frame(width: 22, alignment: .leading)
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(VaporTheme.fieldBg)
+                    Capsule()
+                        .fill(barColor)
+                        .frame(width: max(fraction > 0 ? 5 : 0, geo.size.width * fraction))
+                }
+            }
+            .frame(height: 5)
+
+            Text("\(Int(window.percentUsed.rounded()))%")
+                .font(VaporFont.regular(12))
+                .monospacedDigit()
+                .foregroundStyle(fraction >= 0.90 ? VaporTheme.err : VaporTheme.ink)
+                .frame(width: 38, alignment: .trailing)
+
+            if let resetsAt = window.resetsAtSecs {
+                Text(DurationFormatter.formatResetCountdown(resetsAtSecs: resetsAt, nowSecs: nowSecs))
+                    .font(VaporFont.regular(12))
+                    .monospacedDigit()
+                    .foregroundStyle(VaporTheme.inkMuted)
+                    .frame(width: 54, alignment: .trailing)
+            }
+        }
+    }
+}
+
+// MARK: - Shared Account Readiness Badge
+
+public struct VaporReadinessBadge: View {
+    public let readiness: AccountReadiness
+
+    public init(readiness: AccountReadiness) {
+        self.readiness = readiness
+    }
+
+    public var body: some View {
+        let color: Color = switch readiness {
+        case .ready: VaporTheme.ok
+        case .limited: VaporTheme.warn
+        case .held: VaporTheme.inkMuted
+        case .signedOut: VaporTheme.err
+        case .unknown: VaporTheme.inkMuted
+        }
+        HStack(spacing: 5) {
+            Circle()
+                .fill(color)
+                .frame(width: 6, height: 6)
+            Text(readiness.displayLabel)
+                .font(VaporFont.regular(12))
+                .foregroundStyle(color == VaporTheme.inkMuted ? VaporTheme.inkMuted : color)
+        }
+    }
+}
+
+// MARK: - Shared Host Badge & Multi-Host Filter Bar
+
+public struct VaporHostBadge: View {
+    public let name: String
+    public var online: Bool?
+
+    public init(name: String, online: Bool? = nil) {
+        self.name = name
+        self.online = online
+    }
+
+    public var body: some View {
+        HStack(spacing: 4) {
+            if let online {
+                Circle()
+                    .fill(online ? VaporTheme.ok : VaporTheme.inkSubtle)
+                    .frame(width: 5.5, height: 5.5)
+            }
+            Text(name)
+                .font(VaporFont.regular(11))
+                .foregroundStyle(VaporTheme.inkMuted)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(VaporTheme.fieldBg)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
+        )
+    }
+}
+
+public struct VaporHostFilterBar: View {
+    public let hosts: [HostSummary]
+    public let selectedHostId: String?
+    public let onSelect: (String?) -> Void
+
+    public init(
+        hosts: [HostSummary],
+        selectedHostId: String?,
+        onSelect: @escaping (String?) -> Void
+    ) {
+        self.hosts = hosts
+        self.selectedHostId = selectedHostId
+        self.onSelect = onSelect
+    }
+
+    public var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                filterPill(title: "All Macs", online: nil, isSelected: selectedHostId == nil) {
+                    onSelect(nil)
+                }
+
+                ForEach(hosts) { host in
+                    filterPill(
+                        title: host.name,
+                        online: host.online,
+                        isSelected: selectedHostId == host.hostId
+                    ) {
+                        onSelect(host.hostId)
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+        }
+    }
+
+    private func filterPill(
+        title: String,
+        online: Bool?,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let online {
+                    Circle()
+                        .fill(online ? VaporTheme.ok : VaporTheme.inkSubtle)
+                        .frame(width: 6, height: 6)
+                }
+                Text(title)
+                    .font(isSelected ? VaporFont.bold(11.5) : VaporFont.regular(11.5))
+                    .foregroundStyle(isSelected ? VaporTheme.ink : VaporTheme.inkMuted)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isSelected ? VaporTheme.tabActiveBg : VaporTheme.fieldBg)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(isSelected ? VaporTheme.focusRing : VaporTheme.rule, lineWidth: 0.5)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Shared Task Row Content
+
+public struct VaporTaskRowContent: View {
+    public let task: TaskRecord
+    public let nowSecs: UInt64
+    public var hostName: String?
+    public var hideTimestamp: Bool
+    public var compact: Bool
+    public var modelDescriptor: TaskModelDescriptor?
+
+    public init(
+        task: TaskRecord,
+        nowSecs: UInt64,
+        hostName: String? = nil,
+        hideTimestamp: Bool = false,
+        compact: Bool = false,
+        modelDescriptor: TaskModelDescriptor? = nil
+    ) {
+        self.task = task
+        self.nowSecs = nowSecs
+        self.hostName = hostName
+        self.hideTimestamp = hideTimestamp
+        self.compact = compact
+        self.modelDescriptor = modelDescriptor
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: compact ? 8 : 10) {
+                VaporProviderBadge(provider: task.provider, compact: compact)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(task.title)
+                        .font(compact ? VaporFont.regular(12) : VaporFont.bold(13.5))
+                        .foregroundStyle(VaporTheme.ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    HStack(spacing: 6) {
+                        if let modelDescriptor {
+                            VaporModelTierBadge(descriptor: modelDescriptor, provider: task.provider)
+                        }
+                        Text(rexLocationSubtitle)
+                            .font(VaporFont.regular(compact ? 11 : 12))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        if let hostName, !hostName.isEmpty {
+                            VaporHostBadge(name: hostName)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Text(VaporTheme.relativeTime(since: task.updatedAtSecs, nowSecs: nowSecs))
+                    .font(VaporFont.regular(compact ? 11.5 : 12))
+                    .monospacedDigit()
+                    .foregroundStyle(VaporTheme.inkMuted)
+                    .opacity(hideTimestamp ? 0 : 1)
+            }
+
+            if shouldShowCallout {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        if compact {
+                            Circle().fill(calloutStatusColor).frame(width: 5, height: 5)
+                        }
+                        Text(calloutStatusLabel)
+                            .font(compact ? VaporFont.regular(11) : VaporFont.bold(12))
+                            .foregroundStyle(calloutStatusColor)
+                    }
+
+                    Text(calloutBodyText)
+                        .font(VaporFont.regular(compact ? 11.5 : 12))
+                        .foregroundStyle(VaporTheme.ink.opacity(0.88))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, compact ? 9 : 10)
+                .padding(.vertical, compact ? 7.5 : 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(VaporTheme.calloutBg)
+                )
+            }
+        }
+    }
+
+    private var rexLocationSubtitle: String {
+        if let window = task.rexWindow, !window.isEmpty {
+            return "\(task.rexSession) / \(window)"
+        }
+        return task.rexSession
+    }
+
+    private var trimmedHeadline: String {
+        task.headline.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var shouldShowCallout: Bool {
+        switch task.state {
+        case .waiting, .failed:
+            return true
+        case .working, .launching:
+            return !trimmedHeadline.isEmpty
+        case .idle, .exited, .unknown:
+            return false
+        }
+    }
+
+    private var calloutStatusLabel: String {
+        switch task.state {
+        case .waiting: return "Waiting for input"
+        case .failed: return "Task failed"
+        case .working: return "Working"
+        case .launching: return "Launching"
+        case .idle, .exited, .unknown: return "Status"
+        }
+    }
+
+    private var calloutStatusColor: Color {
+        switch task.state {
+        case .waiting: return VaporTheme.warn
+        case .failed: return VaporTheme.err
+        case .working, .launching: return VaporTheme.rexBlue
+        case .idle, .exited, .unknown: return VaporTheme.inkMuted
+        }
+    }
+
+    private var calloutBodyText: String {
+        trimmedHeadline.isEmpty ? task.prompt : trimmedHeadline
+    }
+}
+
+// MARK: - Shared Pro Upgrade Banner & Empty / Offline Cards
+
+public struct VaporUpgradeBanner: View {
+    public let message: String
+    public let upgradeURL: URL
+    public var onUpgrade: (() -> Void)?
+
+    public init(
+        message: String = "Vapor Pro ($10/mo) unlocks Cloud Relay & iOS push alerts.",
+        upgradeURL: URL = RelayConnectionMode.defaultPricingURL,
+        onUpgrade: (() -> Void)? = nil
+    ) {
+        self.message = message
+        self.upgradeURL = upgradeURL
+        self.onUpgrade = onUpgrade
+    }
+
+    public var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "bolt.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(VaporTheme.accent)
+
+            Text(message)
+                .font(VaporFont.regular(12))
+                .foregroundStyle(VaporTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let onUpgrade {
+                Button("Upgrade ($10/mo)", action: onUpgrade)
+                    .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
+            } else {
+                Link("Upgrade ($10/mo)", destination: upgradeURL)
+                    .font(VaporFont.bold(11.5))
+                    .foregroundStyle(VaporTheme.ink)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(VaporTheme.accent)
+                    )
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(VaporTheme.accent.opacity(0.12))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(VaporTheme.accent.opacity(0.32), lineWidth: 0.5)
+        )
+    }
+}
+
+public struct VaporStatusCard<Actions: View>: View {
+    public let title: String
+    public let message: String
+    public var dotColor: Color?
+    @ViewBuilder public var actions: () -> Actions
+
+    public init(
+        title: String,
+        message: String,
+        dotColor: Color? = nil,
+        @ViewBuilder actions: @escaping () -> Actions
+    ) {
+        self.title = title
+        self.message = message
+        self.dotColor = dotColor
+        self.actions = actions
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                if let dotColor {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 7, height: 7)
+                }
+                Text(title)
+                    .font(VaporFont.bold(13))
+                    .foregroundStyle(VaporTheme.ink)
+            }
+
+            Text(message)
+                .font(VaporFont.regular(12.5))
+                .foregroundStyle(VaporTheme.inkMuted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            actions()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(VaporTheme.calloutBg)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
+        )
+    }
+}
+
+public extension VaporStatusCard where Actions == EmptyView {
+    init(title: String, message: String, dotColor: Color? = nil) {
+        self.init(title: title, message: message, dotColor: dotColor) {
+            EmptyView()
+        }
+    }
+}

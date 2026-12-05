@@ -1,10 +1,13 @@
+#if os(macOS)
 import AppKit
+#endif
 import SwiftUI
 import VaporMacCore
 
 // MARK: - Cached Vector Provider Artwork (Shared with OhComputerKit / LobeHub MIT)
 
 // Template glyphs for Claude, Codex, OpenAI, Anthropic, and Kimi from @lobehub/icons-static-svg v1.95.1 (MIT).
+#if os(macOS)
 @MainActor
 enum VaporProviderArtwork {
     private static let lobeLicense = """
@@ -86,15 +89,21 @@ enum VaporProviderArtwork {
     }
 }
 
+#endif
+
 // MARK: - Bare Vector Provider Mark (`12-14pt`, tinted in semantic 6-slot provider hue)
 
-struct VaporProviderIcon: View {
+public struct VaporProviderIcon: View {
+    public init(provider: ProviderKind, size: CGFloat = 12.5, tint: Color? = nil) {
+        self.provider = provider; self.size = size; self.tint = tint
+    }
     let provider: ProviderKind
     var size: CGFloat = 12.5
     var tint: Color? = nil
 
-    var body: some View {
+    public var body: some View {
         let resolvedTint = tint ?? VaporTheme.providerColor(provider)
+        #if os(macOS)
         if let image = VaporProviderArtwork.templateImage(for: provider) {
             Image(nsImage: image)
                 .resizable()
@@ -108,6 +117,12 @@ struct VaporProviderIcon: View {
                 .foregroundStyle(resolvedTint)
                 .frame(width: size, height: size)
         }
+        #else
+        Text(VaporTheme.providerGlyph(provider))
+            .font(VaporFont.bold(size * 0.85))
+            .foregroundStyle(resolvedTint)
+            .frame(width: size, height: size)
+        #endif
     }
 }
 
@@ -138,13 +153,16 @@ private struct VaporDiagonalHatchShape: Shape {
 //   - Standard (Sonnet / GPT-5 / Sol):      2/3 bars lit + smooth matte fill + subtle hairline border
 //   - Light (Haiku / Flash / Mini):         1/3 bar lit  + ghost outline frame
 
-struct VaporModelTierBadge: View {
+public struct VaporModelTierBadge: View {
+    public init(descriptor: TaskModelDescriptor, provider: ProviderKind) {
+        self.descriptor = descriptor; self.provider = provider
+    }
     let descriptor: TaskModelDescriptor
     let provider: ProviderKind
 
     private static let barHeights: [CGFloat] = [4.0, 6.2, 8.5]
 
-    var body: some View {
+    public var body: some View {
         let tint = VaporTheme.providerColor(provider)
         let weight = descriptor.weight
 

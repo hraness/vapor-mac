@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import VaporMacCore
+import VaporUI
 
 struct AddAccountView: View {
     let store: PoolStore
@@ -122,7 +123,7 @@ struct AddAccountView: View {
                                     .fill(VaporTheme.calloutBg)
                             )
 
-                            if !store.endpoint.isLocalLoopback {
+                            if !store.connectionMode.isLocalLoopback {
                                 let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
                                 let cmd = "vapor pool add --provider \(plan.provider.rawValue) --id \(ProfileLoginPlan.shellSingleQuote(plan.accountId)) --label \(ProfileLoginPlan.shellSingleQuote(trimmed.isEmpty ? plan.slug : trimmed))"
                                 Text("Remote daemon detected. Run on the daemon host:")
@@ -147,6 +148,7 @@ struct AddAccountView: View {
 
                                 HStack(spacing: 8) {
                                     Button("Open Terminal to Sign In") {
+                                        guard store.connectionMode.isLocalLoopback else { return }
                                         do {
                                             try TerminalLauncher.launch(plan: plan)
                                             statusMessage = "Complete sign-in in Terminal, then click Verify & Add."
@@ -224,6 +226,10 @@ struct AddAccountView: View {
     }
 
     private func verifyAndAdd(plan: ProfileLoginPlan) async {
+        guard store.connectionMode.isLocalLoopback else {
+            statusMessage = "Complete account setup on the Mac that owns it."
+            return
+        }
         let fm = FileManager.default
         let dirExists = fm.fileExists(atPath: plan.profileDir)
         let contents = (try? fm.contentsOfDirectory(atPath: plan.profileDir)) ?? []

@@ -3,7 +3,7 @@
   "journeys": {
     "home-accounts-and-tasks": {
       "title": "See sessions that need you, running work and quotas on Home",
-      "start": "macOS 14+, Swift 6, and the mac-native host-run lane. Uses real SwiftUI views with synthetic state. The mac-ui scenario harness separately dispatches a task, verifies its row and the Needs you section on Home, and expands Add account.",
+      "start": "macOS 14+, Swift 6, and the mac-ui host-run lane. Uses real SwiftUI views with synthetic state. The mac-ui scenario harness separately dispatches a task, verifies its row and the Needs you section on Home, and expands Add account.",
       "steps": [
         {
           "action": "Open Home with no sessions and a long selected project name.",
@@ -38,7 +38,7 @@
     },
     "home-daemon-recovery": {
       "title": "Recover when the local daemon is unavailable",
-      "start": "Same offscreen mac-native runner as home-accounts-and-tasks. These checkpoints inspect connection recovery affordances; the separate mac-ui scenario harness exercises clicks.",
+      "start": "Same offscreen mac-ui runner as home-accounts-and-tasks. These checkpoints inspect connection recovery affordances; the separate mac-ui scenario harness exercises clicks.",
       "steps": [
         {
           "action": "Open Home while vapord is disconnected.",
@@ -61,9 +61,88 @@
         "Sources/VaporApp/SnapshotRenderer.swift"
       ]
     },
+    "project-picker": {
+      "title": "Choose the project a dispatched task runs in",
+      "start": "Same offscreen runner as home-accounts-and-tasks. The daemon reports repositories and many look-alike git worktrees.",
+      "steps": [
+        {
+          "action": "Open the project picker with nothing typed.",
+          "expect": "The menu opens inside the panel with a search field. Auto is first and says how it chooses. Repositories show their location; projects open in Rex are tagged and listed first; worktrees are folded away unless open, recent or selected, and are marked with a branch icon. No name is clipped at the edge: long names are cut in the middle.",
+          "image": "18-project-picker-open.png"
+        },
+        {
+          "action": "Type part of a repository name.",
+          "expect": "The list narrows to the repository and its worktrees, repository first; each worktree says which repository it belongs to when there is room.",
+          "image": "19-project-picker-search.png"
+        }
+      ],
+      "run": [
+        "bash",
+        "scripts/replay-home.sh"
+      ],
+      "sources": [
+        "Sources/VaporApp/PoolView.swift",
+        "Sources/VaporApp/VaporCustomMenu.swift",
+        "Sources/VaporMacCore/ProjectCatalog.swift",
+        "Sources/VaporApp/SnapshotRenderer.swift"
+      ]
+    },
+    "needs-you-badge": {
+      "title": "Notice from the menu bar that a session needs you",
+      "start": "Same offscreen runner. The badge is drawn only for sessions the daemon reports as waiting on a named request (permission, question, sign-in, limit or error).",
+      "steps": [
+        {
+          "action": "Look at the menu bar item with zero, one, three and twelve sessions waiting, on dark and light menu bars.",
+          "expect": "With none waiting the item is the plain icon. Otherwise an amber capsule with the count sits beside it, legible on both bars, capped at 9+.",
+          "image": "20-menu-bar-badge.png"
+        },
+        {
+          "action": "Open the panel while sessions are waiting.",
+          "expect": "The same sessions are at the top of Home under Needs you, with the request text; answering one in its terminal removes it from the section and lowers the count.",
+          "image": "17-home-needs-you.png"
+        }
+      ],
+      "run": [
+        "bash",
+        "scripts/replay-home.sh"
+      ],
+      "sources": [
+        "Sources/VaporApp/StatusItemBadge.swift",
+        "Sources/VaporApp/AppDelegate.swift",
+        "Sources/VaporMacCore/PoolReducer.swift",
+        "Sources/VaporMacCore/TaskPresentation.swift",
+        "Sources/VaporApp/TasksView.swift"
+      ]
+    },
+    "compose-a-prompt": {
+      "title": "Write a prompt with several lines and attached files",
+      "start": "Same offscreen runner as home-accounts-and-tasks. Typing, Return, paste and drop are exercised by the mac-ui scenario harness, which types two lines, checks the field holds both and grew, and dispatches with Command-Return.",
+      "steps": [
+        {
+          "action": "Write a three-line prompt while eight sessions are running.",
+          "expect": "The prompt field grows to show every line and the session list starts right below it. Return makes a new line; the footer says Command-Return dispatches.",
+          "image": "08-home-busy-multiline.png"
+        },
+        {
+          "action": "Attach a screenshot, a source file, a folder and a long pasted text to a two-line prompt.",
+          "expect": "Each attachment is a chip under the text with its kind's icon, a middle-truncated name and a remove button. A paperclip beside the send button opens the file chooser; the send button is enabled.",
+          "image": "21-composer-attachments.png"
+        }
+      ],
+      "run": [
+        "bash",
+        "scripts/replay-home.sh"
+      ],
+      "sources": [
+        "Sources/VaporApp/VaporComposer.swift",
+        "Sources/VaporMacCore/ComposerAttachments.swift",
+        "Sources/VaporApp/PoolView.swift",
+        "Sources/VaporApp/SnapshotRenderer.swift"
+      ]
+    },
     "onboarding-first-run": {
       "title": "First-run onboarding from fresh install to populated account pool",
-      "start": "Same offscreen mac-native runner. Inspects fresh-install no-vapord onboarding and connected empty-pool account import/add flows.",
+      "start": "Same offscreen mac-ui runner. Inspects fresh-install no-vapord onboarding and connected empty-pool account import/add flows.",
       "steps": [
         {
           "action": "Launch Vapor on a Mac without vapord installed.",
@@ -99,7 +178,7 @@
     },
     "recovery-actionable-errors": {
       "title": "Actionable inline recovery for Claim Reset sign-in and remote daemon failures",
-      "start": "Same offscreen mac-native runner. Verifies that error/warning banners always surface clear inline recovery buttons.",
+      "start": "Same offscreen mac-ui runner. Verifies that error/warning banners always surface clear inline recovery buttons.",
       "steps": [
         {
           "action": "Trigger Claim Reset on a Claude account whose isolated WebKit store needs sign-in.",
@@ -122,19 +201,87 @@
         "Sources/VaporApp/SnapshotRenderer.swift"
       ]
     },
-    "project-picker": {
-      "title": "Choose the project a dispatched task runs in",
-      "start": "Same offscreen mac-native runner as home-accounts-and-tasks. The daemon reports repositories and many look-alike git worktrees.",
+    "cloud-host-and-auth-recovery": {
+      "title": "Control a selected Mac and recover cloud access",
+      "start": "Offscreen real Mac views with synthetic two-host state, no live account or network. Requires the mac-ui lane. Worker/Swift contract tests separately exercise device approval, dispatch and revocation.",
       "steps": [
         {
-          "action": "Open the project picker with nothing typed.",
-          "expect": "The menu opens inside the panel with a search field. Auto is first and says how it chooses. Repositories show their location; projects open in Rex are tagged and listed first; worktrees are folded away unless open, recent or selected, and are marked with a branch icon. No name is clipped at the edge: long names are cut in the middle.",
-          "image": "18-project-picker-open.png"
+          "action": "Select Mac Studio with the same profile name on another Mac.",
+          "expect": "The selected host, its task and only its account appear together.",
+          "image": "08-cloud-host-control.png"
         },
         {
-          "action": "Type part of a repository name.",
-          "expect": "The list narrows to the repository and its worktrees, repository first; each worktree says which repository it belongs to when there is room.",
-          "image": "19-project-picker-search.png"
+          "action": "Expand account setup while Cloud Relay is active and a local endpoint remains saved.",
+          "expect": "The inline card offers a host-side CLI command; local sign-in and Sync local actions are absent.",
+          "image": "18-cloud-account-setup.png"
+        },
+        {
+          "action": "Disconnect Cloud Relay while a local loopback endpoint remains saved.",
+          "expect": "Cloud retry and sign-in actions appear; local daemon start or install is not offered for the remote failure.",
+          "image": "17-cloud-offline-recovery.png"
+        },
+        {
+          "action": "Remove the active subscription.",
+          "expect": "The Pro upgrade affordance and Check Subscription action appear; disconnected cloud state contains no previous tasks or local daemon recovery action.",
+          "image": "09-cloud-subscription.png"
+        },
+        {
+          "action": "Expire the sign-in token and return to Settings.",
+          "expect": "Sign in is available again.",
+          "image": "10-cloud-sign-in-recovery.png"
+        },
+        {
+          "action": "Begin a fresh device approval.",
+          "expect": "The short code and Cancel control appear without exposing an access token.",
+          "image": "11-cloud-device-approval.png"
+        }
+      ],
+      "run": [
+        "bash",
+        "scripts/replay-home.sh"
+      ],
+      "sources": [
+        "Sources/VaporApp/PoolStore.swift",
+        "Sources/VaporApp/PoolView.swift",
+        "Sources/VaporApp/SettingsView.swift",
+        "Sources/VaporApp/SnapshotRenderer.swift",
+        "Tests/VaporAppTests/CloudRecoveryTests.swift",
+        "Tests/VaporMacCoreTests/CloudRelayAndMultiHostTests.swift"
+      ]
+    },
+    "browser-open-and-recovery": {
+      "title": "Open VaporBrowser from the menu bar and recover its local service",
+      "start": "macOS 14+, full Xcode and the host-run mac-ui lane. Real Home views use synthetic browser/account state without Keychain, network, service installation or ordered windows. BrowserOpenTests separately verify the actual typed RPC and recovery behavior.",
+      "steps": [
+        {
+          "action": "Open the Vapor menu with existing browser tabs.",
+          "expect": "Open VaporBrowser is visible in the fixed footer, and each tab title is a show action separate from its close button.",
+          "image": "12-browser-existing-tabs.png"
+        },
+        {
+          "action": "Close the last browser tab.",
+          "expect": "The empty-browser state keeps Open VaporBrowser available; using it creates and shows https://vapor.town.",
+          "image": "13-browser-empty.png"
+        },
+        {
+          "action": "Stop an installed local browser daemon.",
+          "expect": "The stopped state offers Start Daemon while the persistent Open action can start the installed service and show its window.",
+          "image": "14-browser-stopped.png"
+        },
+        {
+          "action": "Open Vapor on a Mac without VaporBrowser installed.",
+          "expect": "Install Vapor Browser and the persistent Open action remain visible; Open follows the existing installer path and gives the next step.",
+          "image": "15-browser-missing.png"
+        },
+        {
+          "action": "Choose a tab that closed before its show request completed.",
+          "expect": "A readable dismissible error explains recovery, with browser actions still available.",
+          "image": "16-browser-open-error.png"
+        },
+        {
+          "action": "Open Vapor while the separate vapord account daemon is unavailable.",
+          "expect": "Open VaporBrowser remains enabled beside the disabled account navigation.",
+          "image": "07-home-offline.png"
         }
       ],
       "run": [
@@ -143,62 +290,58 @@
       ],
       "sources": [
         "Sources/VaporApp/PoolView.swift",
-        "Sources/VaporApp/VaporCustomMenu.swift",
-        "Sources/VaporMacCore/ProjectCatalog.swift",
-        "Sources/VaporApp/SnapshotRenderer.swift"
+        "Sources/VaporApp/PoolStore.swift",
+        "Sources/VaporApp/SnapshotRenderer.swift",
+        "Tests/VaporAppTests/BrowserOpenTests.swift"
       ]
     },
-    "needs-you-badge": {
-      "title": "Notice from the menu bar that a session needs you",
-      "start": "Same offscreen mac-native runner. The badge is drawn only for sessions the daemon reports as waiting on a named request (permission, question, sign-in, limit or error).",
+    "ios-cloud-state-recovery": {
+      "title": "Inspect iPhone cloud control and access recovery",
+      "start": "Debug-only synthetic state in the real iOS SwiftUI app on a fresh task-owned iPhone simulator. Requires Xcode, XcodeGen, an installed iOS runtime, and the host-run mac-ui lane. No Keychain, network or push registration is used; this previews state and layout rather than replaying real sign-in or APNs delivery.",
       "steps": [
         {
-          "action": "Look at the menu bar item with zero, one, three and twelve sessions waiting, on dark and light menu bars.",
-          "expect": "With none waiting the item is the plain icon. Otherwise an amber capsule with the count sits beside it, legible on both bars, capped at 9+.",
-          "image": "20-menu-bar-badge.png"
+          "action": "Open the companion before signing in.",
+          "expect": "The sign-in action and Pro requirement are readable above the phone edge.",
+          "image": "01-ios-onboarding.png"
         },
         {
-          "action": "Open the panel while sessions are waiting.",
-          "expect": "The same sessions are at the top of Home under Needs you, with the request text; answering one in its terminal removes it from the section and lowers the count.",
-          "image": "17-home-needs-you.png"
+          "action": "Show work on the selected Mac Studio with another host offline.",
+          "expect": "Two Studio tasks appear with host context; the other host remains available in the picker.",
+          "image": "02-ios-multi-host-tasks.png"
+        },
+        {
+          "action": "Open Pool for Mac Studio when both hosts share a profile name.",
+          "expect": "Only the selected host account and its quota windows appear.",
+          "image": "03-ios-selected-host-pool.png"
+        },
+        {
+          "action": "Expire the subscription using the production reducer transition.",
+          "expect": "The upgrade affordance appears and prior cloud accounts, leases and tasks are cleared.",
+          "image": "04-ios-subscription-recovery.png"
+        },
+        {
+          "action": "Expire the fixture login.",
+          "expect": "Sign-in is offered again with recovery guidance and no previous account state.",
+          "image": "05-ios-sign-in-recovery.png"
+        },
+        {
+          "action": "Begin a new synthetic device approval.",
+          "expect": "The short confirmation code, browser action and Cancel fit the phone.",
+          "image": "06-ios-device-approval.png"
         }
       ],
       "run": [
         "bash",
-        "scripts/replay-home.sh"
+        "scripts/replay-ios.sh"
       ],
       "sources": [
-        "Sources/VaporApp/StatusItemBadge.swift",
-        "Sources/VaporApp/AppDelegate.swift",
-        "Sources/VaporMacCore/PoolReducer.swift",
-        "Sources/VaporMacCore/TaskPresentation.swift",
-        "Sources/VaporApp/TasksView.swift"
-      ]
-    },
-    "compose-a-prompt": {
-      "title": "Write a prompt with several lines and attached files",
-      "start": "Same offscreen mac-native runner as home-accounts-and-tasks. Typing, Return, paste and drop are exercised by the mac-ui scenario harness, which types two lines, checks the field holds both and grew, and dispatches with Command-Return.",
-      "steps": [
-        {
-          "action": "Write a three-line prompt while eight sessions are running.",
-          "expect": "The prompt field grows to show every line and the session list starts right below it. Return makes a new line; the footer says Command-Return dispatches.",
-          "image": "08-home-busy-multiline.png"
-        },
-        {
-          "action": "Attach a screenshot, a source file, a folder and a long pasted text to a two-line prompt.",
-          "expect": "Each attachment is a chip under the text with its kind's icon, a middle-truncated name and a remove button. A paperclip beside the send button opens the file chooser; the send button is enabled.",
-          "image": "21-composer-attachments.png"
-        }
-      ],
-      "run": [
-        "bash",
-        "scripts/replay-home.sh"
-      ],
-      "sources": [
-        "Sources/VaporApp/VaporComposer.swift",
-        "Sources/VaporMacCore/ComposerAttachments.swift",
-        "Sources/VaporApp/PoolView.swift",
-        "Sources/VaporApp/SnapshotRenderer.swift"
+        "Sources/VaporIOS/VaporIOSApp.swift",
+        "Sources/VaporIOS/IOSPoolStore.swift",
+        "Sources/VaporIOS/IOSPreview.swift",
+        "Sources/VaporIOS/OnboardingSignInView.swift",
+        "Sources/VaporIOS/IOSTasksView.swift",
+        "Sources/VaporIOS/IOSPoolView.swift",
+        "scripts/replay-ios.sh"
       ]
     }
   }

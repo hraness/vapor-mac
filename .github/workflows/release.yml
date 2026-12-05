@@ -54,7 +54,7 @@ jobs:
     uses: hraness/.github/.github/workflows/macos-swiftpm-release.yml@main
     with:
       app_name: Vapor
-      bundle_script: scripts/bundle-app.sh
+      bundle_script: scripts/release-bundle-app.sh
       version: ${{ needs.plan.outputs.version }}
       build_number: ${{ needs.plan.outputs.build_number }}
       create_dmg: true

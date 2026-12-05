@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 import VaporMacCore
+import VaporUI
 
 // MARK: - Attachment Store (`~/Library/Application Support/Vapor/Attachments`)
 
@@ -238,7 +239,7 @@ enum VaporComposerMetrics {
     static let lineFragmentPadding: CGFloat = 2
 
     static var font: NSFont {
-        NSFont(name: VaporFonts.regularPostScriptName, size: fontSize)
+        NSFont(name: VaporFontRegistry.regularPostScriptName, size: fontSize)
             ?? .monospacedSystemFont(ofSize: fontSize, weight: .regular)
     }
 

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import VaporMacCore
+import VaporUI
 
 struct PoolView: View {
     @Bindable var store: PoolStore
@@ -27,6 +28,17 @@ struct PoolView: View {
                         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
                     }
                 )
+            }
+
+            if store.state.subscriptionRequired {
+                VaporUpgradeBanner(
+                    upgradeURL: store.state.upgradeURL ?? RelayConnectionMode.defaultPricingURL
+                ) {
+                    let url = store.state.upgradeURL ?? RelayConnectionMode.defaultPricingURL
+                    NSWorkspace.shared.open(url)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
             }
 
             if let notice = store.notice {
@@ -78,7 +90,7 @@ struct PoolView: View {
     // MARK: - Top Command / Dispatch Area (Strict 14pt Horizontal Symmetry)
 
     private var topCommandArea: some View {
-        let projectActive = store.state.projects.first(where: { $0.name == store.selectedProject })?.activeRexSession ?? false
+        let projectActive = store.state.filteredProjects.first(where: { $0.name == store.selectedProject })?.activeRexSession ?? false
         let providerColor = VaporTheme.providerColor(store.selectedProvider)
 
         return VStack(spacing: 0) {
@@ -282,12 +294,12 @@ struct PoolView: View {
     // MARK: - Rex-Style Bottom Bar (`38pt` tall, `0.5pt` top hairline, 2 clean tabs)
 
     private var bottomBar: some View {
-        let activeCount = TaskPresentation.groups(store.state.tasks).activeCount
+        let activeCount = TaskPresentation.groups(store.state.filteredTasks).activeCount
 
         return VStack(spacing: 0) {
             VaporHairline()
 
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 bottomTabButton(
                     tab: .home,
                     title: "Home",
@@ -301,16 +313,34 @@ struct PoolView: View {
                     accessibilityId: "vapor.tab.activity"
                 )
 
-                Spacer(minLength: 6)
+                Spacer(minLength: 4)
+
+                Button {
+                    Task { await store.openVaporBrowser() }
+                } label: {
+                    Text(store.isOpeningBrowser ? "Opening…" : "Open VaporBrowser")
+                        .font(VaporFont.regular(11))
+                        .foregroundStyle(VaporTheme.ink)
+                        .padding(.horizontal, 2)
+                        .padding(.vertical, 6)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(store.isOpeningBrowser)
+                .keyboardShortcut("b", modifiers: [.command, .shift])
+                .help("Open VaporBrowser (⌘⇧B)")
+                .accessibilityLabel("Open VaporBrowser")
+                .accessibilityIdentifier("vapor.browser.open")
 
                 if canDispatch {
-                    HStack(spacing: 5) {
-                        Text("Dispatch")
-                            .font(VaporFont.regular(10.5))
-                            .foregroundStyle(VaporTheme.inkSubtle)
-                        VaporKeycapGroup(tokens: [.command, .returnKey])
-                    }
-                    .padding(.trailing, 4)
+                    // The keys alone: the footer also holds the browser action, and the lit
+                    // send button above says what they do.
+                    VaporKeycapGroup(tokens: [.command, .returnKey])
+                        .fixedSize()
+                        .padding(.trailing, 4)
+                        .help("Dispatch (⌘↩)")
+                        .accessibilityLabel("Dispatch with Command Return")
                 }
 
                 HStack(spacing: 5) {
@@ -375,7 +405,7 @@ struct PoolView: View {
                     }
                 }
             }
-            .padding(.horizontal, 7.5)
+            .padding(.horizontal, 5.5)
             .padding(.vertical, 3.5)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -396,7 +426,7 @@ struct PoolView: View {
     /// Attachments are sent as paths on this Mac. An agent started by a daemon on another
     /// machine cannot open them.
     private var attachmentsReachTheAgent: Bool {
-        store.endpoint.isLocalLoopback
+        store.connectionMode.isLocalLoopback
     }
 
     private static let remoteAttachmentNotice =
@@ -483,12 +513,15 @@ struct PoolView: View {
     // MARK: - Unified Home View (Work Summary -> Accounts & Usage -> Task Details -> Browser)
 
     private var homeContent: some View {
-        let accounts = store.state.accounts
+        let accounts = store.state.filteredAccounts
         let readyCount = accounts.filter { $0.readiness.isReady }.count
-        let groups = TaskPresentation.groups(store.state.tasks)
+        let groups = TaskPresentation.groups(store.state.filteredTasks)
 
         return VaporSmoothScrollView(scrollToTopTrigger: homeScrollReset, controller: homeScrollController) {
             VStack(alignment: .leading, spacing: 0) {
+                if store.state.hosts.count > 1 {
+                    hostFilterBar
+                }
                 // Sessions come first: what needs the person, then what is running.
                 TasksView(
                     store: store,
@@ -545,7 +578,7 @@ struct PoolView: View {
                         .padding(.horizontal, VaporTheme.horizontalMargin)
                 } else {
                     VStack(spacing: 0) {
-                        ForEach(accounts) { account in
+                        ForEach(accounts, id: \.hostIdentity) { account in
                             accountRow(account)
                         }
                         InlineAddAccountSection(store: store, isExpanded: $store.isInlineAddExpanded)
@@ -569,11 +602,45 @@ struct PoolView: View {
             .padding(.top, 2)
             .padding(.bottom, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     // MARK: - Compact Swiss-Grid Account Row
+
+    private var hostFilterBar: some View {
+        let selected = store.state.hosts.first { $0.hostId == store.state.selectedHostId }
+        return HStack {
+            VaporMenuTrigger(id: "hosts", coordinator: overlayCoordinator, minWidth: 180, maxWidth: 280,
+                             alignment: .leading, accessibilityId: "vapor.hosts.select", items: {
+                [VaporMenuItem(id: "hosts.all", title: "All Macs", isSelected: store.state.selectedHostId == nil,
+                              action: { store.selectHost(nil) })] + store.state.hosts.map { host in
+                    VaporMenuItem(id: "hosts.\(host.hostId)", title: host.name,
+                                  dotColor: host.online ? VaporTheme.ok : VaporTheme.inkSubtle,
+                                  isSelected: store.state.selectedHostId == host.hostId,
+                                  action: { store.selectHost(host.hostId) })
+                }
+            }) { _, _ in
+                HStack(spacing: 6) {
+                    Image(systemName: "desktopcomputer")
+                    Text(selected?.name ?? "All Macs")
+                        .lineLimit(1)
+                    VaporGlyphIcon(glyph: .chevronDown, size: 10)
+                        .foregroundStyle(VaporTheme.inkMuted)
+                }
+                .font(VaporFont.regular(11.5))
+                .foregroundStyle(VaporTheme.ink)
+                .padding(.vertical, 7)
+                .contentShape(Rectangle())
+            }
+            Spacer(minLength: 8)
+            Text("\(store.state.hosts.filter(\.online).count) online")
+                .font(VaporFont.regular(11.5))
+                .foregroundStyle(VaporTheme.inkMuted)
+        }
+        .padding(.horizontal, VaporTheme.horizontalMargin)
+    }
 
     private func accountRow(_ account: AccountRecord) -> some View {
         let hasUsage = account.usage?.fiveHour != nil || account.usage?.weekly != nil
@@ -612,7 +679,7 @@ struct PoolView: View {
 
                 if account.usage?.earnedResetAvailable == true {
                     Button("Claim Reset") {
-                        Task { await store.claimReset(accountId: account.id) }
+                        Task { await store.claimReset(accountId: account.id, hostId: account.hostId ?? account.pinnedHost) }
                     }
                     .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
                     .disabled(store.isBusy)
@@ -628,7 +695,7 @@ struct PoolView: View {
                     .fixedSize()
                 } else {
                     Button(store.isSyncingUsage ? "Syncing…" : "Sync usage") {
-                        Task { await store.syncUsage(userInitiated: true) }
+                        Task { await store.syncUsage(userInitiated: true, hostId: account.hostId ?? account.pinnedHost) }
                     }
                     .buttonStyle(.plain)
                     .font(VaporFont.regular(10.5))
@@ -637,21 +704,22 @@ struct PoolView: View {
                 }
 
                 VaporMenuTrigger(
-                    id: "account.\(account.id)",
+                    id: "account.\(account.hostIdentity)",
                     coordinator: overlayCoordinator,
                     minWidth: 184,
                     maxWidth: 280,
                     alignment: .trailing,
-                    accessibilityId: "vapor.account.menu.\(account.id)",
+                    accessibilityId: "vapor.account.menu.\(account.hostIdentity)",
                     items: {
                         var menuItems: [VaporMenuItem] = []
-                        if account.provider == .claude && store.localClaudeResetPath != nil {
+                        if account.provider == .claude && store.localClaudeResetPath != nil,
+                           store.canManageLocalAccount(hostId: account.hostId ?? account.pinnedHost) {
                             menuItems.append(
                                 VaporMenuItem(
                                     id: "signin-reset.\(account.id)",
                                     title: "Connect Reset Browser",
                                     glyph: .key,
-                                    action: { store.launchClaudeResetLogin(accountId: account.id) }
+                                    action: { store.launchClaudeResetLogin(accountId: account.id, hostId: account.hostId ?? account.pinnedHost) }
                                 )
                             )
                         }
@@ -660,13 +728,13 @@ struct PoolView: View {
                                 id: "unhold.\(account.id)",
                                 title: "Resume Routing",
                                 glyph: .play,
-                                action: { Task { await store.unholdAccount(id: account.id) } }
+                                action: { Task { await store.unholdAccount(id: account.id, hostId: account.hostId ?? account.pinnedHost) } }
                             )
                             : VaporMenuItem(
                                 id: "hold.\(account.id)",
                                 title: "Pause Routing",
                                 glyph: .pause,
-                                action: { Task { await store.holdAccount(id: account.id) } }
+                                action: { Task { await store.holdAccount(id: account.id, hostId: account.hostId ?? account.pinnedHost) } }
                             )
                         let removeItem = VaporMenuItem(
                             id: "remove.\(account.id)",
@@ -677,8 +745,8 @@ struct PoolView: View {
                             isDividerBefore: true,
                             action: {
                                 Task {
-                                    if let active = await store.removeAccount(id: account.id, force: false) {
-                                        pendingForceRemove = (account.id, active)
+                                    if let active = await store.removeAccount(id: account.id, force: false, hostId: account.hostId) {
+                                        pendingForceRemove = (account.hostIdentity, active)
                                     }
                                 }
                             }
@@ -700,7 +768,7 @@ struct PoolView: View {
                 .fixedSize()
             }
 
-            if let pending = pendingForceRemove, pending.id == account.id {
+            if let pending = pendingForceRemove, pending.id == account.hostIdentity {
                 HStack(spacing: 8) {
                     Text("\(pending.activeSessions) active lease\(pending.activeSessions == 1 ? "" : "s"). Force remove?")
                         .font(VaporFont.regular(11))
@@ -712,7 +780,7 @@ struct PoolView: View {
                     .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
                     Button("Force Remove") {
                         pendingForceRemove = nil
-                        Task { _ = await store.removeAccount(id: account.id, force: true) }
+                        Task { _ = await store.removeAccount(id: account.id, force: true, hostId: account.hostId) }
                     }
                     .buttonStyle(VaporActionButtonStyle(variant: .destructive, compact: true))
                 }
@@ -860,7 +928,9 @@ struct PoolView: View {
                 if !tabs.isEmpty {
                     VStack(spacing: 2) {
                         ForEach(tabs.prefix(5)) { tab in
-                            BrowserTabRowView(tab: tab, isBusy: store.isBusy) {
+                            BrowserTabRowView(tab: tab, isBusy: store.isBusy, onShow: {
+                                Task { await store.openVaporBrowser(tabId: tab.tabId) }
+                            }) {
                                 Task { await store.closeBrowserTab(tabId: tab.tabId) }
                             }
                         }
@@ -885,10 +955,34 @@ struct PoolView: View {
 
     private var disconnectedView: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VaporSectionHeader("vapord offline", dotColor: VaporTheme.err)
+            VaporSectionHeader(store.connectionMode.isCloudRelay ? "Cloud Relay" : "vapord offline", dotColor: VaporTheme.err)
 
             VStack(alignment: .leading, spacing: 10) {
-                if store.endpoint.isLocalLoopback {
+                if store.connectionMode.isCloudRelay {
+                    Text(store.state.subscriptionRequired
+                         ? "Upgrade to Vapor Pro, then check your subscription to reconnect your Macs."
+                         : "Reconnect to vapor.town to see your Macs, tasks and accounts.")
+                        .font(VaporFont.regular(12.5))
+                        .foregroundStyle(VaporTheme.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        if store.isSignedInToCloud {
+                            Button(store.state.subscriptionRequired ? "Check Subscription" : "Retry Cloud Relay") {
+                                Task { await store.retryCloudConnection() }
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .inverted))
+                            .disabled(store.isBusy)
+                            .accessibilityIdentifier("vapor.cloud.retry")
+                        }
+                        Button(store.isSignedInToCloud ? "Sign In Again" : "Sign In") {
+                            store.page = .settings
+                            Task { await store.startCloudSignIn() }
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .secondary))
+                        .disabled(store.isSigningInToCloud)
+                        .accessibilityIdentifier("vapor.cloud.recoverySignIn")
+                    }
+                } else if store.connectionMode.isLocalLoopback {
                     if store.localDaemonPath != nil {
                         Text("Local vapord is installed but not responding at \(store.endpoint.rawString).")
                             .font(VaporFont.regular(12.5))
@@ -940,7 +1034,7 @@ struct PoolView: View {
                         }
                     }
                 } else {
-                    Text("Remote daemon: \(store.endpoint.rawString)")
+                    Text("Remote daemon: \(store.connectionMode.displayURLString)")
                         .font(VaporFont.regular(12))
                         .foregroundStyle(VaporTheme.inkMuted)
                     HStack(spacing: 8) {
@@ -971,17 +1065,21 @@ struct PoolView: View {
     private var emptyPoolView: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !store.isInlineAddExpanded {
-                Text("Sync existing CLI logins on this Mac or add a new isolated account.")
+                Text(store.connectionMode.isLocalLoopback
+                     ? "Sync existing CLI logins on this Mac or add a new isolated account."
+                     : "Add accounts on the Mac that owns them. Copy a setup command to run there.")
                     .font(VaporFont.regular(12))
                     .foregroundStyle(VaporTheme.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 8) {
-                    Button("Sync Local Logins") {
-                        Task { await store.importLocalAccounts() }
+                    if store.connectionMode.isLocalLoopback {
+                        Button("Sync Local Logins") {
+                            Task { await store.importLocalAccounts() }
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
+                        .disabled(store.isBusy)
                     }
-                    .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
-                    .disabled(store.isBusy)
 
                     Button("Add Account") {
                         store.isInlineAddExpanded = true
@@ -1079,19 +1177,20 @@ struct PoolView: View {
     }
 
     private var connectionSubtitle: String {
+        let service = store.connectionMode.isCloudRelay ? "Cloud Relay" : "vapord"
         switch store.state.connection {
         case .connected:
             let readyCount = store.state.accounts.filter { $0.readiness.isReady }.count
             if store.state.accounts.isEmpty {
-                return "vapord online"
+                return "\(service) online"
             }
-            return "\(readyCount) ready · vapord online"
+            return "\(readyCount) ready · \(service) online"
         case .connecting:
             return "connecting..."
         case .reconnecting(let attempt, _):
             return "reconnecting (#\(attempt))..."
         case .disconnected:
-            return "vapord offline"
+            return "\(service) offline"
         }
     }
 }
@@ -1099,6 +1198,7 @@ struct PoolView: View {
 private struct BrowserTabRowView: View {
     let tab: BrowserTab
     let isBusy: Bool
+    let onShow: () -> Void
     let onClose: () -> Void
     @State private var isHovered = false
 
@@ -1108,17 +1208,25 @@ private struct BrowserTabRowView: View {
             : tab.title
 
         HStack(spacing: 8) {
-            Text(label)
-                .font(VaporFont.regular(12))
-                .foregroundStyle(VaporTheme.ink.opacity(0.92))
-                .lineLimit(1)
-                .truncationMode(.tail)
-
-            Spacer(minLength: 4)
-
-            if !tab.profile.isEmpty {
-                VaporMonoChip(text: tab.profile)
+            Button(action: onShow) {
+                HStack(spacing: 8) {
+                    Text(label)
+                        .font(VaporFont.regular(12))
+                        .foregroundStyle(VaporTheme.ink.opacity(0.92))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    if !tab.profile.isEmpty {
+                        VaporMonoChip(text: tab.profile)
+                    }
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help("Show \(label) in VaporBrowser")
+            .disabled(isBusy)
+            .accessibilityLabel("Open browser tab: \(label)")
+            .accessibilityIdentifier("vapor.browser.showTab.\(tab.tabId)")
 
             Button(action: onClose) {
                 VaporGlyphIcon(glyph: .close, size: 12)
@@ -1177,8 +1285,8 @@ enum ProjectPickerMenu {
             )
         }
         let choices = ProjectCatalog.choices(
-            projects: store.state.projects,
-            recentProjectNames: ProjectCatalog.recentProjectNames(tasks: store.state.tasks),
+            projects: store.state.filteredProjects,
+            recentProjectNames: ProjectCatalog.recentProjectNames(tasks: store.state.filteredTasks),
             selected: store.selectedProject,
             query: trimmed,
             homeDirectory: NSHomeDirectory()

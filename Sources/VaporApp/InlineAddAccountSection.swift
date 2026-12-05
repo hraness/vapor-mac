@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import VaporMacCore
+import VaporUI
 
 /// Delightfully simple inline account onboarding right at the bottom of the Accounts list.
 /// Step 1: Pick Claude or Codex (+ optional nickname) and click Sign In.
@@ -60,25 +61,27 @@ struct InlineAddAccountSection: View {
 
             Spacer(minLength: 8)
 
-            Button {
-                Task { await store.importLocalAccounts() }
-            } label: {
-                Text("Sync local")
-                    .font(VaporFont.regular(11))
-                    .foregroundStyle(isSyncHovered ? VaporTheme.ink : VaporTheme.inkSubtle)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(isSyncHovered ? VaporTheme.rowHover : Color.clear)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            if store.connectionMode.isLocalLoopback {
+                Button {
+                    Task { await store.importLocalAccounts() }
+                } label: {
+                    Text("Sync local")
+                        .font(VaporFont.regular(11))
+                        .foregroundStyle(isSyncHovered ? VaporTheme.ink : VaporTheme.inkSubtle)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(isSyncHovered ? VaporTheme.rowHover : Color.clear)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(store.isBusy)
+                .onHover { isSyncHovered = $0 }
+                .help("Import existing Claude, Codex, or Antigravity logins from this Mac")
+                .accessibilityIdentifier("vapor.accounts.syncLocal")
             }
-            .buttonStyle(.plain)
-            .disabled(store.isBusy)
-            .onHover { isSyncHovered = $0 }
-            .help("Import existing Claude, Codex, or Antigravity logins from this Mac")
-            .accessibilityIdentifier("vapor.accounts.syncLocal")
         }
         .padding(.top, 4)
     }
@@ -87,7 +90,7 @@ struct InlineAddAccountSection: View {
 
     private var expandedCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let plan = activePlan {
+            if let plan = activePlan, store.connectionMode.isLocalLoopback {
                 waitingStepView(plan: plan)
             } else {
                 configureStepView
@@ -138,7 +141,7 @@ struct InlineAddAccountSection: View {
                 .help("Cancel")
             }
 
-            if store.endpoint.isLocalLoopback {
+            if store.connectionMode.isLocalLoopback {
                 HStack(spacing: 7) {
                     TextField("Nickname (optional, e.g. work)", text: $labelDraft)
                         .textFieldStyle(.plain)
@@ -230,6 +233,7 @@ struct InlineAddAccountSection: View {
                 .disabled(store.isBusy)
 
                 Button("Reopen Terminal") {
+                    guard store.connectionMode.isLocalLoopback else { return }
                     do {
                         localError = nil
                         try TerminalLauncher.launch(plan: plan)
@@ -280,6 +284,7 @@ struct InlineAddAccountSection: View {
     }
 
     private func startTerminalSignIn() {
+        guard store.connectionMode.isLocalLoopback else { return }
         localError = nil
         let trimmed = labelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
@@ -296,7 +301,7 @@ struct InlineAddAccountSection: View {
         let fm = FileManager.default
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(800))
-            if Task.isCancelled { return }
+            if Task.isCancelled || !store.connectionMode.isLocalLoopback { return }
             if fm.fileExists(atPath: plan.completionMarkerPath) {
                 try? fm.removeItem(atPath: plan.completionMarkerPath)
                 await finalizePlan(plan, requireMarker: true)
@@ -306,6 +311,10 @@ struct InlineAddAccountSection: View {
     }
 
     private func finalizePlan(_ plan: ProfileLoginPlan, requireMarker: Bool) async {
+        guard store.connectionMode.isLocalLoopback else {
+            localError = "Complete account setup on the Mac that owns it."
+            return
+        }
         let fm = FileManager.default
         if !requireMarker {
             var isDir: ObjCBool = false

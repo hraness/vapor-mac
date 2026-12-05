@@ -1,0 +1,365 @@
+{
+  "deviceStartRequest": {
+    "deviceName": "Fixture iPhone",
+    "kind": "ios"
+  },
+  "deviceStart": {
+    "ok": true,
+    "deviceCode": "abababababababababababababababababababababababababababababababab",
+    "userCode": "MMMM-MMMM",
+    "verificationUrl": "https://vapor.town/device?code=MMMM-MMMM",
+    "expiresAtMs": 1765000720000,
+    "intervalSecs": 3
+  },
+  "deviceApprove": {
+    "ok": true,
+    "device": {
+      "name": "Fixture iPhone",
+      "kind": "ios",
+      "hostId": null
+    }
+  },
+  "devicePoll": {
+    "ok": true,
+    "status": "approved",
+    "token": "vpt_abababababababababababababababababababababababababababababababab",
+    "device": {
+      "id": "dev_fixture",
+      "name": "Fixture iPhone",
+      "kind": "ios",
+      "hostId": null
+    },
+    "user": {
+      "id": "acct_fixture",
+      "email": "fixture@example.test"
+    },
+    "subscription": {
+      "active": true,
+      "plan": "pro",
+      "status": "active"
+    }
+  },
+  "pushRequest": {
+    "apnsToken": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "environment": "sandbox"
+  },
+  "pushResponse": {
+    "ok": true,
+    "deviceId": "dev_fixture",
+    "environment": "sandbox"
+  },
+  "deviceCurrent": {
+    "ok": true,
+    "device": {
+      "id": "dev_fixture",
+      "name": "Fixture iPhone",
+      "kind": "ios",
+      "hostId": null,
+      "hasPushToken": true,
+      "apnsEnvironment": "sandbox",
+      "lastSeenAtMs": 1765000120000,
+      "createdAtMs": 1765000120000
+    },
+    "user": {
+      "id": "acct_fixture",
+      "email": "fixture@example.test"
+    }
+  },
+  "billingStatus": {
+    "plan": "pro",
+    "status": "active",
+    "active": true,
+    "currentPeriodEndMs": null,
+    "cancelAtPeriodEnd": false,
+    "priceMonthlyUsd": 10,
+    "configured": true
+  },
+  "relayHealth": {
+    "status": "ok",
+    "version": "1",
+    "ok": true,
+    "relay": true,
+    "connected_hosts": 1,
+    "connected_clients": 0,
+    "generated_at_secs": 1765000120
+  },
+  "hosts": [
+    {
+      "host_id": "mac-studio",
+      "name": "Mac Studio",
+      "version": "0.1.0",
+      "last_seen_secs": 1765000120,
+      "connected_at_secs": 1765000120,
+      "online": true,
+      "account_count": 4,
+      "active_tasks": 1,
+      "project_count": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task-01",
+      "prompt": "@vapor fix ci lint failure in http router",
+      "title": "fix-ci-lint",
+      "provider": "claude",
+      "cwd": "/Users/dev/src/vapor",
+      "project": "vapor",
+      "rex_session": "vapor",
+      "rex_window": "ci",
+      "rex_block": "blk-42",
+      "account_id": "claude:work",
+      "session_id": "sess-01",
+      "pid": 4242,
+      "state": "working",
+      "headline": "Running on claude:work",
+      "created_at_secs": 1765000000,
+      "updated_at_secs": 1765000120,
+      "host_id": "mac-studio",
+      "host_name": "Mac Studio"
+    }
+  ],
+  "projects": [
+    {
+      "name": "vapor",
+      "path": "/Users/dev/src/vapor",
+      "active_rex_session": true,
+      "host_id": "mac-studio",
+      "host_name": "Mac Studio"
+    }
+  ],
+  "snapshot": {
+    "accounts": [
+      {
+        "id": "claude:work",
+        "label": "work@example.com",
+        "provider": "claude",
+        "pinned_host": null,
+        "readiness": "ready",
+        "usage": {
+          "observed_at_secs": 1765000100,
+          "five_hour": {
+            "used": 3250,
+            "resets_at_secs": 1765014400,
+            "window_secs": 18000
+          },
+          "weekly": {
+            "used": 5400,
+            "resets_at_secs": 1765500000,
+            "window_secs": 604800
+          },
+          "groups": [
+            {
+              "name": "claude-opus",
+              "models": [
+                "claude-opus-4-6",
+                "claude-sonnet-4-6"
+              ],
+              "five_hour": {
+                "used": 2500,
+                "resets_at_secs": 1765014400,
+                "window_secs": 18000
+              },
+              "weekly": {
+                "used": 4000,
+                "resets_at_secs": 1765500000,
+                "window_secs": 604800
+              }
+            }
+          ],
+          "earned_reset_available": true
+        },
+        "active_sessions": 1,
+        "active_frontier_sessions": 1,
+        "supports_images": true,
+        "host_id": "mac-studio"
+      },
+      {
+        "id": "codex:team",
+        "label": "team@example.com",
+        "provider": "codex",
+        "pinned_host": null,
+        "readiness": {
+          "limited": {
+            "resets_at_secs": 1765010000,
+            "reason": "5h rate limit reached"
+          }
+        },
+        "usage": {
+          "observed_at_secs": 1765000050,
+          "five_hour": {
+            "used": 10000,
+            "resets_at_secs": 1765010000,
+            "window_secs": 18000
+          },
+          "weekly": null,
+          "groups": [],
+          "earned_reset_available": false
+        },
+        "active_sessions": 0,
+        "active_frontier_sessions": 0,
+        "supports_images": true,
+        "host_id": "mac-studio"
+      },
+      {
+        "id": "claude:personal",
+        "label": "personal@example.com",
+        "provider": "claude",
+        "pinned_host": null,
+        "readiness": {
+          "held": {
+            "reason": "held by operator"
+          }
+        },
+        "usage": null,
+        "active_sessions": 0,
+        "active_frontier_sessions": 0,
+        "supports_images": true,
+        "host_id": "mac-studio"
+      },
+      {
+        "id": "antigravity:local",
+        "label": "Antigravity (local)",
+        "provider": "antigravity",
+        "pinned_host": "macbook-pro",
+        "readiness": "signed_out",
+        "usage": null,
+        "active_sessions": 0,
+        "active_frontier_sessions": 0,
+        "supports_images": false,
+        "host_id": "mac-studio"
+      }
+    ],
+    "leases": [
+      {
+        "token": 7,
+        "session_id": "sess-01",
+        "host_id": "mac-studio",
+        "account_id": "claude:work",
+        "provider": "claude",
+        "tier": "frontier",
+        "acquired_at_secs": 1765000000,
+        "expires_at_secs": 1765000300
+      }
+    ],
+    "generated_at_secs": 1765000120,
+    "metadata": {}
+  },
+  "snapshotEvent": {
+    "type": "snapshot",
+    "accounts": [
+      {
+        "id": "claude:work",
+        "label": "work@example.com",
+        "provider": "claude",
+        "pinned_host": null,
+        "readiness": "ready",
+        "usage": {
+          "observed_at_secs": 1765000100,
+          "five_hour": {
+            "used": 3250,
+            "resets_at_secs": 1765014400,
+            "window_secs": 18000
+          },
+          "weekly": {
+            "used": 5400,
+            "resets_at_secs": 1765500000,
+            "window_secs": 604800
+          },
+          "groups": [
+            {
+              "name": "claude-opus",
+              "models": [
+                "claude-opus-4-6",
+                "claude-sonnet-4-6"
+              ],
+              "five_hour": {
+                "used": 2500,
+                "resets_at_secs": 1765014400,
+                "window_secs": 18000
+              },
+              "weekly": {
+                "used": 4000,
+                "resets_at_secs": 1765500000,
+                "window_secs": 604800
+              }
+            }
+          ],
+          "earned_reset_available": true
+        },
+        "active_sessions": 1,
+        "active_frontier_sessions": 1,
+        "supports_images": true,
+        "host_id": "mac-studio"
+      },
+      {
+        "id": "codex:team",
+        "label": "team@example.com",
+        "provider": "codex",
+        "pinned_host": null,
+        "readiness": {
+          "limited": {
+            "resets_at_secs": 1765010000,
+            "reason": "5h rate limit reached"
+          }
+        },
+        "usage": {
+          "observed_at_secs": 1765000050,
+          "five_hour": {
+            "used": 10000,
+            "resets_at_secs": 1765010000,
+            "window_secs": 18000
+          },
+          "weekly": null,
+          "groups": [],
+          "earned_reset_available": false
+        },
+        "active_sessions": 0,
+        "active_frontier_sessions": 0,
+        "supports_images": true,
+        "host_id": "mac-studio"
+      },
+      {
+        "id": "claude:personal",
+        "label": "personal@example.com",
+        "provider": "claude",
+        "pinned_host": null,
+        "readiness": {
+          "held": {
+            "reason": "held by operator"
+          }
+        },
+        "usage": null,
+        "active_sessions": 0,
+        "active_frontier_sessions": 0,
+        "supports_images": true,
+        "host_id": "mac-studio"
+      },
+      {
+        "id": "antigravity:local",
+        "label": "Antigravity (local)",
+        "provider": "antigravity",
+        "pinned_host": "macbook-pro",
+        "readiness": "signed_out",
+        "usage": null,
+        "active_sessions": 0,
+        "active_frontier_sessions": 0,
+        "supports_images": false,
+        "host_id": "mac-studio"
+      }
+    ],
+    "leases": [
+      {
+        "token": 7,
+        "session_id": "sess-01",
+        "host_id": "mac-studio",
+        "account_id": "claude:work",
+        "provider": "claude",
+        "tier": "frontier",
+        "acquired_at_secs": 1765000000,
+        "expires_at_secs": 1765000300
+      }
+    ],
+    "generated_at_secs": 1765000120,
+    "metadata": {}
+  }
+}

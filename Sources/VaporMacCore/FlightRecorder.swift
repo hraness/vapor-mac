@@ -154,14 +154,28 @@ public final class FlightRecorder: @unchecked Sendable {
         self.maxFileBytes = max(1, maxFileBytes)
     }
 
-    public static func defaultLogFileURL(homeDirectory: String) -> URL {
-        URL(fileURLWithPath: homeDirectory)
+    public static func defaultLogFileURL(homeDirectory: String? = nil) -> URL {
+        #if os(iOS)
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return base.appendingPathComponent("vapor-ios.jsonl")
+        #else
+        let home = homeDirectory ?? NSHomeDirectory()
+        return URL(fileURLWithPath: home)
             .appendingPathComponent("Library/Logs/vapor-mac.jsonl")
+        #endif
     }
 
-    public static func defaultStateFileURL(homeDirectory: String) -> URL {
-        URL(fileURLWithPath: homeDirectory)
+    public static func defaultStateFileURL(homeDirectory: String? = nil) -> URL {
+        #if os(iOS)
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return base.appendingPathComponent("vapor-ios-state.json")
+        #else
+        let home = homeDirectory ?? NSHomeDirectory()
+        return URL(fileURLWithPath: home)
             .appendingPathComponent("Library/Logs/vapor-mac-state.json")
+        #endif
     }
 
     @discardableResult

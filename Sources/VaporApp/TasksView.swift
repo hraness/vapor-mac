@@ -1,5 +1,6 @@
 import SwiftUI
 import VaporMacCore
+import VaporUI
 
 /// Sessions grouped by what they need: the ones waiting on the person first, then running,
 /// then ready for the next instruction; finished work is listed separately as "Recent".
@@ -10,8 +11,17 @@ struct TasksView: View {
 
     @State private var showsAllRecent = false
 
+    private var visibleTasks: [TaskRecord] {
+        store.state.filteredTasks
+    }
+
+    /// Rows name their Mac only when there is more than one to tell apart.
+    private var showHostBadges: Bool {
+        store.state.hosts.count > 1 && store.state.selectedHostId == nil
+    }
+
     var body: some View {
-        let groups = TaskPresentation.groups(store.state.tasks)
+        let groups = TaskPresentation.groups(store.state.filteredTasks)
         let visible = sections.filter { !groups.tasks(in: $0).isEmpty }
 
         if !visible.isEmpty {
@@ -48,7 +58,7 @@ struct TasksView: View {
 
         VStack(spacing: 1) {
             ForEach(shown) { task in
-                TaskRowView(task: task, store: store, overlayCoordinator: overlayCoordinator)
+                TaskRowView(task: task, store: store, showHostBadge: showHostBadges, overlayCoordinator: overlayCoordinator)
             }
         }
         .padding(.horizontal, 6)
@@ -62,6 +72,7 @@ struct TasksView: View {
 private struct TaskRowView: View {
     let task: TaskRecord
     let store: PoolStore
+    let showHostBadge: Bool
     let overlayCoordinator: VaporOverlayCoordinator
     @State private var isHovering = false
 
@@ -78,7 +89,12 @@ private struct TaskRowView: View {
             leases: store.state.leases,
             accounts: store.state.accounts
         )
-        let meta = TaskPresentation.metaLine(task: task, modelLabel: model.shortLabel)
+        // With more than one Mac in view, the line opens with the Mac the session runs on.
+        let hostName = showHostBadge ? store.state.hostName(for: task.hostId) : nil
+        let meta = [hostName, TaskPresentation.metaLine(task: task, modelLabel: model.shortLabel)]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
         let since = (task.needsYou ? task.attention?.sinceSecs : nil) ?? task.updatedAtSecs
 
         ZStack(alignment: .trailing) {
