@@ -299,9 +299,11 @@ final class NeedsYouAndProjectsTests: XCTestCase {
         let choices = ProjectCatalog.choices(projects: projects, homeDirectory: "/Users/dev")
         // Open Rex sessions first (a worktree in use counts), then repositories by name.
         XCTAssertEqual(choices.map(\.name), ["vapor", "vapor-live", "acme-api", "zeta-site"])
-        XCTAssertEqual(choices[0].detail, "~/src/vapor · 1 worktree")
+        XCTAssertEqual(choices[0].detail, "~/src/vapor")
+        XCTAssertEqual(choices[0].worktreeCount, 1)
         XCTAssertEqual(choices[1].detail, "worktree of vapor")
-        XCTAssertEqual(choices[2].detail, "~/src/acme-api · 2 worktrees")
+        XCTAssertEqual(choices[2].detail, "~/src/acme-api")
+        XCTAssertEqual(choices[2].worktreeCount, 2)
         XCTAssertEqual(choices[3].detail, "~/src/zeta-site")
 
         // Recently used projects come before the rest; a recent or selected worktree is kept.

@@ -16,13 +16,10 @@ public struct ProjectChoice: Identifiable, Equatable, Hashable, Sendable {
     public var id: String { name }
     public var isWorktree: Bool { worktreeOf != nil }
 
-    /// The muted second line: location, then what kind of entry this is.
+    /// Muted context beside the name: where a repository lives, or what a worktree belongs to.
     public var detail: String {
         if let worktreeOf {
             return "worktree of \(worktreeOf)"
-        }
-        if worktreeCount > 0 {
-            return "\(location) · \(worktreeCount) worktree\(worktreeCount == 1 ? "" : "s")"
         }
         return location
     }

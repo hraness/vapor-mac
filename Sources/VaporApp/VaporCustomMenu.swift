@@ -9,6 +9,8 @@ struct VaporMenuItem: Identifiable {
     let id: String
     let title: String
     var subtitle: String? = nil
+    /// Muted context shown at the trailing edge (a path, a count); it gives way to the title.
+    var detail: String? = nil
     var providerIcon: ProviderKind? = nil
     var dotColor: Color? = nil
     var glyph: VaporGlyph? = nil
@@ -26,6 +28,15 @@ struct VaporMenuPresentation {
     let maxWidth: CGFloat
     let alignment: HorizontalAlignment
     let items: [VaporMenuItem]
+    /// When set, the menu opens with a search field and asks for its rows again on every
+    /// keystroke. `items` then holds the rows for an empty query.
+    var search: VaporMenuSearch? = nil
+}
+
+struct VaporMenuSearch {
+    let placeholder: String
+    let emptyText: String
+    let items: @MainActor (String) -> [VaporMenuItem]
 }
 
 /// Root-level coordinator for custom floating selectors and action menus.
@@ -36,6 +47,16 @@ struct VaporMenuPresentation {
 final class VaporOverlayCoordinator {
     var activeMenu: VaporMenuPresentation?
     var highlightedIndex: Int?
+    /// Text typed into a searchable menu's field.
+    var query: String = "" {
+        didSet {
+            guard query != oldValue, let menu = activeMenu, let search = menu.search else { return }
+            visibleItems = search.items(query)
+            highlightedIndex = visibleItems.isEmpty ? nil : 0
+        }
+    }
+    /// The rows currently shown: all of them, or the matches for `query`.
+    private(set) var visibleItems: [VaporMenuItem] = []
 
     var isMenuOpen: Bool { activeMenu != nil }
 
@@ -49,7 +70,8 @@ final class VaporOverlayCoordinator {
         minWidth: CGFloat = 156,
         maxWidth: CGFloat = 280,
         alignment: HorizontalAlignment = .leading,
-        items: [VaporMenuItem]
+        items: [VaporMenuItem],
+        search: VaporMenuSearch? = nil
     ) {
         if activeMenu?.id == id {
             dismiss()
@@ -61,7 +83,8 @@ final class VaporOverlayCoordinator {
             minWidth: minWidth,
             maxWidth: maxWidth,
             alignment: alignment,
-            items: items
+            items: items,
+            search: search
         )
     }
 
@@ -71,31 +94,37 @@ final class VaporOverlayCoordinator {
         minWidth: CGFloat = 156,
         maxWidth: CGFloat = 280,
         alignment: HorizontalAlignment = .leading,
-        items: [VaporMenuItem]
+        items: [VaporMenuItem],
+        search: VaporMenuSearch? = nil
     ) {
-        guard !items.isEmpty else {
+        guard !items.isEmpty || search != nil else {
             dismiss()
             return
         }
+        query = ""
+        visibleItems = items
         activeMenu = VaporMenuPresentation(
             id: id,
             anchorRect: anchorRect,
             minWidth: minWidth,
             maxWidth: maxWidth,
             alignment: alignment,
-            items: items
+            items: items,
+            search: search
         )
-        highlightedIndex = items.firstIndex(where: \.isSelected) ?? 0
+        highlightedIndex = items.firstIndex(where: \.isSelected) ?? (items.isEmpty ? nil : 0)
     }
 
     func dismiss() {
         activeMenu = nil
         highlightedIndex = nil
+        visibleItems = []
+        query = ""
     }
 
     func moveHighlight(delta: Int) {
-        guard let menu = activeMenu, !menu.items.isEmpty else { return }
-        let count = menu.items.count
+        guard activeMenu != nil, !visibleItems.isEmpty else { return }
+        let count = visibleItems.count
         let current = highlightedIndex ?? (delta > 0 ? -1 : 0)
         let next = (current + delta + count) % count
         highlightedIndex = next
@@ -103,12 +132,14 @@ final class VaporOverlayCoordinator {
 
     @discardableResult
     func commitHighlighted() -> Bool {
-        guard let menu = activeMenu,
+        guard activeMenu != nil,
               let idx = highlightedIndex,
-              menu.items.indices.contains(idx) else {
-            return false
+              visibleItems.indices.contains(idx) else {
+            // A searchable menu with no match keeps Return to itself rather than letting
+            // it fall through to whatever is underneath.
+            return activeMenu?.search != nil
         }
-        let item = menu.items[idx]
+        let item = visibleItems[idx]
         dismiss()
         item.action()
         return true
@@ -158,6 +189,7 @@ struct VaporMenuTrigger<Label: View>: View {
     var maxWidth: CGFloat = 280
     var alignment: HorizontalAlignment = .leading
     var accessibilityId: String? = nil
+    var search: VaporMenuSearch? = nil
     let items: () -> [VaporMenuItem]
     @ViewBuilder let label: (_ isOpen: Bool, _ isHovered: Bool) -> Label
 
@@ -176,7 +208,8 @@ struct VaporMenuTrigger<Label: View>: View {
                 minWidth: minWidth,
                 maxWidth: maxWidth,
                 alignment: alignment,
-                items: items()
+                items: items(),
+                search: search
             )
         } label: {
             label(isOpen, isHovered)
@@ -319,6 +352,9 @@ struct VaporMenuOverlayHost: View {
     private static let dividerHeight: CGFloat = 9
     private static let verticalPadding: CGFloat = 4
     private static let maxMenuHeight: CGFloat = 236
+    private static let maxSearchMenuHeight: CGFloat = 320
+    fileprivate static let searchHeight: CGFloat = 33
+    fileprivate static let emptyRowHeight: CGFloat = 30
     private static let edgeInset: CGFloat = 8
     private static let anchorGap: CGFloat = 4
 
@@ -367,26 +403,35 @@ struct VaporMenuOverlayHost: View {
     private func computeLayout(for menu: VaporMenuPresentation, in containerSize: CGSize) -> MenuLayout {
         let measureFont = NSFont(name: VaporFonts.regularPostScriptName, size: 12)
             ?? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-        let widestRowPx = menu.items.map { item -> CGFloat in
+        let items = coordinator.visibleItems
+        let detailFont = NSFont(name: VaporFonts.regularPostScriptName, size: 10.5)
+            ?? NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
+        let widestRowPx = items.map { item -> CGFloat in
             let titleWidth = (item.title as NSString).size(withAttributes: [.font: measureFont]).width
             let subWidth: CGFloat = item.subtitle.map {
                 ($0 as NSString).size(withAttributes: [.font: measureFont]).width + 18
             } ?? 0
+            let detailWidth: CGFloat = item.detail.map {
+                ($0 as NSString).size(withAttributes: [.font: detailFont]).width + 12
+            } ?? 0
             let leadingWidth: CGFloat = (item.providerIcon != nil || item.dotColor != nil || item.glyph != nil) ? 24 : 0
             let trailingCheckWidth: CGFloat = item.isSelected ? 22 : 6
-            return ceil(titleWidth + subWidth + leadingWidth + trailingCheckWidth + 28)
+            return ceil(titleWidth + subWidth + detailWidth + leadingWidth + trailingCheckWidth + 28)
         }.max() ?? 140
-        let width = min(
-            max(menu.minWidth, widestRowPx),
-            min(menu.maxWidth, containerSize.width - Self.edgeInset * 2)
-        )
+        let widthLimit = min(menu.maxWidth, containerSize.width - Self.edgeInset * 2)
+        // A searchable menu keeps one width so it does not jump as matches change.
+        let width = menu.search != nil ? widthLimit : min(max(menu.minWidth, widestRowPx), widthLimit)
 
-        let dividerCount = menu.items.filter(\.isDividerBefore).count
-        let contentHeight = CGFloat(menu.items.count) * Self.rowHeight
-            + CGFloat(dividerCount) * Self.dividerHeight
-            + Self.verticalPadding * 2
-        let height = min(contentHeight, Self.maxMenuHeight)
-        let needsScroll = contentHeight > Self.maxMenuHeight
+        let dividerCount = items.enumerated().filter { $0.offset > 0 && $0.element.isDividerBefore }.count
+        let rowsHeight = items.isEmpty
+            ? Self.emptyRowHeight
+            : CGFloat(items.count) * Self.rowHeight + CGFloat(dividerCount) * Self.dividerHeight
+        let chromeHeight = Self.verticalPadding * 2 + (menu.search != nil ? Self.searchHeight : 0)
+        let contentHeight = rowsHeight + chromeHeight
+        // A searchable list is worth more room than a short action menu.
+        let heightLimit = menu.search != nil ? Self.maxSearchMenuHeight : Self.maxMenuHeight
+        let height = min(contentHeight, heightLimit)
+        let needsScroll = contentHeight > heightLimit
 
         let rawX: CGFloat = switch menu.alignment {
         case .trailing:
@@ -433,13 +478,22 @@ private struct VaporFloatingMenuSurface: View {
     let maxHeight: CGFloat
     let needsScroll: Bool
 
+    @FocusState private var isSearchFocused: Bool
+
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            if let search = menu.search {
+                searchField(search)
+                VaporHairline(subtle: true)
+            }
+
             if needsScroll {
                 VaporSmoothScrollView {
                     itemsStack
                 }
-                .frame(height: maxHeight)
+                .frame(
+                    height: maxHeight - (menu.search != nil ? VaporMenuOverlayHost.searchHeight : 0)
+                )
             } else {
                 itemsStack
             }
@@ -453,15 +507,54 @@ private struct VaporFloatingMenuSurface: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(VaporTheme.menuRim, lineWidth: 1)
         )
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .shadow(color: Color.black.opacity(0.45), radius: 14, x: 0, y: 6)
         .compositingGroup()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("vapor.menu.\(menu.id)")
     }
 
+    private func searchField(_ search: VaporMenuSearch) -> some View {
+        HStack(spacing: 7) {
+            VaporGlyphIcon(glyph: .search, size: 12)
+                .foregroundStyle(VaporTheme.inkSubtle)
+            TextField(
+                search.placeholder,
+                text: Binding(
+                    get: { coordinator.query },
+                    set: { coordinator.query = $0 }
+                )
+            )
+            .textFieldStyle(.plain)
+            .font(VaporFont.regular(12))
+            .foregroundStyle(VaporTheme.ink)
+            .focused($isSearchFocused)
+            .accessibilityIdentifier("vapor.menu.\(menu.id).search")
+        }
+        .padding(.horizontal, 11)
+        .frame(height: VaporMenuOverlayHost.searchHeight - 1)
+        .onAppear {
+            // Focus after the panel has made the overlay part of its key view loop.
+            DispatchQueue.main.async {
+                isSearchFocused = true
+            }
+        }
+    }
+
+    @ViewBuilder
     private var itemsStack: some View {
+        let items = coordinator.visibleItems
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(menu.items.enumerated()), id: \.element.id) { index, item in
+            if items.isEmpty, let search = menu.search {
+                Text(search.emptyText)
+                    .font(VaporFont.regular(11.5))
+                    .foregroundStyle(VaporTheme.inkSubtle)
+                    .padding(.horizontal, 9)
+                    .frame(height: VaporMenuOverlayHost.emptyRowHeight)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 if item.isDividerBefore && index > 0 {
                     VaporHairline()
                         .padding(.horizontal, 8)
@@ -477,7 +570,7 @@ private struct VaporFloatingMenuSurface: View {
                 } onHoverChange: { hovering in
                     if hovering {
                         coordinator.highlightedIndex = index
-                    } else if coordinator.highlightedIndex == index {
+                    } else if coordinator.highlightedIndex == index, menu.search == nil {
                         coordinator.highlightedIndex = nil
                     }
                 }
@@ -496,44 +589,11 @@ private struct VaporMenuRow: View {
 
     var body: some View {
         Button(action: onSelect) {
-            HStack(spacing: 8) {
-                if let provider = item.providerIcon {
-                    VaporProviderIcon(provider: provider, size: 13.5)
-                        .frame(width: 15, alignment: .center)
-                } else if let dotColor = item.dotColor {
-                    Circle()
-                        .fill(dotColor)
-                        .frame(width: 6, height: 6)
-                } else if let glyph = item.glyph {
-                    VaporGlyphIcon(glyph: glyph, size: 14)
-                        .foregroundStyle(iconColor)
-                        .frame(width: 15, alignment: .center)
-                }
-
-                Text(item.title)
-                    .font(VaporFont.regular(12))
-                    .foregroundStyle(titleColor)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-
-                if let subtitle = item.subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(VaporFont.regular(10))
-                        .foregroundStyle(VaporTheme.inkMuted)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(
-                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                .fill(VaporTheme.fieldBg)
-                        )
-                }
-
-                Spacer(minLength: 6)
-
-                if item.isSelected {
-                    VaporGlyphIcon(glyph: .check, size: 13)
-                        .foregroundStyle(VaporTheme.ink)
-                }
+            // Trailing context is shown only when the whole row fits; a long name keeps its
+            // space rather than leaving a clipped fragment of the detail beside it.
+            ViewThatFits(in: .horizontal) {
+                rowContent(showsDetail: true)
+                rowContent(showsDetail: false)
             }
             .padding(.horizontal, 9)
             .frame(height: 28)
@@ -546,7 +606,65 @@ private struct VaporMenuRow: View {
         }
         .buttonStyle(.plain)
         .onHover(perform: onHoverChange)
+        .help(item.detail.map { "\(item.title) — \($0)" } ?? item.title)
         .modifier(VaporOptionalAccessibilityId(id: item.accessibilityId))
+    }
+
+    private func rowContent(showsDetail: Bool) -> some View {
+        HStack(spacing: 8) {
+            if let provider = item.providerIcon {
+                VaporProviderIcon(provider: provider, size: 13.5)
+                    .frame(width: 15, alignment: .center)
+            } else if let dotColor = item.dotColor {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
+                    .frame(width: 15, alignment: .center)
+            } else if let glyph = item.glyph {
+                VaporGlyphIcon(glyph: glyph, size: 14)
+                    .foregroundStyle(iconColor)
+                    .frame(width: 15, alignment: .center)
+            }
+
+            // With the detail shown the title takes its full width (or the variant does not
+            // fit); without it a long name is cut in the middle so both its start and its
+            // distinguishing end stay readable.
+            Text(item.title)
+                .font(VaporFont.regular(12))
+                .foregroundStyle(titleColor)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .fixedSize(horizontal: showsDetail, vertical: false)
+
+            if let subtitle = item.subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(VaporFont.regular(10))
+                    .foregroundStyle(VaporTheme.inkMuted)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(
+                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                            .fill(VaporTheme.fieldBg)
+                    )
+            }
+
+            Spacer(minLength: 6)
+
+            if showsDetail, let detail = item.detail, !detail.isEmpty {
+                Text(detail)
+                    .font(VaporFont.regular(10.5))
+                    .foregroundStyle(VaporTheme.inkSubtle)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+
+            if item.isSelected {
+                VaporGlyphIcon(glyph: .check, size: 13)
+                    .foregroundStyle(VaporTheme.ink)
+            }
+        }
     }
 
     private var titleColor: Color {
