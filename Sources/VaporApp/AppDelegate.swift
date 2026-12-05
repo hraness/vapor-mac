@@ -568,6 +568,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         button.toolTip = description
         button.setAccessibilityLabel(description)
 
+        // The Dock icon, shown while the main window is open, carries the same count.
+        if case .needsYou(let count) = badge, count > 0 {
+            NSApp.dockTile.badgeLabel = TaskPresentation.badgeText(count: count)
+        } else {
+            NSApp.dockTile.badgeLabel = nil
+        }
+
         if case .needsYou(let count) = badge {
             button.imagePosition = .imageLeading
             button.attributedTitle = StatusItemBadge.title(count: count)

@@ -46,7 +46,7 @@ struct MainSettingsView: View {
         case .accounts:
             if store.isConnected {
                 scrolling {
-                    AccountsSection(store: store, overlayCoordinator: overlayCoordinator)
+                    AccountsSection(store: store, overlayCoordinator: overlayCoordinator, detailed: true)
                 }
             } else {
                 DaemonRecoveryView(store: store)

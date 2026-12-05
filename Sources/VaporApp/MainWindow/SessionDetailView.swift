@@ -129,11 +129,21 @@ struct SessionDetailView: View {
             if let report = TaskPresentation.statusText(task) {
                 Text(report)
                     .font(VaporFont.regular(12))
-                    .foregroundStyle(VaporTheme.inkMuted)
+                    .foregroundStyle(mark == .failed ? VaporTheme.err.opacity(0.9) : VaporTheme.inkMuted)
                     .lineSpacing(2)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 21)
+            }
+            if !task.state.isActive, !trimmedPrompt.isEmpty {
+                Button("Dispatch Again…") {
+                    SessionActions.dispatchAgain(task, store: store, model: model)
+                }
+                .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                .help("Put this prompt back in the composer to send again")
+                .padding(.leading, 21)
+                .padding(.top, 4)
+                .accessibilityIdentifier("vapor.main.detail.again")
             }
         }
     }

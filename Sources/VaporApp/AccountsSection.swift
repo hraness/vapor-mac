@@ -8,6 +8,9 @@ import VaporUI
 struct AccountsSection: View {
     @Bindable var store: PoolStore
     let overlayCoordinator: VaporOverlayCoordinator
+    /// With room to spare (Settings in the main window) each account shows full-width
+    /// meters with the time until each window resets, instead of the inline pair.
+    var detailed = false
     @State private var pendingForceRemove: (id: String, activeSessions: UInt32)?
 
     var body: some View {
@@ -109,6 +112,8 @@ struct AccountsSection: View {
                     }
                     .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
                     .disabled(store.isBusy)
+                } else if detailed, hasUsage {
+                    EmptyView()
                 } else if let usage = account.usage, hasUsage {
                     HStack(spacing: 9) {
                         if let fiveHour = usage.fiveHour {
@@ -192,6 +197,21 @@ struct AccountsSection: View {
                         .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
                 }
                 .fixedSize()
+            }
+
+            if detailed, let usage = account.usage, hasUsage {
+                VStack(spacing: 6) {
+                    if let fiveHour = usage.fiveHour {
+                        VaporPrecisionMeter(title: "5h", window: fiveHour, nowSecs: store.nowSecs)
+                    }
+                    if let weekly = usage.weekly {
+                        VaporPrecisionMeter(title: "7d", window: weekly, nowSecs: store.nowSecs)
+                    }
+                }
+                .padding(.leading, 21)
+                .padding(.trailing, 34)
+                .padding(.top, 1)
+                .padding(.bottom, 6)
             }
 
             if let pending = pendingForceRemove, pending.id == account.hostIdentity {

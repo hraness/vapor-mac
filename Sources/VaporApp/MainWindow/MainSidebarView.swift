@@ -328,6 +328,10 @@ private struct MainSessionRow: View {
 
     private var mark: TaskMark { TaskPresentation.mark(for: task) }
 
+    private var showsQuickOpen: Bool {
+        isHovering && SessionActions.canOpenInRex(task)
+    }
+
     var body: some View {
         let resolved = TaskModelResolver.resolve(
             task: task,
@@ -363,6 +367,7 @@ private struct MainSessionRow: View {
                             .font(VaporFont.regular(10.5))
                             .monospacedDigit()
                             .foregroundStyle(mark == .needsYou ? VaporTheme.warn : VaporTheme.inkSubtle)
+                            .opacity(showsQuickOpen ? 0 : 1)
                     }
 
                     HStack(spacing: 5) {
@@ -391,6 +396,29 @@ private struct MainSessionRow: View {
                 Task { await store.focusTask(task) }
             }
         )
+        // One click into Rex without selecting first. A sibling of the row button, never
+        // nested in it, and only there while the pointer is over the row.
+        .overlay(alignment: .topTrailing) {
+            if showsQuickOpen {
+                Button {
+                    Task { await store.focusTask(task) }
+                } label: {
+                    VaporGlyphIcon(glyph: .external, size: 12)
+                        .foregroundStyle(VaporTheme.ink)
+                        .frame(width: 22, height: 20)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(VaporTheme.fieldBg)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("Open in Rex")
+                .accessibilityLabel("Open \(TaskPresentation.title(task)) in Rex")
+                .padding(.top, 4)
+                .padding(.trailing, 6)
+            }
+        }
         .background(rowBackground)
         .background(
             GeometryReader { geo in
@@ -474,6 +502,20 @@ enum SessionActions {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
+    /// Puts a session's prompt, project and client back in the composer, to send as it is
+    /// or after a change. Nothing is dispatched until the person sends it.
+    static func dispatchAgain(_ task: TaskRecord, store: PoolStore, model: MainWindowModel) {
+        store.dispatchPrompt = task.prompt
+        store.composerAttachments = []
+        if store.state.filteredProjects.contains(where: { $0.name == task.project }) {
+            store.selectedProject = task.project
+        }
+        if task.provider == .claude || task.provider == .codex {
+            store.selectedProvider = task.provider
+        }
+        model.showNewSession(store: store)
+    }
+
     static func menuItems(task: TaskRecord, store: PoolStore, model: MainWindowModel) -> [VaporMenuItem] {
         var items: [VaporMenuItem] = []
         if canOpenInRex(task) {
@@ -507,6 +549,12 @@ enum SessionActions {
                 glyph: .copy,
                 isDividerBefore: true,
                 action: { copy(task.prompt) }
+            ))
+            items.append(VaporMenuItem(
+                id: "again.\(task.id)",
+                title: "Dispatch Again…",
+                glyph: .send,
+                action: { dispatchAgain(task, store: store, model: model) }
             ))
         }
         items.append(VaporMenuItem(
