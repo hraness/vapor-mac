@@ -182,7 +182,7 @@ public enum ProjectCatalog {
         return 100
     }
 
-    /// `/Users/me/src/acme-api` → `~/src/acme-api`.
+    /// `/home/me/src/acme-api` → `~/src/acme-api` when the home folder is `/home/me`.
     public static func abbreviatePath(_ path: String, homeDirectory: String?) -> String {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let home = homeDirectory?.trimmingCharacters(in: .whitespaces), !home.isEmpty else {
