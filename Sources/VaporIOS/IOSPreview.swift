@@ -1,0 +1,140 @@
+#if DEBUG
+import Foundation
+import VaporMacCore
+
+enum IOSPreviewScenario: String, CaseIterable {
+    case onboarding
+    case tasks
+    case pool
+    case subscriptionExpired = "subscription-expired"
+    case authExpired = "auth-expired"
+    case deviceApproval = "device-approval"
+}
+
+/// Real-view visual fixtures. Release builds do not contain this launcher or its fixture data.
+@MainActor
+enum IOSPreview {
+    static let now: UInt64 = 1_765_000_600
+
+    static func configure(_ store: IOSPoolStore, scenario: IOSPreviewScenario) {
+        store.nowSecs = now
+        guard scenario != .onboarding && scenario != .deviceApproval else {
+            if scenario == .deviceApproval {
+                store.isSigningIn = true
+                store.deviceAuth = DeviceAuthStartResponse(
+                    deviceCode: "fixture-only", userCode: "VAPR-1234",
+                    verificationUrl: "https://vapor.town/device?code=VAPR-1234",
+                    expiresAtMs: (now + 600) * 1_000, interval: 3
+                )
+            }
+            return
+        }
+        store.cloudToken = "fixture-only"
+        store.billing = CloudBillingStatus(email: "dev@example.test", plan: "pro", active: true)
+        store.state = PoolState(
+            connection: .connected(hasInitialSnapshot: true),
+            accounts: [account(host: "studio"), account(host: "laptop")],
+            tasks: [
+                task(id: "studio-review", host: "studio", title: "Review relay changes", state: .waiting,
+                     headline: "Waiting for your input on the relay review."),
+                task(id: "studio-build", host: "studio", title: "Build iOS companion", state: .working,
+                     headline: "Checking the shared client and notification routes."),
+                task(id: "laptop-docs", host: "laptop", title: "Update documentation", state: .idle, headline: "Ready"),
+            ],
+            projects: [
+                ProjectInfo(name: "vapor", path: "/home/dev/src/vapor", activeRexSession: true, hostId: "studio"),
+                ProjectInfo(name: "vapor-mac", path: "/home/dev/src/vapor-mac", activeRexSession: false, hostId: "laptop"),
+            ],
+            hosts: [
+                HostSummary(hostId: "studio", name: "Mac Studio", online: true, lastSeenSecs: now, projectCount: 1, activeTasks: 2),
+                HostSummary(hostId: "laptop", name: "MacBook", online: false, lastSeenSecs: now - 90, projectCount: 1, activeTasks: 0),
+            ],
+            selectedHostId: "studio", metadata: ["preview": "synthetic"], lastSnapshotAtSecs: now
+        )
+        switch scenario {
+        case .pool:
+            store.selectedTab = .pool
+        case .subscriptionExpired:
+            store.billing = CloudBillingStatus(plan: "free", active: false, subscriptionRequired: true)
+            PoolReducer.markSubscriptionRequired(state: &store.state)
+        case .authExpired:
+            store.signOut()
+            store.errorMessage = "Your sign-in expired. Sign in again to reconnect."
+        default:
+            break
+        }
+    }
+
+    static func writeCheckpoint(_ store: IOSPoolStore) {
+        guard let raw = ProcessInfo.processInfo.environment["VAPOR_IOS_PREVIEW_SCENARIO"],
+              let scenario = IOSPreviewScenario(rawValue: raw) else { return }
+        let valid: Bool
+        switch scenario {
+        case .onboarding:
+            valid = !store.isSignedIn && store.state.accounts.isEmpty && store.errorMessage == nil
+        case .tasks:
+            valid = store.isSignedIn && store.billing?.isPro == true && store.state.hosts.count == 2
+                && store.state.filteredTasks.count == 2 && store.state.filteredTasks.allSatisfy { $0.hostId == "studio" }
+        case .pool:
+            valid = store.isSignedIn && store.selectedTab == .pool && store.state.accounts.count == 2
+                && store.state.filteredAccounts.count == 1 && store.state.filteredAccounts.first?.hostId == "studio"
+        case .subscriptionExpired:
+            valid = store.isSignedIn && store.state.subscriptionRequired && store.state.accounts.isEmpty
+                && store.state.tasks.isEmpty && store.state.leases.isEmpty && store.state.hosts.isEmpty
+        case .authExpired:
+            valid = !store.isSignedIn && store.state.accounts.isEmpty && store.state.tasks.isEmpty && store.errorMessage != nil
+        case .deviceApproval:
+            valid = !store.isSignedIn && store.isSigningIn && store.deviceAuth?.userCode == "VAPR-1234"
+        }
+        let checkpoint: [String: Any] = [
+            "scenario": scenario.rawValue, "passed": valid && IOSPreviewNetworkBlocker.requestCount == 0,
+            "signedIn": store.isSignedIn, "selectedTab": store.selectedTab.rawValue,
+            "hostCount": store.state.hosts.count, "accountCount": store.state.accounts.count,
+            "visibleAccountCount": store.state.filteredAccounts.count, "taskCount": store.state.tasks.count,
+            "visibleTaskIds": store.state.filteredTasks.map(\.id),
+            "subscriptionRequired": store.state.subscriptionRequired,
+            "hasError": store.errorMessage != nil, "networkAttempts": IOSPreviewNetworkBlocker.requestCount,
+            "keychainLoaded": false, "pushRegistrationRequested": false,
+        ]
+        do {
+            let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            let data = try JSONSerialization.data(withJSONObject: checkpoint, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: documents.appendingPathComponent("preview-checkpoint.json"), options: .atomic)
+        } catch {
+            // The runner fails if no checkpoint is produced.
+            print("iOS preview checkpoint failed: \(error.localizedDescription)")
+        }
+    }
+
+    private static func account(host: String) -> AccountRecord {
+        AccountRecord(id: "codex:work", label: "Work", provider: .codex, hostId: host, readiness: .ready,
+            usage: UsageSnapshot(observedAtSecs: now - 10,
+                fiveHour: QuotaWindow(used: 3_400, resetsAtSecs: now + 7_200, windowSecs: 18_000),
+                weekly: QuotaWindow(used: 5_800, resetsAtSecs: now + 172_800, windowSecs: 604_800)),
+            activeSessions: host == "studio" ? 2 : 0)
+    }
+
+    private static func task(id: String, host: String, title: String, state: TaskState, headline: String) -> TaskRecord {
+        TaskRecord(id: id, prompt: title, title: title, provider: .codex, cwd: "/home/dev/src/vapor", project: "vapor",
+            rexSession: "vapor", rexWindow: "review", state: state, headline: headline,
+            createdAtSecs: now - 600, updatedAtSecs: now - 30, hostId: host)
+    }
+}
+
+/// Defense in depth: an accidental preview action cannot reach a live service.
+final class IOSPreviewNetworkBlocker: URLProtocol, @unchecked Sendable {
+    private final class Counter: @unchecked Sendable {
+        let lock = NSLock()
+        var value = 0
+    }
+    private static let counter = Counter()
+    static var requestCount: Int { counter.lock.withLock { counter.value } }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.counter.lock.withLock { Self.counter.value += 1 }
+        client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
+    override func stopLoading() { }
+}
+#endif

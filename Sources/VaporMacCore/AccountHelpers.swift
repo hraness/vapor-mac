@@ -655,7 +655,7 @@ public enum TaskModelResolver {
         }
 
         let leaseTier = task.sessionId.flatMap { sid in
-            leases.first(where: { $0.sessionId == sid })?.tier
+            leases.first(where: { $0.sessionId == sid && (task.hostId == nil || $0.hostId == task.hostId) })?.tier
         }
         if let effectiveTier = task.tier ?? leaseTier {
             if let hinted = scanTextForKnownFamily(task.prompt + " " + task.headline, provider: task.provider) {
@@ -669,7 +669,7 @@ public enum TaskModelResolver {
         }
 
         if let accountId = task.accountId,
-           let account = accounts.first(where: { $0.id == accountId }),
+           let account = accounts.first(where: { $0.id == accountId && (task.hostId == nil || ($0.hostId ?? $0.pinnedHost) == task.hostId) }),
            account.activeFrontierSessions > 0 {
             return descriptor(for: .frontier, provider: task.provider)
         }

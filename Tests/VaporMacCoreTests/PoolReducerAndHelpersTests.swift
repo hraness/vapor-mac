@@ -764,6 +764,23 @@ final class PoolReducerAndHelpersTests: XCTestCase {
         )
     }
 
+    func testTaskModelResolverUsesTheTaskHostForSharedAccountAndSessionIds() {
+        let task = TaskRecord(id: "task", prompt: "fixture", title: "fixture", provider: .claude,
+            cwd: "/fixture", project: "fixture", rexSession: "fixture", accountId: "claude:shared",
+            sessionId: "same-session", state: .working, headline: "", createdAtSecs: 1, updatedAtSecs: 2,
+            hostId: "b")
+        let leases = [
+            Lease(token: 1, sessionId: "same-session", hostId: "a", accountId: "claude:shared", provider: .claude,
+                tier: .frontier, acquiredAtSecs: 1, expiresAtSecs: 3),
+            Lease(token: 2, sessionId: "same-session", hostId: "b", accountId: "claude:shared", provider: .claude,
+                tier: .standard, acquiredAtSecs: 1, expiresAtSecs: 3),
+        ]
+        XCTAssertEqual(TaskModelResolver.resolve(task: task, leases: leases).weight, .standard)
+        let otherHost = AccountRecord(id: "claude:shared", label: "other", provider: .claude, hostId: "a",
+            readiness: .ready, activeFrontierSessions: 1)
+        XCTAssertEqual(TaskModelResolver.resolve(task: task, accounts: [otherHost]).weight, .standard)
+    }
+
     func testTaskModelResolverWeightsAndFamilies() {
         let now: UInt64 = 1_765_001_000
         let opusTask = TaskRecord(

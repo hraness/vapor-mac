@@ -3,47 +3,272 @@
   "journeys": {
     "home-accounts-and-tasks": {
       "title": "See quotas alongside dispatched work on Home",
-      "start": "macOS 14+, Swift 6, and the mac-native host-run lane. Uses real SwiftUI views with synthetic state. The mac-ui scenario harness separately clicks View work, verifies a visible task row, and returns to account usage with Home.",
+      "start": "macOS 14+, Swift 6, and the mac-ui host-run lane. Uses real SwiftUI views with synthetic state. The mac-ui scenario harness separately clicks View work, verifies a visible task row, and returns to account usage with Home.",
       "steps": [
-        {"action": "Open Home with no tasks and a long selected project name.", "expect": "The project pill truncates, toolbar actions keep their positions, and accounts with quota bars appear first.", "image": "01-home-accounts-first.png"},
-        {"action": "Show a blocked task and a working task in the same Home view.", "expect": "A compact blocked/working summary offers View work; account quota bars remain above detailed tasks, with the composer and bottom navigation visible.", "image": "02-home-with-active-tasks.png"},
-        {"action": "Show eight active tasks, a long project name and a three-line prompt.", "expect": "The compact summary reports four blocked and four working tasks while all three accounts and their quota bars remain visible in the initial viewport.", "image": "08-home-busy-multiline.png"},
-        {"action": "Finish all tasks and return to Home.", "expect": "Accounts appear first again. Completed history remains below accounts and browser status, without pushing quotas down the initial viewport.", "image": "06-home-completed-tasks.png"}
+        {
+          "action": "Open Home with no tasks and a long selected project name.",
+          "expect": "The project pill truncates, toolbar actions keep their positions, and accounts with quota bars appear first.",
+          "image": "01-home-accounts-first.png"
+        },
+        {
+          "action": "Show a blocked task and a working task in the same Home view.",
+          "expect": "A compact blocked/working summary offers View work; account quota bars remain above detailed tasks, with the composer and bottom navigation visible.",
+          "image": "02-home-with-active-tasks.png"
+        },
+        {
+          "action": "Show eight active tasks, a long project name and a three-line prompt.",
+          "expect": "The compact summary reports four blocked and four working tasks while all three accounts and their quota bars remain visible in the initial viewport.",
+          "image": "08-home-busy-multiline.png"
+        },
+        {
+          "action": "Show active work with heavy, standard and light model metadata.",
+          "expect": "Provider artwork and model tier bars remain distinct from status colors, while account usage stays above the task list.",
+          "image": "16-active-tasks-model-tiers.png"
+        },
+        {
+          "action": "Finish all tasks and return to Home.",
+          "expect": "Accounts appear first again. Completed history remains below accounts and browser status, without pushing quotas down the initial viewport.",
+          "image": "06-home-completed-tasks.png"
+        }
       ],
-      "run": ["bash", "scripts/replay-home.sh"],
-      "sources": ["Sources/VaporApp/PoolView.swift", "Sources/VaporApp/TasksView.swift", "Sources/VaporApp/SnapshotRenderer.swift"]
+      "run": [
+        "bash",
+        "scripts/replay-home.sh"
+      ],
+      "sources": [
+        "Sources/VaporApp/PoolView.swift",
+        "Sources/VaporApp/TasksView.swift",
+        "Sources/VaporApp/SnapshotRenderer.swift"
+      ]
     },
     "home-daemon-recovery": {
       "title": "Recover when the local daemon is unavailable",
-      "start": "Same offscreen mac-native runner as home-accounts-and-tasks. These checkpoints inspect connection recovery affordances; the separate mac-ui scenario harness exercises clicks.",
+      "start": "Same offscreen mac-ui runner as home-accounts-and-tasks. These checkpoints inspect connection recovery affordances; the separate mac-ui scenario harness exercises clicks.",
       "steps": [
-        {"action": "Open Home while vapord is disconnected.", "expect": "Dispatch is disabled and the Home view explains the connection problem with a local daemon start action.", "image": "07-home-offline.png"},
-        {"action": "Restore the daemon connection and its initial snapshot.", "expect": "Home shows account quotas and the enabled composer again, with the same panel geometry.", "image": "01-home-accounts-first.png"}
+        {
+          "action": "Open Home while vapord is disconnected.",
+          "expect": "Dispatch is disabled and the Home view explains the connection problem with a local daemon start action.",
+          "image": "07-home-offline.png"
+        },
+        {
+          "action": "Restore the daemon connection and its initial snapshot.",
+          "expect": "Home shows account quotas and the enabled composer again, with the same panel geometry.",
+          "image": "01-home-accounts-first.png"
+        }
       ],
-      "run": ["bash", "scripts/replay-home.sh"],
-      "sources": ["Sources/VaporApp/PoolView.swift", "Sources/VaporApp/PoolStore.swift", "Sources/VaporApp/SnapshotRenderer.swift"]
+      "run": [
+        "bash",
+        "scripts/replay-home.sh"
+      ],
+      "sources": [
+        "Sources/VaporApp/PoolView.swift",
+        "Sources/VaporApp/PoolStore.swift",
+        "Sources/VaporApp/SnapshotRenderer.swift"
+      ]
     },
     "onboarding-first-run": {
       "title": "First-run onboarding from fresh install to populated account pool",
-      "start": "Same offscreen mac-native runner. Inspects fresh-install no-vapord onboarding and connected empty-pool account import/add flows.",
+      "start": "Same offscreen mac-ui runner. Inspects fresh-install no-vapord onboarding and connected empty-pool account import/add flows.",
       "steps": [
-        {"action": "Launch Vapor on a Mac without vapord installed.", "expect": "Home offers a 1-click Install in Terminal button, Copy, and Recheck without dead-end text.", "image": "10-onboarding-no-daemon.png"},
-        {"action": "Connect to a fresh vapord with zero accounts.", "expect": "Home presents Sync Local Logins and Add Account right below the composer.", "image": "11-onboarding-empty-pool.png"},
-        {"action": "Expand the inline Add account flow at the bottom of Accounts.", "expect": "A clean 2-step guided card appears inline with Claude/Codex toggle, optional nickname, and 1-click Sign In without navigating away.", "image": "15-inline-add-account-open.png"},
-        {"action": "Open an account row overflow menu.", "expect": "Connect Reset Browser, Pause Routing, and Remove Account appear at full width with zero text truncation.", "image": "14-account-menu-open.png"}
+        {
+          "action": "Launch Vapor on a Mac without vapord installed.",
+          "expect": "Home offers a 1-click Install in Terminal button, Copy, and Recheck without dead-end text.",
+          "image": "10-onboarding-no-daemon.png"
+        },
+        {
+          "action": "Connect to a fresh vapord with zero accounts.",
+          "expect": "Home presents Sync Local Logins and Add Account right below the composer.",
+          "image": "11-onboarding-empty-pool.png"
+        },
+        {
+          "action": "Expand the inline Add account flow at the bottom of Accounts.",
+          "expect": "A clean 2-step guided card appears inline with Claude/Codex toggle, optional nickname, and 1-click Sign In without navigating away.",
+          "image": "15-inline-add-account-open.png"
+        },
+        {
+          "action": "Open an account row overflow menu.",
+          "expect": "Connect Reset Browser, Pause Routing, and Remove Account appear at full width with zero text truncation.",
+          "image": "14-account-menu-open.png"
+        }
       ],
-      "run": ["bash", "scripts/replay-home.sh"],
-      "sources": ["Sources/VaporApp/PoolView.swift", "Sources/VaporApp/InlineAddAccountSection.swift", "Sources/VaporApp/PoolStore.swift", "Sources/VaporApp/SnapshotRenderer.swift"]
+      "run": [
+        "bash",
+        "scripts/replay-home.sh"
+      ],
+      "sources": [
+        "Sources/VaporApp/PoolView.swift",
+        "Sources/VaporApp/InlineAddAccountSection.swift",
+        "Sources/VaporApp/PoolStore.swift",
+        "Sources/VaporApp/SnapshotRenderer.swift"
+      ]
     },
     "recovery-actionable-errors": {
       "title": "Actionable inline recovery for Claim Reset sign-in and remote daemon failures",
-      "start": "Same offscreen mac-native runner. Verifies that error/warning banners always surface clear inline recovery buttons.",
+      "start": "Same offscreen mac-ui runner. Verifies that error/warning banners always surface clear inline recovery buttons.",
       "steps": [
-        {"action": "Trigger Claim Reset on a Claude account whose isolated WebKit store needs sign-in.", "expect": "An amber warning banner surfaces inline Open Sign-In and Retry actions above the account rows.", "image": "12-recovery-claim-reset-signin.png"},
-        {"action": "Open Home while configured for an unreachable remote daemon.", "expect": "Home shows the remote daemon URL with Reconnect, Settings, and Use Local recovery buttons.", "image": "13-recovery-remote-offline.png"}
+        {
+          "action": "Trigger Claim Reset on a Claude account whose isolated WebKit store needs sign-in.",
+          "expect": "An amber warning banner surfaces inline Open Sign-In and Retry actions above the account rows.",
+          "image": "12-recovery-claim-reset-signin.png"
+        },
+        {
+          "action": "Open Home while configured for an unreachable remote daemon.",
+          "expect": "Home shows the remote daemon URL with Reconnect, Settings, and Use Local recovery buttons.",
+          "image": "13-recovery-remote-offline.png"
+        }
       ],
-      "run": ["bash", "scripts/replay-home.sh"],
-      "sources": ["Sources/VaporApp/PoolView.swift", "Sources/VaporApp/PoolStore.swift", "Sources/VaporApp/SnapshotRenderer.swift"]
+      "run": [
+        "bash",
+        "scripts/replay-home.sh"
+      ],
+      "sources": [
+        "Sources/VaporApp/PoolView.swift",
+        "Sources/VaporApp/PoolStore.swift",
+        "Sources/VaporApp/SnapshotRenderer.swift"
+      ]
+    },
+    "cloud-host-and-auth-recovery": {
+      "title": "Control a selected Mac and recover cloud access",
+      "start": "Offscreen real Mac views with synthetic two-host state, no live account or network. Requires the mac-ui lane. Worker/Swift contract tests separately exercise device approval, dispatch and revocation.",
+      "steps": [
+        {
+          "action": "Select Mac Studio with the same profile name on another Mac.",
+          "expect": "The selected host, its task and only its account appear together.",
+          "image": "08-cloud-host-control.png"
+        },
+        {
+          "action": "Expand account setup while Cloud Relay is active and a local endpoint remains saved.",
+          "expect": "The inline card offers a host-side CLI command; local sign-in and Sync local actions are absent.",
+          "image": "18-cloud-account-setup.png"
+        },
+        {
+          "action": "Disconnect Cloud Relay while a local loopback endpoint remains saved.",
+          "expect": "Cloud retry and sign-in actions appear; local daemon start or install is not offered for the remote failure.",
+          "image": "17-cloud-offline-recovery.png"
+        },
+        {
+          "action": "Remove the active subscription.",
+          "expect": "The Pro upgrade affordance and Check Subscription action appear; disconnected cloud state contains no previous tasks or local daemon recovery action.",
+          "image": "09-cloud-subscription.png"
+        },
+        {
+          "action": "Expire the sign-in token and return to Settings.",
+          "expect": "Sign in is available again.",
+          "image": "10-cloud-sign-in-recovery.png"
+        },
+        {
+          "action": "Begin a fresh device approval.",
+          "expect": "The short code and Cancel control appear without exposing an access token.",
+          "image": "11-cloud-device-approval.png"
+        }
+      ],
+      "run": [
+        "bash",
+        "scripts/replay-home.sh"
+      ],
+      "sources": [
+        "Sources/VaporApp/PoolStore.swift",
+        "Sources/VaporApp/PoolView.swift",
+        "Sources/VaporApp/SettingsView.swift",
+        "Sources/VaporApp/SnapshotRenderer.swift",
+        "Tests/VaporAppTests/CloudRecoveryTests.swift",
+        "Tests/VaporMacCoreTests/CloudRelayAndMultiHostTests.swift"
+      ]
+    },
+    "browser-open-and-recovery": {
+      "title": "Open VaporBrowser from the menu bar and recover its local service",
+      "start": "macOS 14+, full Xcode and the host-run mac-ui lane. Real Home views use synthetic browser/account state without Keychain, network, service installation or ordered windows. BrowserOpenTests separately verify the actual typed RPC and recovery behavior.",
+      "steps": [
+        {
+          "action": "Open the Vapor menu with existing browser tabs.",
+          "expect": "Open VaporBrowser is visible in the fixed footer, and each tab title is a show action separate from its close button.",
+          "image": "12-browser-existing-tabs.png"
+        },
+        {
+          "action": "Close the last browser tab.",
+          "expect": "The empty-browser state keeps Open VaporBrowser available; using it creates and shows https://vapor.town.",
+          "image": "13-browser-empty.png"
+        },
+        {
+          "action": "Stop an installed local browser daemon.",
+          "expect": "The stopped state offers Start Daemon while the persistent Open action can start the installed service and show its window.",
+          "image": "14-browser-stopped.png"
+        },
+        {
+          "action": "Open Vapor on a Mac without VaporBrowser installed.",
+          "expect": "Install Vapor Browser and the persistent Open action remain visible; Open follows the existing installer path and gives the next step.",
+          "image": "15-browser-missing.png"
+        },
+        {
+          "action": "Choose a tab that closed before its show request completed.",
+          "expect": "A readable dismissible error explains recovery, with browser actions still available.",
+          "image": "16-browser-open-error.png"
+        },
+        {
+          "action": "Open Vapor while the separate vapord account daemon is unavailable.",
+          "expect": "Open VaporBrowser remains enabled beside the disabled account navigation.",
+          "image": "07-home-offline.png"
+        }
+      ],
+      "run": [
+        "bash",
+        "scripts/replay-home.sh"
+      ],
+      "sources": [
+        "Sources/VaporApp/PoolView.swift",
+        "Sources/VaporApp/PoolStore.swift",
+        "Sources/VaporApp/SnapshotRenderer.swift",
+        "Tests/VaporAppTests/BrowserOpenTests.swift"
+      ]
+    },
+    "ios-cloud-state-recovery": {
+      "title": "Inspect iPhone cloud control and access recovery",
+      "start": "Debug-only synthetic state in the real iOS SwiftUI app on a fresh task-owned iPhone simulator. Requires Xcode, XcodeGen, an installed iOS runtime, and the host-run mac-ui lane. No Keychain, network or push registration is used; this previews state and layout rather than replaying real sign-in or APNs delivery.",
+      "steps": [
+        {
+          "action": "Open the companion before signing in.",
+          "expect": "The sign-in action and Pro requirement are readable above the phone edge.",
+          "image": "01-ios-onboarding.png"
+        },
+        {
+          "action": "Show work on the selected Mac Studio with another host offline.",
+          "expect": "Two Studio tasks appear with host context; the other host remains available in the picker.",
+          "image": "02-ios-multi-host-tasks.png"
+        },
+        {
+          "action": "Open Pool for Mac Studio when both hosts share a profile name.",
+          "expect": "Only the selected host account and its quota windows appear.",
+          "image": "03-ios-selected-host-pool.png"
+        },
+        {
+          "action": "Expire the subscription using the production reducer transition.",
+          "expect": "The upgrade affordance appears and prior cloud accounts, leases and tasks are cleared.",
+          "image": "04-ios-subscription-recovery.png"
+        },
+        {
+          "action": "Expire the fixture login.",
+          "expect": "Sign-in is offered again with recovery guidance and no previous account state.",
+          "image": "05-ios-sign-in-recovery.png"
+        },
+        {
+          "action": "Begin a new synthetic device approval.",
+          "expect": "The short confirmation code, browser action and Cancel fit the phone.",
+          "image": "06-ios-device-approval.png"
+        }
+      ],
+      "run": [
+        "bash",
+        "scripts/replay-ios.sh"
+      ],
+      "sources": [
+        "Sources/VaporIOS/VaporIOSApp.swift",
+        "Sources/VaporIOS/IOSPoolStore.swift",
+        "Sources/VaporIOS/IOSPreview.swift",
+        "Sources/VaporIOS/OnboardingSignInView.swift",
+        "Sources/VaporIOS/IOSTasksView.swift",
+        "Sources/VaporIOS/IOSPoolView.swift",
+        "scripts/replay-ios.sh"
+      ]
     }
   }
 }

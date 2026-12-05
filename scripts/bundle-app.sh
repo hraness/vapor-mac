@@ -13,7 +13,8 @@ Options:
   --version <semver>             CFBundleShortVersionString (default: read from Models.swift)
   --build-number <number>        CFBundleVersion (default: read from Models.swift)
   --binary <path>                Pre-built Vapor executable path (default: swift build -c release)
-  --browser-app <app-path>       Optional VaporBrowser.app to bundle in Contents/Helpers/
+  --browser-app <app-path>       Optional stable VaporBrowser.app >= 0.3.3 to bundle in Contents/Helpers/
+  --preserve-browser-signature   Preserve an independently admitted Browser's signed bytes
   --claude-reset-app <app-path>  Optional VaporClaudeReset.app to bundle in Contents/Helpers/
   --skip-builtins                Do not bundle built-in helper apps
   -h, --help                     Show this help
@@ -30,8 +31,10 @@ VERSION=""
 BUILD_NUMBER=""
 BINARY_PATH=""
 BROWSER_APP="${VAPOR_BROWSER_APP:-}"
+BROWSER_APP_EXPLICIT=0
 CLAUDE_RESET_APP="${VAPOR_CLAUDE_RESET_APP:-}"
 SKIP_BUILTINS=0
+PRESERVE_BROWSER_SIGNATURE=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -53,11 +56,16 @@ while [[ $# -gt 0 ]]; do
       ;;
     --browser-app)
       BROWSER_APP="$2"
+      BROWSER_APP_EXPLICIT=1
       shift 2
       ;;
     --claude-reset-app)
       CLAUDE_RESET_APP="$2"
       shift 2
+      ;;
+    --preserve-browser-signature)
+      PRESERVE_BROWSER_SIGNATURE=1
+      shift
       ;;
     --skip-builtins)
       SKIP_BUILTINS=1
@@ -90,6 +98,40 @@ fi
 
 if [[ "$OUT_PATH" != *.app ]]; then
   OUT_PATH="${OUT_PATH%/}/Vapor.app"
+fi
+
+if [[ "$PRESERVE_BROWSER_SIGNATURE" -eq 1 && ( "$SKIP_BUILTINS" -ne 0 || "$BROWSER_APP_EXPLICIT" -ne 1 ) ]]; then
+  echo "error: preserving Browser bytes requires an explicit admitted helper" >&2
+  exit 1
+fi
+
+# Resolve and validate helpers before building or replacing an existing artifact.
+# Signature/provenance qualification remains with release admission and the
+# existing inside-out signing/verification below; this enforces compatibility.
+if [[ "$SKIP_BUILTINS" -eq 0 ]]; then
+  if [[ -z "$BROWSER_APP" ]]; then
+    for candidate in "$HOME/Applications/VaporBrowser.app" "/Applications/VaporBrowser.app"; do
+      if [[ -d "$candidate" ]]; then
+        BROWSER_APP="$candidate"
+        break
+      fi
+    done
+  fi
+  if [[ -n "$BROWSER_APP" ]]; then
+    python3 "$ROOT_DIR/scripts/verify-browser-helper.py" "$BROWSER_APP"
+  fi
+  if [[ -z "$CLAUDE_RESET_APP" ]]; then
+    for candidate in "$HOME/Applications/VaporClaudeReset.app" "/Applications/VaporClaudeReset.app"; do
+      if [[ -d "$candidate" ]]; then
+        CLAUDE_RESET_APP="$candidate"
+        break
+      fi
+    done
+  fi
+fi
+
+if [[ "$PRESERVE_BROWSER_SIGNATURE" -eq 1 ]]; then
+  codesign --verify --deep --strict "$BROWSER_APP"
 fi
 
 if [[ -z "$BINARY_PATH" ]]; then
@@ -144,23 +186,6 @@ ditto "$SPARKLE_SRC" "$OUT_PATH/Contents/Frameworks/Sparkle.framework"
 
 # Bundle built-in helper apps (VaporBrowser.app & VaporClaudeReset.app) when available.
 if [[ "$SKIP_BUILTINS" -eq 0 ]]; then
-  if [[ -z "$BROWSER_APP" ]]; then
-    for candidate in "$HOME/Applications/VaporBrowser.app" "/Applications/VaporBrowser.app"; do
-      if [[ -d "$candidate" ]]; then
-        BROWSER_APP="$candidate"
-        break
-      fi
-    done
-  fi
-  if [[ -z "$CLAUDE_RESET_APP" ]]; then
-    for candidate in "$HOME/Applications/VaporClaudeReset.app" "/Applications/VaporClaudeReset.app"; do
-      if [[ -d "$candidate" ]]; then
-        CLAUDE_RESET_APP="$candidate"
-        break
-      fi
-    done
-  fi
-
   if [[ -n "$BROWSER_APP" && -d "$BROWSER_APP" ]]; then
     mkdir -p "$OUT_PATH/Contents/Helpers"
     echo "Bundling built-in VaporBrowser.app from $BROWSER_APP..."
@@ -284,7 +309,13 @@ SPARKLE_FW="$OUT_PATH/Contents/Frameworks/Sparkle.framework"
 echo "Signing helpers, Sparkle.framework, and Vapor.app inside-out..."
 if [[ -d "$OUT_PATH/Contents/Helpers" ]]; then
   for helper_app in "$OUT_PATH/Contents/Helpers"/*.app; do
-    [[ -d "$helper_app" ]] && sign_helper_app "$helper_app"
+    [[ -d "$helper_app" ]] || continue
+    if [[ "$PRESERVE_BROWSER_SIGNATURE" -eq 1 && "$(basename "$helper_app")" == "VaporBrowser.app" ]]; then
+      echo "Preserving the admitted VaporBrowser signature..."
+      codesign --verify --deep --strict "$helper_app"
+    else
+      sign_helper_app "$helper_app"
+    fi
   done
 fi
 sign_sparkle_framework "$SPARKLE_FW"
@@ -293,4 +324,7 @@ sign_item "$OUT_PATH"
 
 echo "Verifying code signature..."
 codesign --verify --deep --strict --verbose=2 "$OUT_PATH"
+if [[ "$PRESERVE_BROWSER_SIGNATURE" -eq 1 ]]; then
+  python3 "$ROOT_DIR/scripts/verify-embedded-browser.py" "$BROWSER_APP" "$OUT_PATH/Contents/Helpers/VaporBrowser.app"
+fi
 echo "Successfully bundled $OUT_PATH"

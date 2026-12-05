@@ -40,9 +40,13 @@ def ws_encode_frame(payload: bytes, opcode: int = 0x1) -> bytes:
     return bytes(header) + payload
 
 
-def ws_read_frame(conn: socket.socket) -> tuple[int, bytes] | None:
+def ws_read_frame(conn: socket.socket, buffered: bytearray | None = None) -> tuple[int, bytes] | None:
     def read_exact(n: int) -> bytes | None:
         buf = bytearray()
+        if buffered:
+            consumed = min(n, len(buffered))
+            buf.extend(buffered[:consumed])
+            del buffered[:consumed]
         while len(buf) < n:
             chunk = conn.recv(n - len(buf))
             if not chunk:
@@ -209,6 +213,8 @@ class ScenarioState:
                 "epoch": 1,
             },
         ]
+        self.browser_tab_counter = len(self.browser_tabs)
+        self.browser_shown_tab_id: str | None = None
 
     def snapshot_dict(self) -> dict[str, Any]:
         return {
@@ -610,6 +616,27 @@ def make_browser_handler(state: ScenarioState) -> type[BaseHTTPRequestHandler]:
                 with state.lock:
                     self.send_json({"ok": True, "data": list(state.browser_tabs)})
                 return
+            if "openTab" in req:
+                command = req["openTab"]
+                with state.lock:
+                    state.browser_tab_counter += 1
+                    tab = {"tabId": f"tab-{state.browser_tab_counter}", "profile": command.get("profile") or "default",
+                           "url": command["url"], "title": "", "epoch": 0}
+                    state.browser_tabs.append(tab)
+                self.send_json({"ok": True, "data": tab})
+                return
+            if "showWindow" in req:
+                command = req["showWindow"]
+                with state.lock:
+                    tab_id = command.get("tabId") or (state.browser_tabs[-1]["tabId"] if state.browser_tabs else None)
+                    exists = any(tab["tabId"] == tab_id for tab in state.browser_tabs)
+                    if exists:
+                        state.browser_shown_tab_id = tab_id if command.get("visible", True) else None
+                if exists:
+                    self.send_json({"ok": True, "data": {"message": "shown"}})
+                else:
+                    self.send_json({"ok": False, "error": "No matching tab to show"})
+                return
             if "closeTab" in req:
                 tab_id = req["closeTab"].get("tabId")
                 with state.lock:
@@ -661,7 +688,10 @@ def run_self_test() -> int:
         while b"\r\n\r\n" not in resp_buf:
             resp_buf += ws.recv(1024)
         assert b"101 Switching Protocols" in resp_buf
-        frame = ws_read_frame(ws)
+        # A single recv may include the handshake and part of the first frame.
+        # Preserve that prefix for both this frame and any coalesced next frame.
+        buffered = bytearray(resp_buf.split(b"\r\n\r\n", 1)[1])
+        frame = ws_read_frame(ws, buffered)
         assert frame is not None and json.loads(frame[1])["type"] == "snapshot"
 
         conn.request(
@@ -672,7 +702,7 @@ def run_self_test() -> int:
         )
         dispatched = json.loads(conn.getresponse().read())
         assert dispatched["task"]["prompt"] == "Smoke test prompt"
-        pushed = ws_read_frame(ws)
+        pushed = ws_read_frame(ws, buffered)
         assert pushed is not None and json.loads(pushed[1])["type"] == "task_updated"
         ws.close()
         conn.close()
@@ -693,6 +723,18 @@ def run_self_test() -> int:
         assert json.loads(bconn.getresponse().read())["ok"] is True
         bconn.request("POST", "/rpc", body=json.dumps({"listTabs": {}}), headers={"Content-Type": "application/json"})
         assert len(json.loads(bconn.getresponse().read())["data"]) == 1
+        bconn.request("POST", "/rpc", body=json.dumps({"showWindow": {"tabId": "tab-2", "visible": True}}),
+                      headers={"Content-Type": "application/json"})
+        assert json.loads(bconn.getresponse().read())["ok"] is True
+        assert state.browser_shown_tab_id == "tab-2"
+        bconn.request("POST", "/rpc", body=json.dumps({"openTab": {"url": "about:blank", "profile": "default"}}),
+                      headers={"Content-Type": "application/json"})
+        new_tab = json.loads(bconn.getresponse().read())["data"]
+        assert new_tab["url"] == "about:blank"
+        bconn.request("POST", "/rpc", body=json.dumps({"showWindow": {"tabId": new_tab["tabId"], "visible": True}}),
+                      headers={"Content-Type": "application/json"})
+        assert json.loads(bconn.getresponse().read())["ok"] is True
+        assert state.browser_shown_tab_id == new_tab["tabId"]
         bconn.close()
         print("scenario-server self-test passed")
         return 0

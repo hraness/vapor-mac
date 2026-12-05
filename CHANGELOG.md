@@ -2,9 +2,31 @@
 
 All notable changes to Vapor for macOS will be documented in this file.
 
+## 0.8.1
+
+- Share wire models, authenticated networking, secure token storage and visual components with a new iOS 17+ companion.
+- Connect the local Mac to Cloud Relay through device approval and secure CLI linking. Browse hosts, target dispatch and account actions, and recover revoked or expired access.
+- Add APNs signing configuration, push registration and host-aware notification navigation. The iOS app includes the canonical icon and fonts; signed distribution and physical-device delivery require separate release qualification.
+- Pin the Apple client to a contract fixture produced by the actual Worker integration test, and cover auth races and native subprocess cancellation.
+- Integrate the current obsidian native design with cloud subscription recovery. Open the local browser from the menu, preserve local-only reset recovery and wait for cancelled cloud linking before sign-out cleanup.
+- Stage the explicitly admitted Browser helper (`v0.4.2`) for signed releases, preserving exact source, checksums, Developer ID and notarization evidence. It keeps handoff pages open after **Return to agent** and no longer crashes when Vapor lists browser profiles before any tab is open.
+- Preserve vector provider artwork, model tier badges and usage freshness, with authenticated refresh scoped to the selected Mac and fenced across reconnects, and size smooth scroll documents at constrained viewport width so busy Home work summaries never clip. Keep the matte scroller overlaid on Macs without a trackpad so Home keeps its full width.
+
 ## 0.8.0
 
 - **License: FSL-1.1-MIT** — Vapor for macOS is now licensed under the Functional Source License with an MIT future license. Each release becomes MIT two years after it ships.
+
+## 0.7.2
+
+- Add vector provider icons, distinct provider colors, automatic usage sync and model tier badges.
+
+## 0.7.1
+
+- Preserve non-activating hotkey toggling, inline account setup and clearer overflow menus.
+
+## 0.7.0
+
+- Align the native app with the vapor.town obsidian design, OpenMono glyphs, precision usage meters and keycaps.
 
 ## 0.6.1
 

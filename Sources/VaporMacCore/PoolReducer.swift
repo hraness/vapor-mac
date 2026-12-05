@@ -277,6 +277,10 @@ public struct PoolState: Equatable, Sendable {
     public var leases: [Lease]
     public var tasks: [TaskRecord]
     public var projects: [ProjectInfo]
+    public var hosts: [HostSummary]
+    public var selectedHostId: String?
+    public var subscriptionRequired: Bool
+    public var upgradeURL: URL?
     public var metadata: [String: String]
     public var lastSnapshotAtSecs: UInt64?
     public var recentActivity: [ActivityEntry]
@@ -289,6 +293,10 @@ public struct PoolState: Equatable, Sendable {
         leases: [Lease] = [],
         tasks: [TaskRecord] = [],
         projects: [ProjectInfo] = [],
+        hosts: [HostSummary] = [],
+        selectedHostId: String? = nil,
+        subscriptionRequired: Bool = false,
+        upgradeURL: URL? = nil,
         metadata: [String: String] = [:],
         lastSnapshotAtSecs: UInt64? = nil,
         recentActivity: [ActivityEntry] = [],
@@ -300,11 +308,35 @@ public struct PoolState: Equatable, Sendable {
         self.leases = leases
         self.tasks = tasks
         self.projects = projects
+        self.hosts = hosts
+        self.selectedHostId = selectedHostId
+        self.subscriptionRequired = subscriptionRequired
+        self.upgradeURL = upgradeURL
         self.metadata = metadata
         self.lastSnapshotAtSecs = lastSnapshotAtSecs
         self.recentActivity = recentActivity
         self.nextActivitySeq = nextActivitySeq
         self.notificationPolicy = notificationPolicy
+    }
+
+    public var filteredTasks: [TaskRecord] {
+        guard let selectedHostId else { return tasks }
+        return tasks.filter { $0.hostId == selectedHostId }
+    }
+
+    public var filteredAccounts: [AccountRecord] {
+        guard let selectedHostId else { return accounts }
+        return accounts.filter { ($0.hostId ?? $0.pinnedHost) == selectedHostId }
+    }
+
+    public var filteredProjects: [ProjectInfo] {
+        guard let selectedHostId else { return projects }
+        return projects.filter { $0.hostId == selectedHostId }
+    }
+
+    public func hostName(for hostId: String?) -> String? {
+        guard let hostId, !hostId.isEmpty else { return nil }
+        return hosts.first(where: { $0.hostId == hostId })?.name ?? hostId
     }
 
     public var hasInitialSnapshot: Bool {
@@ -381,6 +413,53 @@ public enum PoolReducer {
         }
     }
 
+    /// Replaces the connected Mac host list, ordering online hosts first then alphabetically.
+    public static func setHosts(state: inout PoolState, hosts: [HostSummary]) {
+        state.hosts = hosts.sorted { lhs, rhs in
+            if lhs.online != rhs.online {
+                return lhs.online && !rhs.online
+            }
+            let cmp = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
+            if cmp != .orderedSame {
+                return cmp == .orderedAscending
+            }
+            return lhs.hostId < rhs.hostId
+        }
+        if let selected = state.selectedHostId,
+           !state.hosts.isEmpty,
+           !state.hosts.contains(where: { $0.hostId == selected }) {
+            state.selectedHostId = nil
+        }
+    }
+
+    /// Selects a host filter (`nil` shows all connected hosts).
+    public static func selectHost(state: inout PoolState, hostId: String?) {
+        state.selectedHostId = hostId
+    }
+
+    /// Records a `402 Payment Required` subscription gate with an optional upgrade URL.
+    public static func markSubscriptionRequired(
+        state: inout PoolState,
+        upgradeURL: URL? = RelayConnectionMode.defaultPricingURL
+    ) {
+        state.accounts = []
+        state.leases = []
+        state.tasks = []
+        state.projects = []
+        state.hosts = []
+        state.metadata = [:]
+        state.lastSnapshotAtSecs = nil
+        state.connection = .disconnected
+        state.subscriptionRequired = true
+        state.upgradeURL = upgradeURL ?? RelayConnectionMode.defaultPricingURL
+    }
+
+    /// Clears any active subscription gate once the user upgrades or disconnects.
+    public static func clearSubscriptionRequired(state: inout PoolState) {
+        state.subscriptionRequired = false
+        state.upgradeURL = nil
+    }
+
     /// Deterministically sorts tasks: active tasks first (`updatedAtSecs` desc), then
     /// exited/failed tasks (`updatedAtSecs` desc), tie-breaking by `createdAtSecs` desc and `id` asc,
     /// capped at `limit`.
@@ -412,7 +491,8 @@ public enum PoolReducer {
     public static func reduce(
         state: inout PoolState,
         event: PoolEvent,
-        nowSecs: UInt64
+        nowSecs: UInt64,
+        hostId: String? = nil
     ) -> [NotificationIntent] {
         switch event {
         case .snapshot(let snapshot):
@@ -425,7 +505,7 @@ public enum PoolReducer {
             return []
 
         case .leaseAcquired(let lease):
-            if let idx = state.leases.firstIndex(where: { $0.token == lease.token }) {
+            if let idx = state.leases.firstIndex(where: { $0.token == lease.token && $0.hostId == lease.hostId }) {
                 state.leases[idx] = lease
             } else {
                 state.leases.append(lease)
@@ -433,11 +513,11 @@ public enum PoolReducer {
             return []
 
         case .leaseReleased(let token, _):
-            state.leases.removeAll { $0.token == token }
+            state.leases.removeAll { $0.token == token && (hostId == nil || $0.hostId == hostId) }
             return []
 
         case .accountUpdated(let account):
-            if let idx = state.accounts.firstIndex(where: { $0.id == account.id }) {
+            if let idx = state.accounts.firstIndex(where: { $0.hostIdentity == account.hostIdentity }) {
                 state.accounts[idx] = account
             } else {
                 state.accounts.append(account)
@@ -445,7 +525,7 @@ public enum PoolReducer {
             return []
 
         case .usageObserved(let accountId, _, let usage):
-            if let idx = state.accounts.firstIndex(where: { $0.id == accountId }) {
+            if let idx = state.accounts.firstIndex(where: { $0.id == accountId && (hostId == nil || $0.hostId == hostId) }) {
                 state.accounts[idx].usage = usage
             }
             return []
@@ -483,7 +563,7 @@ public enum PoolReducer {
             return []
 
         case .limitHit(let sessionId, let accountId, let provider, let reason):
-            if let idx = state.accounts.firstIndex(where: { $0.id == accountId }) {
+            if let idx = state.accounts.firstIndex(where: { $0.id == accountId && (hostId == nil || $0.hostId == hostId) }) {
                 if case .limited(let existingReset, _) = state.accounts[idx].readiness {
                     state.accounts[idx].readiness = .limited(resetsAtSecs: existingReset, reason: reason)
                 } else {

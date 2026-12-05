@@ -2,6 +2,7 @@ import AppKit
 import Observation
 import SwiftUI
 import VaporMacCore
+import VaporUI
 
 // MARK: - Custom Rex-Native Floating Menu System (Zero Stock NSMenu / NSPopover)
 
@@ -365,7 +366,7 @@ struct VaporMenuOverlayHost: View {
     }
 
     private func computeLayout(for menu: VaporMenuPresentation, in containerSize: CGSize) -> MenuLayout {
-        let measureFont = NSFont(name: VaporFonts.regularPostScriptName, size: 12)
+        let measureFont = NSFont(name: VaporFontRegistry.regularPostScriptName, size: 12)
             ?? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         let widestRowPx = menu.items.map { item -> CGFloat in
             let titleWidth = (item.title as NSString).size(withAttributes: [.font: measureFont]).width

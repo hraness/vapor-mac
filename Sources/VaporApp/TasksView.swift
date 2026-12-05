@@ -1,5 +1,6 @@
 import SwiftUI
 import VaporMacCore
+import VaporUI
 
 /// Attention-needed work precedes accounts; completed history follows them.
 struct TasksView: View {
@@ -7,29 +8,37 @@ struct TasksView: View {
     let overlayCoordinator: VaporOverlayCoordinator
     let completedOnly: Bool
 
+    private var visibleTasks: [TaskRecord] {
+        store.state.filteredTasks
+    }
+
     private var blockedTasks: [TaskRecord] {
-        store.state.tasks.filter { $0.state == .waiting || $0.state == .failed }
+        visibleTasks.filter { $0.state == .waiting || $0.state == .failed }
     }
 
     private var workingTasks: [TaskRecord] {
-        store.state.tasks.filter { $0.state == .working || $0.state == .launching }
+        visibleTasks.filter { $0.state == .working || $0.state == .launching }
     }
 
     private var doneTasks: [TaskRecord] {
-        store.state.tasks.filter {
+        visibleTasks.filter {
             $0.state != .waiting && $0.state != .failed && $0.state != .working && $0.state != .launching
         }
     }
 
+    private var showHostBadges: Bool {
+        store.state.hosts.count > 1 || visibleTasks.contains(where: { $0.hostId != nil })
+    }
+
     var body: some View {
-        if !store.state.tasks.isEmpty {
+        if !visibleTasks.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
                 if !completedOnly && !blockedTasks.isEmpty {
                     VaporSectionHeader("Blocked", dotColor: VaporTheme.err)
                         .padding(.horizontal, VaporTheme.horizontalMargin)
                     VStack(spacing: 2) {
                         ForEach(blockedTasks) { task in
-                            TaskRowView(task: task, store: store, overlayCoordinator: overlayCoordinator)
+                            TaskRowView(task: task, store: store, showHostBadge: showHostBadges, overlayCoordinator: overlayCoordinator)
                         }
                     }
                     .padding(.horizontal, 6)
@@ -40,7 +49,7 @@ struct TasksView: View {
                         .padding(.horizontal, VaporTheme.horizontalMargin)
                     VStack(spacing: 2) {
                         ForEach(workingTasks) { task in
-                            TaskRowView(task: task, store: store, overlayCoordinator: overlayCoordinator)
+                            TaskRowView(task: task, store: store, showHostBadge: showHostBadges, overlayCoordinator: overlayCoordinator)
                         }
                     }
                     .padding(.horizontal, 6)
@@ -51,7 +60,7 @@ struct TasksView: View {
                         .padding(.horizontal, VaporTheme.horizontalMargin)
                     VStack(spacing: 2) {
                         ForEach(doneTasks) { task in
-                            TaskRowView(task: task, store: store, overlayCoordinator: overlayCoordinator)
+                            TaskRowView(task: task, store: store, showHostBadge: showHostBadges, overlayCoordinator: overlayCoordinator)
                         }
                     }
                     .padding(.horizontal, 6)
@@ -67,6 +76,7 @@ struct TasksView: View {
 private struct TaskRowView: View {
     let task: TaskRecord
     let store: PoolStore
+    let showHostBadge: Bool
     let overlayCoordinator: VaporOverlayCoordinator
     @State private var isHovering = false
 
@@ -81,65 +91,14 @@ private struct TaskRowView: View {
             Button {
                 Task { await store.focusTask(task) }
             } label: {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .center, spacing: 8) {
-                        VaporProviderBadge(provider: task.provider, compact: true)
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(task.title)
-                                .font(VaporFont.regular(12))
-                                .foregroundStyle(VaporTheme.ink)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-
-                            HStack(spacing: 6) {
-                                VaporModelTierBadge(
-                                    descriptor: modelDescriptor,
-                                    provider: task.provider
-                                )
-
-                                Text(rexLocationSubtitle)
-                                    .font(VaporFont.regular(11))
-                                    .foregroundStyle(VaporTheme.inkMuted)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Text(VaporTheme.relativeTime(since: task.updatedAtSecs, nowSecs: store.nowSecs))
-                            .font(VaporFont.regular(11.5))
-                            .monospacedDigit()
-                            .foregroundStyle(VaporTheme.inkMuted)
-                            .opacity(isHovering ? 0 : 1)
-                    }
-
-                    if shouldShowCallout {
-                        VStack(alignment: .leading, spacing: 3.5) {
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(calloutStatusColor)
-                                    .frame(width: 5, height: 5)
-                                Text(calloutStatusLabel)
-                                    .font(VaporFont.regular(11))
-                                    .foregroundStyle(calloutStatusColor)
-                            }
-
-                            Text(calloutBodyText)
-                                .font(VaporFont.regular(11.5))
-                                .foregroundStyle(VaporTheme.ink.opacity(0.88))
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 7.5)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(VaporTheme.calloutBg)
-                        )
-                    }
-                }
+                VaporTaskRowContent(
+                    task: task,
+                    nowSecs: store.nowSecs,
+                    hostName: showHostBadge ? store.state.hostName(for: task.hostId) : nil,
+                    hideTimestamp: isHovering,
+                    compact: true,
+                    modelDescriptor: modelDescriptor
+                )
                 .padding(.horizontal, 8)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -193,50 +152,5 @@ private struct TaskRowView: View {
                 ),
             ]
         }
-    }
-
-    private var rexLocationSubtitle: String {
-        if let window = task.rexWindow, !window.isEmpty {
-            return "\(task.rexSession) / \(window)"
-        }
-        return task.rexSession
-    }
-
-    private var trimmedHeadline: String {
-        task.headline.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var shouldShowCallout: Bool {
-        switch task.state {
-        case .waiting, .failed:
-            return true
-        case .working, .launching:
-            return !trimmedHeadline.isEmpty
-        case .idle, .exited, .unknown:
-            return false
-        }
-    }
-
-    private var calloutStatusLabel: String {
-        switch task.state {
-        case .waiting: return "Waiting for input"
-        case .failed: return "Task failed"
-        case .working: return "Working"
-        case .launching: return "Launching"
-        case .idle, .exited, .unknown: return "Status"
-        }
-    }
-
-    private var calloutStatusColor: Color {
-        switch task.state {
-        case .waiting: return VaporTheme.warn
-        case .failed: return VaporTheme.err
-        case .working, .launching: return VaporTheme.rexBlue
-        case .idle, .exited, .unknown: return VaporTheme.inkMuted
-        }
-    }
-
-    private var calloutBodyText: String {
-        trimmedHeadline.isEmpty ? task.prompt : trimmedHeadline
     }
 }

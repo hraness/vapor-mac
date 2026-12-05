@@ -2,12 +2,17 @@ import AppKit
 import Foundation
 import SwiftUI
 import VaporMacCore
+import VaporUI
 
 /// Headless 2× Retina (`840×1080px`) visual verification snapshot renderer for `--render-snapshots <dir>`.
 @MainActor
 enum SnapshotRenderer {
     static func renderAll(to outputDir: String) throws -> [String] {
         VaporFonts.register()
+        guard VaporFontRegistry.isRegularAvailable, VaporFontRegistry.isBoldAvailable else {
+            throw NSError(domain: "VaporSnapshotRenderer", code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "The native journey requires both bundled OpenMono fonts."])
+        }
         let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
         try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
 
@@ -90,10 +95,75 @@ enum SnapshotRenderer {
                 store.state.connection = .disconnected
                 return AnyView(makeRoot(store: store))
             }),
+            ("08-cloud-host-control.png", {
+                let store = makeCloudStore(nowSecs: baseNow)
+                precondition(store.state.filteredAccounts.allSatisfy { $0.hostId == "studio" })
+                precondition(store.state.filteredTasks.allSatisfy { $0.hostId == "studio" })
+                return AnyView(makeRoot(store: store))
+            }),
+            ("09-cloud-subscription.png", {
+                let store = makeCloudStore(nowSecs: baseNow)
+                PoolReducer.markSubscriptionRequired(state: &store.state, upgradeURL: nil)
+                return AnyView(makeRoot(store: store))
+            }),
+            ("10-cloud-sign-in-recovery.png", {
+                let store = makeStore(nowSecs: baseNow, page: .settings, tab: .home, tasks: [])
+                store.cloudToken = nil
+                store.errorMessage = "Your sign-in expired. Sign in again to reconnect."
+                precondition(!store.isSignedInToCloud)
+                return AnyView(makeRoot(store: store))
+            }),
+            ("11-cloud-device-approval.png", {
+                let store = makeStore(nowSecs: baseNow, page: .settings, tab: .home, tasks: [])
+                store.cloudToken = nil
+                store.isSigningInToCloud = true
+                store.cloudAuthSession = DeviceAuthStartResponse(
+                    deviceCode: "fixture", userCode: "VAPR-1234", verificationUrl: "https://vapor.town/device",
+                    expiresAtMs: (baseNow + 600) * 1_000, interval: 3
+                )
+                return AnyView(makeRoot(store: store))
+            }),
+            ("12-browser-existing-tabs.png", {
+                let store = makeBrowserStore(nowSecs: baseNow)
+                return AnyView(makeRoot(store: store))
+            }),
+            ("13-browser-empty.png", {
+                let store = makeBrowserStore(nowSecs: baseNow)
+                store.browserStatus = .running(version: "0.3.0", tabs: [], profiles: [])
+                return AnyView(makeRoot(store: store))
+            }),
+            ("14-browser-stopped.png", {
+                let store = makeBrowserStore(nowSecs: baseNow)
+                store.browserStatus = .stopped(binaryPath: "/fixture/vapor-browser")
+                return AnyView(makeRoot(store: store))
+            }),
+            ("15-browser-missing.png", {
+                let store = makeBrowserStore(nowSecs: baseNow)
+                store.browserStatus = .notInstalled
+                return AnyView(makeRoot(store: store))
+            }),
+            ("16-browser-open-error.png", {
+                let store = makeBrowserStore(nowSecs: baseNow)
+                store.errorMessage = "This browser tab has closed. Refresh and choose another tab."
+                return AnyView(makeRoot(store: store))
+            }),
+            ("17-cloud-offline-recovery.png", {
+                let store = makeCloudStore(nowSecs: baseNow)
+                store.state.connection = .disconnected
+                precondition(store.connectionMode.isCloudRelay)
+                precondition(store.endpoint.isLocalLoopback)
+                return AnyView(makeRoot(store: store))
+            }),
+            ("18-cloud-account-setup.png", {
+                let store = makeCloudStore(nowSecs: baseNow)
+                store.isInlineAddExpanded = true
+                precondition(store.connectionMode.isCloudRelay && store.endpoint.isLocalLoopback)
+                return AnyView(makeRoot(store: store))
+            }),
             ("08-home-busy-multiline.png", {
                 let sample = sampleActiveTasks(nowSecs: baseNow)
                 let tasks = (0..<8).map { index in
-                    let task = sample[index % sample.count]
+                    let task = sample[index % 2]
                     return TaskRecord(
                         id: "busy-\(index)",
                         prompt: task.prompt,
@@ -120,6 +190,8 @@ enum SnapshotRenderer {
                     dispatchPrompt: "Inspect the router\nCheck the recovery path\nSummarize the findings",
                     selectedProject: "0thernet-oh-pin-20261119"
                 )
+                precondition(tasks.filter { $0.state == .waiting || $0.state == .failed }.count == 4)
+                precondition(tasks.filter { $0.state == .working || $0.state == .launching }.count == 4)
                 return AnyView(makeRoot(store: store))
             }),
             ("09-custom-provider-menu-open.png", {
@@ -392,6 +464,36 @@ enum SnapshotRenderer {
 
     // MARK: - Realistic Synthetic State
 
+    private static func makeBrowserStore(nowSecs: UInt64) -> PoolStore {
+        let store = makeStore(nowSecs: nowSecs, page: .pool, tab: .home, tasks: [])
+        store.state.accounts = [sampleAccounts(nowSecs: nowSecs)[0]]
+        return store
+    }
+
+    private static func makeCloudStore(nowSecs: UInt64) -> PoolStore {
+        let store = makeStore(nowSecs: nowSecs, page: .pool, tab: .home, tasks: [],
+            mode: .cloudRelay(baseURL: RelayConnectionMode.defaultCloudRelayURL, token: "fixture"))
+        store.useCloudRelay = true
+        store.cloudToken = "fixture"
+        store.cloudBilling = CloudBillingStatus(plan: "pro", active: true)
+        store.state.hosts = [
+            HostSummary(hostId: "studio", name: "Mac Studio", online: true, lastSeenSecs: nowSecs, projectCount: 1, activeTasks: 1),
+            HostSummary(hostId: "laptop", name: "MacBook", online: false, lastSeenSecs: nowSecs - 60, projectCount: 1, activeTasks: 0),
+        ]
+        store.state.selectedHostId = "studio"
+        let account = sampleAccounts(nowSecs: nowSecs)[0]
+        store.state.accounts = ["studio", "laptop"].map { host in
+            AccountRecord(id: account.id, label: account.label, provider: account.provider, hostId: host,
+                          readiness: account.readiness, usage: account.usage)
+        }
+        let task = sampleActiveTasks(nowSecs: nowSecs)[0]
+        store.state.tasks = [TaskRecord(id: task.id, prompt: task.prompt, title: task.title, provider: task.provider,
+            cwd: task.cwd, project: task.project, rexSession: task.rexSession, state: task.state,
+            headline: task.headline, createdAtSecs: task.createdAtSecs, updatedAtSecs: task.updatedAtSecs, hostId: "studio")]
+        store.state.projects = [ProjectInfo(name: "vapor", path: "/home/dev/src/vapor", activeRexSession: true, hostId: "studio")]
+        return store
+    }
+
     private static func makeStore(
         nowSecs: UInt64,
         page: PopoverPage,
@@ -399,10 +501,15 @@ enum SnapshotRenderer {
         tasks: [TaskRecord],
         dispatchPrompt: String = "",
         selectedProject: String? = nil,
-        browserTabs: [BrowserTab]? = nil
+        browserTabs: [BrowserTab]? = nil,
+        mode: RelayConnectionMode? = nil
     ) -> PoolStore {
-        let store = PoolStore()
-        store.daemonURLString = DaemonEndpoint.defaultLocal.rawString
+        // A replay must not load a real account or start lifecycle networking.
+        var environment = ProcessInfo.processInfo.environment
+        environment["VAPOR_DAEMON_URL"] = "http://127.0.0.1:7845"
+        let store = PoolStore(environment: environment, allowConnections: false,
+            storeCloudToken: { _ in }, linkCloudHost: { _, _ in }, clearCloudToken: {}, unlinkCloudHost: { _, _ in },
+            findBrowserExecutable: { nil }, startBrowserService: { _ in }, installBrowser: {}, connectionModeOverride: mode)
         store.nowSecs = nowSecs
         store.page = page
         store.selectedTab = tab

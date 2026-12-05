@@ -2,6 +2,7 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 import VaporMacCore
+import VaporUI
 
 struct SettingsView: View {
     let store: PoolStore
@@ -40,6 +41,11 @@ struct SettingsView: View {
 
             VaporSmoothScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    // Vapor Cloud Relay (`vapor.town`)
+                    cloudRelaySection
+
+                    VaporHairline()
+
                     // Daemon Endpoint
                     VStack(alignment: .leading, spacing: 8) {
                         Text("DAEMON ENDPOINT")
@@ -203,6 +209,124 @@ struct SettingsView: View {
             }
         }
         .background(VaporTheme.panelBg)
+    }
+
+    private var cloudRelaySection: some View {
+        let modeBinding = Binding<Bool>(
+            get: { store.useCloudRelay },
+            set: { store.setUseCloudRelay($0) }
+        )
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Vapor Cloud Relay (vapor.town)")
+                    .font(VaporFont.bold(12))
+                    .foregroundStyle(VaporTheme.inkMuted)
+                Spacer()
+                if let billing = store.cloudBilling {
+                    VaporMonoChip(
+                        text: billing.isPro ? "Pro" : billing.plan.capitalized,
+                        tint: billing.isPro ? VaporTheme.ok : VaporTheme.warn
+                    )
+                }
+            }
+
+            VaporMiniSegmented(
+                selection: modeBinding,
+                options: [
+                    VaporMiniSegmentedOption(
+                        id: false,
+                        label: "Local Daemon",
+                        accessibilityId: "vapor.settings.mode.local"
+                    ),
+                    VaporMiniSegmentedOption(
+                        id: true,
+                        label: "Cloud Relay",
+                        accessibilityId: "vapor.settings.mode.cloud"
+                    ),
+                ]
+            )
+
+            if store.isSignedInToCloud {
+                VStack(alignment: .leading, spacing: 8) {
+                    if store.isLinkingCloudHost {
+                        Text("Connecting this Mac…")
+                            .font(VaporFont.regular(12))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                    }
+                    if let error = store.cloudHostLinkError {
+                        Text(error)
+                            .font(VaporFont.regular(12))
+                            .foregroundStyle(VaporTheme.err)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Retry Connecting This Mac") {
+                            Task { await store.retryCloudHostLink() }
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                        .disabled(store.isLinkingCloudHost)
+                    }
+                    if let email = store.cloudBilling?.email, !email.isEmpty {
+                        Text(email)
+                            .font(VaporFont.regular(12.5))
+                            .foregroundStyle(VaporTheme.ink)
+                    } else {
+                        Text("Signed in to vapor.town")
+                            .font(VaporFont.regular(12.5))
+                            .foregroundStyle(VaporTheme.ink)
+                    }
+
+                    HStack(spacing: 8) {
+                        if store.cloudBilling?.isPro != true {
+                            let upgradeURL = store.cloudBilling?.upgradeUrl.flatMap(URL.init(string:))
+                                ?? RelayConnectionMode.defaultPricingURL
+                            Button("Upgrade ($10/mo)") {
+                                NSWorkspace.shared.open(upgradeURL)
+                            }
+                            .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
+                            .accessibilityIdentifier("vapor.settings.cloud.upgrade")
+                        }
+
+                        Button("Sign Out") {
+                            store.signOutOfCloud()
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .destructive, compact: true))
+                        .accessibilityIdentifier("vapor.settings.cloud.signOut")
+                    }
+                }
+            } else if store.isSigningInToCloud, let auth = store.cloudAuthSession {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Approve in browser with code:")
+                        .font(VaporFont.regular(12))
+                        .foregroundStyle(VaporTheme.inkMuted)
+
+                    HStack(spacing: 10) {
+                        Text(auth.userCode)
+                            .font(VaporFont.bold(15))
+                            .foregroundStyle(VaporTheme.ink)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(VaporTheme.calloutBg)
+                            )
+
+                        Button("Cancel") {
+                            store.cancelCloudSignIn()
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                    }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Button("Sign in to vapor.town") {
+                        Task { await store.startCloudSignIn() }
+                    }
+                    .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
+                    .disabled(store.isSigningInToCloud)
+                    .accessibilityIdentifier("vapor.settings.cloud.signIn")
+                }
+            }
+        }
     }
 
     private var subpageHeader: some View {
