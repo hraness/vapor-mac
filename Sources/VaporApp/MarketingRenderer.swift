@@ -149,15 +149,18 @@ enum MarketingRenderer {
         store.dispatchPrompt = dispatchPrompt
         store.selectedProject = selectedProject
         store.localDaemonPath = "/usr/local/bin/vapord"
+        // Fixed helper state, so the Settings line does not depend on the machine that renders.
+        store.localBrowserPath = "/Applications/Vapor.app/Contents/Helpers/VaporBrowser.app/Contents/MacOS/vapor-browser"
+        store.localClaudeResetPath = "/Applications/VaporClaudeReset.app/Contents/MacOS/vapor-plugin-claude-reset"
         store.selectedProvider = .claude
-        store.daemonVersion = "0.3.0"
+        store.daemonVersion = "0.4.0"
         store.state = PoolState(
             connection: .connected(hasInitialSnapshot: true),
             accounts: accounts,
             leases: [],
             tasks: tasks,
             projects: projects(),
-            metadata: ["daemon": "vapord", "version": "0.3.0"],
+            metadata: ["daemon": "vapord", "version": "0.4.0"],
             lastSnapshotAtSecs: nowSecs - 8,
             recentActivity: activity(nowSecs: nowSecs),
             nextActivitySeq: 12

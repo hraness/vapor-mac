@@ -44,7 +44,7 @@ That installs `Vapor.app` and the [`vapor`](https://github.com/hraness/vapor) co
 
 Then open Vapor. The first time, the menu says the local service is offline: press **Start Daemon** (it then starts at login). Choose **Sync Local Logins**, and press `⌘⇧V` from anywhere.
 
-The download holds the menu bar app only. [Vapor Browser](https://github.com/hraness/vapor-browser) and the [Claude reset helper](https://github.com/hraness/vapor-plugin-claude-reset) are separate, optional installs; the menu has a button that installs the browser.
+[Vapor Browser](https://github.com/hraness/vapor-browser) comes inside the app; **Open VaporBrowser** in the menu (`⌘⇧B`) starts it. The [Claude reset helper](https://github.com/hraness/vapor-plugin-claude-reset) is a separate, optional install.
 
 ## What the menu does
 
@@ -55,7 +55,7 @@ The download holds the menu bar app only. [Vapor Browser](https://github.com/hra
     <td width="33%"><img alt="The Activity tab: a limit hit, a switch to the next account, an available reset, sessions starting and ending." src="docs/images/activity.png" /></td>
   </tr>
   <tr>
-    <td><strong>Send a task.</strong> Type a prompt, choose a project or leave it on Auto, choose Claude or Codex, press <code>⌘↩</code>. Each task gets its own pane in <a href="https://www.superlogical.com/rex">Rex</a>, a terminal other programs can drive. Tasks waiting on you are listed first; click one to jump to its pane.</td>
+    <td><strong>Send a task.</strong> Type a prompt, choose a project or leave it on Auto, choose Claude or Codex, press <code>⌘↩</code>. Each task gets its own pane in <a href="https://www.superlogical.com/rex">Rex</a>, a terminal other programs can drive. Tasks waiting on you are listed first; click one to jump to its pane. Sessions you start yourself with <code>vapor claude</code> are listed too.</td>
     <td><strong>Watch every subscription.</strong> One row per account: 5-hour and weekly usage, the time until each resets, and the sessions running on it. The numbers come from Claude Code, Codex and Antigravity themselves.</td>
     <td><strong>See what happened.</strong> Activity lists limits, switches between accounts, resets and sessions. Notifications are off until you turn them on, and repeats are held back.</td>
   </tr>
@@ -67,7 +67,7 @@ The download holds the menu bar app only. [Vapor Browser](https://github.com/hra
   <tr>
     <td><strong>Add an account.</strong> <em>Sync local</em> finds the accounts you are signed in to. <em>Add account</em> makes a separate sign-in for a second or third Claude or Codex subscription and opens the vendor's own sign-in. Credentials stay where the vendor's CLI keeps them.</td>
     <td><strong>Claim a reset, pause an account.</strong> When a Codex account has a reset banked, or a Claude account looks eligible for one, its row shows <em>Claim Reset</em>. Codex resets are also claimed on their own at a limit. <em>Pause Routing</em> keeps new work off an account.</td>
-    <td><strong>Keep an eye on the browser.</strong> If <a href="https://github.com/hraness/vapor-browser">Vapor Browser</a> is running, the menu lists the tabs your agents have open and lets you close them. If it is not installed, the menu offers to install it.</td>
+    <td><strong>Keep an eye on the browser.</strong> If <a href="https://github.com/hraness/vapor-browser">Vapor Browser</a> is running, the menu lists the tabs your agents have open and lets you close them. <em>Open VaporBrowser</em> (<code>⌘⇧B</code>) starts it and brings its window forward.</td>
   </tr>
 </table>
 
@@ -93,6 +93,14 @@ Claiming a Claude reset from the menu also needs the small [Claude reset helper]
 
 When a Claude Code or Codex session started by Vapor hits its 5-hour or weekly limit, Vapor starts a new session on the account with the most room, in the same pane, and points it at a handoff file with the last 20 turns and a copy of the transcript. The menu records the switch in Activity. Antigravity does not report a limit, so its sessions stay on the account they started on. [How switching works](https://vapor.town/docs/in-place-rotation).
 
+## Several Macs (Vapor Pro)
+
+<img alt="Vapor settings: a Local Daemon and Cloud Relay switch with a Sign in to vapor.town button, the daemon endpoint, Launch at Login, Notifications, and buttons to import accounts, copy diagnostics and check for updates." src="docs/images/settings.png" width="396" align="right" />
+
+Cloud Relay uses a Vapor Pro account on [vapor.town](https://vapor.town/pricing). In Settings, sign in and approve the short device code to connect the local Mac. The current Vapor CLI and daemon must be installed; the app passes the approved token through stdin, then configures and restarts the daemon. Tokens stay in Keychain and the daemon's owner-only configuration.
+
+The host picker scopes tasks, projects and account actions to a specific Mac. Admission and session limits remain local to each host; this version does not provide a distributed quota ledger. Rex handles remote terminal access separately.
+
 ## Architecture
 
 Vapor for macOS is split into two SwiftPM targets:
@@ -105,10 +113,6 @@ Vapor for macOS is split into two SwiftPM targets:
 Because `VaporMacCore` has zero Apple-only imports, `VaporMacCoreTests` (including wire contract tests and 500-seed DST) run on `ubuntu-latest` (`swift:6.0-jammy`) on every push and pull request. The `macos-15` compile job runs only when a PR touches `Sources/VaporApp/**`, `Package.swift`, or `scripts/**` (and on `main`), keeping CI fast and cost-disciplined.
 
 ## Development
-
-Cloud Relay uses a Vapor Pro account on [vapor.town](https://vapor.town/pricing). In Settings, sign in and approve the short device code to connect the local Mac. The current Vapor CLI and daemon must be installed; the app passes the approved token through stdin, then configures and restarts the daemon. Tokens stay in Keychain and the daemon's owner-only configuration.
-
-The host picker scopes tasks, projects and account actions to a specific Mac. Admission and session limits remain local to each host; this version does not provide a distributed quota ledger. Rex handles remote terminal access separately.
 
 The iOS 17+ companion lives in `Sources/VaporIOS` and shares `VaporMacCore` and `VaporUI`. Generate and compile it with `bash scripts/check-ios.sh` (Xcode and XcodeGen required). Its APNs entitlement selects the matching development or production environment. A signed archive, App Store Connect app record and physical-device push verification are required for distribution; a simulator compile alone does not qualify live APNs delivery.
 
