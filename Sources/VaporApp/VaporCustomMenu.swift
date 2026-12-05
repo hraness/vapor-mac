@@ -9,6 +9,7 @@ struct VaporMenuItem: Identifiable {
     let id: String
     let title: String
     var subtitle: String? = nil
+    var providerIcon: ProviderKind? = nil
     var dotColor: Color? = nil
     var glyph: VaporGlyph? = nil
     var isSelected: Bool = false
@@ -371,7 +372,7 @@ struct VaporMenuOverlayHost: View {
             let subWidth: CGFloat = item.subtitle.map {
                 ($0 as NSString).size(withAttributes: [.font: measureFont]).width + 18
             } ?? 0
-            let leadingWidth: CGFloat = (item.dotColor != nil || item.glyph != nil) ? 22 : 0
+            let leadingWidth: CGFloat = (item.providerIcon != nil || item.dotColor != nil || item.glyph != nil) ? 24 : 0
             let trailingCheckWidth: CGFloat = item.isSelected ? 22 : 6
             return ceil(titleWidth + subWidth + leadingWidth + trailingCheckWidth + 28)
         }.max() ?? 140
@@ -496,7 +497,10 @@ private struct VaporMenuRow: View {
     var body: some View {
         Button(action: onSelect) {
             HStack(spacing: 8) {
-                if let dotColor = item.dotColor {
+                if let provider = item.providerIcon {
+                    VaporProviderIcon(provider: provider, size: 13.5)
+                        .frame(width: 15, alignment: .center)
+                } else if let dotColor = item.dotColor {
                     Circle()
                         .fill(dotColor)
                         .frame(width: 6, height: 6)

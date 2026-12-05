@@ -46,7 +46,7 @@ struct InlineAddAccountSection: View {
                 HStack(spacing: 7) {
                     VaporGlyphIcon(glyph: .add, size: 14)
                         .foregroundStyle(isRowHovered ? VaporTheme.ink : VaporTheme.inkMuted)
-                        .frame(width: 18, height: 18)
+                        .frame(width: 20, height: 20)
                     Text("Add account")
                         .font(VaporFont.regular(12))
                         .foregroundStyle(isRowHovered ? VaporTheme.ink : VaporTheme.inkMuted)
@@ -124,8 +124,8 @@ struct InlineAddAccountSection: View {
                 VaporMiniSegmented(
                     selection: $provider,
                     options: [
-                        VaporMiniSegmentedOption(id: .claude, label: "Claude"),
-                        VaporMiniSegmentedOption(id: .codex, label: "Codex"),
+                        VaporMiniSegmentedOption(id: .claude, label: "Claude", provider: .claude),
+                        VaporMiniSegmentedOption(id: .codex, label: "Codex", provider: .codex),
                     ]
                 )
 

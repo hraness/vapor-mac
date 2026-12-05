@@ -77,7 +77,9 @@ enum SnapshotRenderer {
                         state: .exited,
                         headline: "Finished",
                         createdAtSecs: task.createdAtSecs,
-                        updatedAtSecs: task.updatedAtSecs
+                        updatedAtSecs: task.updatedAtSecs,
+                        tier: task.tier,
+                        model: task.model
                     )
                 }
                 let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: tasks)
@@ -105,7 +107,9 @@ enum SnapshotRenderer {
                         state: task.state,
                         headline: task.headline,
                         createdAtSecs: task.createdAtSecs,
-                        updatedAtSecs: task.updatedAtSecs
+                        updatedAtSecs: task.updatedAtSecs,
+                        tier: task.tier,
+                        model: task.model
                     )
                 }
                 let store = makeStore(
@@ -138,7 +142,7 @@ enum SnapshotRenderer {
                         VaporMenuItem(
                             id: "provider.\(provider.rawValue)",
                             title: provider.displayName,
-                            dotColor: VaporTheme.providerColor(provider),
+                            providerIcon: provider,
                             isSelected: store.selectedProvider == provider,
                             action: {}
                         )
@@ -212,6 +216,91 @@ enum SnapshotRenderer {
             ("15-inline-add-account-open.png", {
                 let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: [], browserTabs: [])
                 store.isInlineAddExpanded = true
+                return AnyView(makeRoot(store: store))
+            }),
+            ("16-active-tasks-model-tiers.png", {
+                let tierTasks = [
+                    TaskRecord(
+                        id: "tier-heavy-claude",
+                        prompt: "Design lock-free ring buffer in vapor-core",
+                        title: "lockfree-ring-buffer",
+                        provider: .claude,
+                        cwd: "/home/dev/src/vapor",
+                        project: "vapor",
+                        rexSession: "vapor",
+                        rexWindow: "core",
+                        accountId: "claude:work",
+                        sessionId: "sess-t1",
+                        state: .working,
+                        headline: "",
+                        createdAtSecs: baseNow - 240,
+                        updatedAtSecs: baseNow - 8,
+                        tier: .frontier,
+                        model: "claude-opus-4-6"
+                    ),
+                    TaskRecord(
+                        id: "tier-heavy-codex",
+                        prompt: "Prove fencing token monotonicity in state machine",
+                        title: "fencing-token-proof",
+                        provider: .codex,
+                        cwd: "/home/dev/src/vapor",
+                        project: "vapor",
+                        rexSession: "vapor",
+                        rexWindow: "sim",
+                        accountId: "codex:team",
+                        sessionId: "sess-t2",
+                        state: .working,
+                        headline: "",
+                        createdAtSecs: baseNow - 190,
+                        updatedAtSecs: baseNow - 19,
+                        tier: .frontier,
+                        model: "o3"
+                    ),
+                    TaskRecord(
+                        id: "tier-std-claude",
+                        prompt: "Update Sparkle appcast release workflow",
+                        title: "sparkle-appcast-ci",
+                        provider: .claude,
+                        cwd: "/home/dev/src/vapor-mac",
+                        project: "vapor-mac",
+                        rexSession: "vapor-mac",
+                        rexWindow: "ci",
+                        accountId: "claude:work",
+                        sessionId: "sess-t3",
+                        state: .working,
+                        headline: "",
+                        createdAtSecs: baseNow - 95,
+                        updatedAtSecs: baseNow - 32,
+                        tier: .standard,
+                        model: "claude-sonnet-4-6"
+                    ),
+                    TaskRecord(
+                        id: "tier-light-agy",
+                        prompt: "Sync CLI changelog and docs examples",
+                        title: "sync-cli-docs",
+                        provider: .antigravity,
+                        cwd: "/home/dev/src/vapor",
+                        project: "vapor",
+                        rexSession: "vapor",
+                        rexWindow: "docs",
+                        accountId: "antigravity:local",
+                        sessionId: "sess-t4",
+                        state: .working,
+                        headline: "",
+                        createdAtSecs: baseNow - 50,
+                        updatedAtSecs: baseNow - 12,
+                        tier: .hydrogen,
+                        model: "gemini-2.5-flash"
+                    ),
+                ]
+                let store = makeStore(
+                    nowSecs: baseNow,
+                    page: .pool,
+                    tab: .home,
+                    tasks: tierTasks,
+                    browserTabs: []
+                )
+                store.state.accounts = Array(store.state.accounts.prefix(1))
                 return AnyView(makeRoot(store: store))
             }),
         ]
@@ -443,7 +532,9 @@ enum SnapshotRenderer {
                 state: .waiting,
                 headline: "Waiting for confirmation before updating lockfile",
                 createdAtSecs: nowSecs - 480,
-                updatedAtSecs: nowSecs - 30
+                updatedAtSecs: nowSecs - 30,
+                tier: .frontier,
+                model: "o3"
             ),
             TaskRecord(
                 id: "task-01",
@@ -461,7 +552,29 @@ enum SnapshotRenderer {
                 state: .working,
                 headline: "Aligning accounts & tasks to 14pt grid",
                 createdAtSecs: nowSecs - 135,
-                updatedAtSecs: nowSecs - 4
+                updatedAtSecs: nowSecs - 4,
+                tier: .frontier,
+                model: "claude-opus-4-6"
+            ),
+            TaskRecord(
+                id: "task-03",
+                prompt: "Refresh CLI usage flags documentation",
+                title: "docs-cli-flags",
+                provider: .antigravity,
+                cwd: "/home/dev/src/vapor",
+                project: "vapor",
+                rexSession: "vapor",
+                rexWindow: "docs",
+                rexBlock: "blk-14",
+                accountId: "antigravity:local",
+                sessionId: "sess-103",
+                pid: 4950,
+                state: .working,
+                headline: "",
+                createdAtSecs: nowSecs - 65,
+                updatedAtSecs: nowSecs - 12,
+                tier: .hydrogen,
+                model: "gemini-2.5-flash"
             ),
         ]
     }

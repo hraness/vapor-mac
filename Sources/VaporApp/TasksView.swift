@@ -71,6 +71,12 @@ private struct TaskRowView: View {
     @State private var isHovering = false
 
     var body: some View {
+        let modelDescriptor = TaskModelResolver.resolve(
+            task: task,
+            leases: store.state.leases,
+            accounts: store.state.accounts
+        )
+
         ZStack(alignment: .topTrailing) {
             Button {
                 Task { await store.focusTask(task) }
@@ -79,44 +85,57 @@ private struct TaskRowView: View {
                     HStack(alignment: .center, spacing: 8) {
                         VaporProviderBadge(provider: task.provider, compact: true)
 
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(task.title)
                                 .font(VaporFont.regular(12))
                                 .foregroundStyle(VaporTheme.ink)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
 
-                            Text(rexLocationSubtitle)
-                                .font(VaporFont.regular(12))
-                                .foregroundStyle(VaporTheme.inkMuted)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
+                            HStack(spacing: 6) {
+                                VaporModelTierBadge(
+                                    descriptor: modelDescriptor,
+                                    provider: task.provider
+                                )
+
+                                Text(rexLocationSubtitle)
+                                    .font(VaporFont.regular(11))
+                                    .foregroundStyle(VaporTheme.inkMuted)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                         Text(VaporTheme.relativeTime(since: task.updatedAtSecs, nowSecs: store.nowSecs))
-                            .font(VaporFont.regular(12))
+                            .font(VaporFont.regular(11.5))
                             .monospacedDigit()
                             .foregroundStyle(VaporTheme.inkMuted)
                             .opacity(isHovering ? 0 : 1)
                     }
 
                     if shouldShowCallout {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(calloutStatusLabel)
-                                .font(VaporFont.bold(12))
-                                .foregroundStyle(calloutStatusColor)
+                        VStack(alignment: .leading, spacing: 3.5) {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(calloutStatusColor)
+                                    .frame(width: 5, height: 5)
+                                Text(calloutStatusLabel)
+                                    .font(VaporFont.regular(11))
+                                    .foregroundStyle(calloutStatusColor)
+                            }
 
                             Text(calloutBodyText)
-                                .font(VaporFont.regular(12))
+                                .font(VaporFont.regular(11.5))
                                 .foregroundStyle(VaporTheme.ink.opacity(0.88))
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .padding(10)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7.5)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 .fill(VaporTheme.calloutBg)
                         )
                     }
@@ -133,8 +152,7 @@ private struct TaskRowView: View {
             Button {
                 Task { await store.dismissTask(id: task.id) }
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11.5, weight: .semibold))
+                VaporGlyphIcon(glyph: .close, size: 13)
                     .foregroundStyle(VaporTheme.inkMuted)
                     .frame(width: 24, height: 24)
                     .background(

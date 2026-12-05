@@ -49,8 +49,8 @@ struct AddAccountView: View {
                             VaporMiniSegmented(
                                 selection: $provider,
                                 options: [
-                                    VaporMiniSegmentedOption(id: .claude, label: "Claude"),
-                                    VaporMiniSegmentedOption(id: .codex, label: "Codex"),
+                                    VaporMiniSegmentedOption(id: .claude, label: "Claude", provider: .claude),
+                                    VaporMiniSegmentedOption(id: .codex, label: "Codex", provider: .codex),
                                 ]
                             )
                         }

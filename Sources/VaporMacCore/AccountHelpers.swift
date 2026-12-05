@@ -545,3 +545,261 @@ public enum DurationFormatter {
         return "\(days)d \(remainingHours)h"
     }
 }
+
+/// Formats calm, live usage-freshness metadata and decides when background sync is needed.
+public enum UsageFreshnessFormatter {
+    /// Latest usage observation timestamp across accounts, falling back to `lastSnapshotAtSecs`.
+    public static func latestSyncTimestamp(
+        accounts: [AccountRecord],
+        lastSnapshotAtSecs: UInt64?
+    ) -> UInt64? {
+        let maxObserved = accounts.compactMap { $0.usage?.observedAtSecs }.filter { $0 > 0 }.max()
+        if let maxObserved {
+            return maxObserved
+        }
+        if let snap = lastSnapshotAtSecs, snap > 0 {
+            return snap
+        }
+        return nil
+    }
+
+    /// True when a background usage sync should run automatically.
+    public static func shouldAutoSync(
+        accounts: [AccountRecord],
+        lastSnapshotAtSecs: UInt64?,
+        nowSecs: UInt64,
+        maxAgeSecs: UInt64 = 45
+    ) -> Bool {
+        guard !accounts.isEmpty else { return false }
+        let hasUnprobedReady = accounts.contains { $0.readiness.isReady && $0.usage == nil }
+        if hasUnprobedReady {
+            return true
+        }
+        guard let latest = latestSyncTimestamp(accounts: accounts, lastSnapshotAtSecs: lastSnapshotAtSecs) else {
+            return true
+        }
+        guard nowSecs > latest else { return false }
+        return (nowSecs - latest) >= maxAgeSecs
+    }
+
+    /// Calm human-readable freshness text for the `ACCOUNTS` header (e.g. `"synced just now"`, `"synced 24s ago"`, `"syncing…"`).
+    public static func formatFreshness(
+        accounts: [AccountRecord],
+        lastSnapshotAtSecs: UInt64?,
+        nowSecs: UInt64,
+        isSyncing: Bool
+    ) -> String? {
+        guard !accounts.isEmpty else { return nil }
+        if isSyncing {
+            return "syncing…"
+        }
+        guard let latest = latestSyncTimestamp(accounts: accounts, lastSnapshotAtSecs: lastSnapshotAtSecs) else {
+            return "awaiting sync"
+        }
+        if nowSecs <= latest || (nowSecs - latest) < 15 {
+            return "synced just now"
+        }
+        let elapsed = nowSecs - latest
+        if elapsed < 60 {
+            return "synced \(elapsed)s ago"
+        }
+        return "synced \(DurationFormatter.formatRemaining(seconds: elapsed)) ago"
+    }
+}
+
+/// Orthogonal model size / compute weight schematic (`1` = fast/light, `2` = balanced/standard, `3` = frontier/heavy).
+public enum ModelWeight: Int, CaseIterable, Comparable, Equatable, Hashable, Sendable {
+    case light = 1
+    case standard = 2
+    case heavy = 3
+
+    public static func < (lhs: ModelWeight, rhs: ModelWeight) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+
+    public var filledBars: Int { rawValue }
+
+    public var tierLabel: String {
+        switch self {
+        case .light: return "Light"
+        case .standard: return "Standard"
+        case .heavy: return "Heavy"
+        }
+    }
+}
+
+/// Resolved model size and display badge metadata for an active or completed task.
+public struct TaskModelDescriptor: Equatable, Hashable, Sendable {
+    public let weight: ModelWeight
+    public let shortLabel: String
+    public let tooltip: String
+
+    public init(weight: ModelWeight, shortLabel: String, tooltip: String) {
+        self.weight = weight
+        self.shortLabel = shortLabel
+        self.tooltip = tooltip
+    }
+}
+
+/// Resolves a task's model size schematic from `task.model`, `task.tier`, active `Lease`, or account frontier state.
+public enum TaskModelResolver {
+    public static func resolve(
+        task: TaskRecord,
+        leases: [Lease] = [],
+        accounts: [AccountRecord] = []
+    ) -> TaskModelDescriptor {
+        if let model = task.model?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !model.isEmpty,
+           let parsed = parseModelString(model, provider: task.provider) {
+            return parsed
+        }
+
+        let leaseTier = task.sessionId.flatMap { sid in
+            leases.first(where: { $0.sessionId == sid })?.tier
+        }
+        if let effectiveTier = task.tier ?? leaseTier {
+            if let hinted = scanTextForKnownFamily(task.prompt + " " + task.headline, provider: task.provider) {
+                return hinted
+            }
+            return descriptor(for: effectiveTier, provider: task.provider)
+        }
+
+        if let hinted = scanTextForKnownFamily(task.prompt + " " + task.headline, provider: task.provider) {
+            return hinted
+        }
+
+        if let accountId = task.accountId,
+           let account = accounts.first(where: { $0.id == accountId }),
+           account.activeFrontierSessions > 0 {
+            return descriptor(for: .frontier, provider: task.provider)
+        }
+
+        switch task.provider {
+        case .antigravity:
+            return TaskModelDescriptor(
+                weight: .light,
+                shortLabel: "Hydrogen",
+                tooltip: "Light model · Hydrogen (\(task.provider.displayName))"
+            )
+        case .claude, .codex, .unknown:
+            return TaskModelDescriptor(
+                weight: .standard,
+                shortLabel: "Standard",
+                tooltip: "Standard model · \(task.provider.displayName)"
+            )
+        }
+    }
+
+    public static func parseModelString(_ raw: String, provider: ProviderKind) -> TaskModelDescriptor? {
+        let lower = raw.lowercased()
+        if lower.contains("o4-mini") {
+            return TaskModelDescriptor(
+                weight: .light,
+                shortLabel: "o4-mini",
+                tooltip: "Light model · o4-mini (\(raw))"
+            )
+        }
+        if lower.contains("gpt-5") {
+            return TaskModelDescriptor(
+                weight: .standard,
+                shortLabel: "GPT-5",
+                tooltip: "Standard model · GPT-5 (\(raw))"
+            )
+        }
+
+        let tokens = Set(
+            lower.components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { !$0.isEmpty }
+        )
+        let candidates: [(token: String, weight: ModelWeight, label: String)] = [
+            ("fable", .heavy, "Fable"),
+            ("opus", .heavy, "Opus"),
+            ("sonnet", .standard, "Sonnet"),
+            ("haiku", .light, "Haiku"),
+            ("astra", .heavy, "Astra"),
+            ("o3", .heavy, "o3"),
+            ("o1", .heavy, "o1"),
+            ("mini", .light, "Mini"),
+            ("nano", .light, "Nano"),
+            ("sol", .standard, "Sol"),
+            ("terra", .standard, "Terra"),
+            ("luna", .light, "Luna"),
+            ("ultra", .heavy, "Ultra"),
+            ("pro", .heavy, "Pro"),
+            ("flash", .light, "Flash"),
+            ("hydrogen", .light, "Hydrogen"),
+            ("codex", .standard, "Codex"),
+            ("frontier", .heavy, "Frontier"),
+            ("standard", .standard, "Standard"),
+        ]
+
+        for entry in candidates where tokens.contains(entry.token) {
+            return TaskModelDescriptor(
+                weight: entry.weight,
+                shortLabel: entry.label,
+                tooltip: "\(entry.weight.tierLabel) model · \(entry.label) (\(raw))"
+            )
+        }
+        return nil
+    }
+
+    private static func descriptor(for tier: ModelTier, provider: ProviderKind) -> TaskModelDescriptor {
+        switch tier {
+        case .frontier:
+            return TaskModelDescriptor(
+                weight: .heavy,
+                shortLabel: "Frontier",
+                tooltip: "Heavy frontier tier · \(provider.displayName)"
+            )
+        case .standard:
+            return TaskModelDescriptor(
+                weight: .standard,
+                shortLabel: "Standard",
+                tooltip: "Standard balanced tier · \(provider.displayName)"
+            )
+        case .hydrogen:
+            return TaskModelDescriptor(
+                weight: .light,
+                shortLabel: "Hydrogen",
+                tooltip: "Fast lightweight tier · \(provider.displayName)"
+            )
+        case .unknown(let name):
+            if let parsed = parseModelString(name, provider: provider) {
+                return parsed
+            }
+            return TaskModelDescriptor(
+                weight: .standard,
+                shortLabel: name.capitalized,
+                tooltip: "\(name.capitalized) · \(provider.displayName)"
+            )
+        }
+    }
+
+    private static func scanTextForKnownFamily(_ text: String, provider: ProviderKind) -> TaskModelDescriptor? {
+        let tokens = Set(
+            text.lowercased()
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { !$0.isEmpty }
+        )
+        let exactFamilies: [(token: String, weight: ModelWeight, label: String)] = [
+            ("fable", .heavy, "Fable"),
+            ("opus", .heavy, "Opus"),
+            ("sonnet", .standard, "Sonnet"),
+            ("haiku", .light, "Haiku"),
+            ("astra", .heavy, "Astra"),
+            ("o3", .heavy, "o3"),
+            ("sol", .standard, "Sol"),
+            ("mini", .light, "Mini"),
+            ("flash", .light, "Flash"),
+            ("hydrogen", .light, "Hydrogen"),
+        ]
+        for item in exactFamilies where tokens.contains(item.token) {
+            return TaskModelDescriptor(
+                weight: item.weight,
+                shortLabel: item.label,
+                tooltip: "\(item.weight.tierLabel) model · \(item.label) (\(provider.displayName))"
+            )
+        }
+        return nil
+    }
+}

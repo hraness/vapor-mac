@@ -685,4 +685,174 @@ final class PoolReducerAndHelpersTests: XCTestCase {
         XCTAssertTrue(AccountDisplayFormatter.isSystemLogin("Codex (default)"))
         XCTAssertFalse(AccountDisplayFormatter.isSystemLogin("benzguo"))
     }
+
+    func testUsageFreshnessFormatterAndAutoSyncHeuristics() {
+        let now: UInt64 = 1_765_001_000
+        XCTAssertNil(
+            UsageFreshnessFormatter.formatFreshness(
+                accounts: [],
+                lastSnapshotAtSecs: now,
+                nowSecs: now,
+                isSyncing: false
+            )
+        )
+        XCTAssertFalse(
+            UsageFreshnessFormatter.shouldAutoSync(
+                accounts: [],
+                lastSnapshotAtSecs: 0,
+                nowSecs: now
+            )
+        )
+
+        let freshAccount = AccountRecord(
+            id: "claude:work",
+            label: "work",
+            provider: .claude,
+            readiness: .ready,
+            usage: UsageSnapshot(observedAtSecs: now - 8)
+        )
+        XCTAssertEqual(
+            UsageFreshnessFormatter.formatFreshness(
+                accounts: [freshAccount],
+                lastSnapshotAtSecs: now - 30,
+                nowSecs: now,
+                isSyncing: false
+            ),
+            "synced just now"
+        )
+        XCTAssertEqual(
+            UsageFreshnessFormatter.formatFreshness(
+                accounts: [freshAccount],
+                lastSnapshotAtSecs: now - 30,
+                nowSecs: now,
+                isSyncing: true
+            ),
+            "syncing…"
+        )
+        XCTAssertFalse(
+            UsageFreshnessFormatter.shouldAutoSync(
+                accounts: [freshAccount],
+                lastSnapshotAtSecs: now - 8,
+                nowSecs: now,
+                maxAgeSecs: 45
+            )
+        )
+
+        let staleAccount = AccountRecord(
+            id: "claude:work",
+            label: "work",
+            provider: .claude,
+            readiness: .ready,
+            usage: UsageSnapshot(observedAtSecs: now - 125)
+        )
+        XCTAssertEqual(
+            UsageFreshnessFormatter.formatFreshness(
+                accounts: [staleAccount],
+                lastSnapshotAtSecs: now - 125,
+                nowSecs: now,
+                isSyncing: false
+            ),
+            "synced 2m ago"
+        )
+        XCTAssertTrue(
+            UsageFreshnessFormatter.shouldAutoSync(
+                accounts: [staleAccount],
+                lastSnapshotAtSecs: now - 125,
+                nowSecs: now,
+                maxAgeSecs: 45
+            )
+        )
+    }
+
+    func testTaskModelResolverWeightsAndFamilies() {
+        let now: UInt64 = 1_765_001_000
+        let opusTask = TaskRecord(
+            id: "t1",
+            prompt: "refactor",
+            title: "refactor",
+            provider: .claude,
+            cwd: "/tmp",
+            project: "vapor",
+            rexSession: "vapor",
+            state: .working,
+            headline: "",
+            createdAtSecs: now,
+            updatedAtSecs: now,
+            tier: .frontier,
+            model: "claude-opus-4-6"
+        )
+        let opusDesc = TaskModelResolver.resolve(task: opusTask)
+        XCTAssertEqual(opusDesc.weight, .heavy)
+        XCTAssertEqual(opusDesc.shortLabel, "Opus")
+        XCTAssertEqual(opusDesc.weight.filledBars, 3)
+
+        let sonnetTask = TaskRecord(
+            id: "t2",
+            prompt: "lint",
+            title: "lint",
+            provider: .claude,
+            cwd: "/tmp",
+            project: "vapor",
+            rexSession: "vapor",
+            state: .working,
+            headline: "",
+            createdAtSecs: now,
+            updatedAtSecs: now,
+            tier: .standard,
+            model: "claude-sonnet-4-6"
+        )
+        let sonnetDesc = TaskModelResolver.resolve(task: sonnetTask)
+        XCTAssertEqual(sonnetDesc.weight, .standard)
+        XCTAssertEqual(sonnetDesc.shortLabel, "Sonnet")
+        XCTAssertEqual(sonnetDesc.weight.filledBars, 2)
+
+        let flashTask = TaskRecord(
+            id: "t3",
+            prompt: "docs",
+            title: "docs",
+            provider: .antigravity,
+            cwd: "/tmp",
+            project: "vapor",
+            rexSession: "vapor",
+            state: .working,
+            headline: "",
+            createdAtSecs: now,
+            updatedAtSecs: now,
+            tier: .hydrogen,
+            model: "gemini-2.5-flash"
+        )
+        let flashDesc = TaskModelResolver.resolve(task: flashTask)
+        XCTAssertEqual(flashDesc.weight, .light)
+        XCTAssertEqual(flashDesc.shortLabel, "Flash")
+        XCTAssertEqual(flashDesc.weight.filledBars, 1)
+
+        // Fallback to Lease.tier when task.model / task.tier are nil
+        let leasedTask = TaskRecord(
+            id: "t4",
+            prompt: "audit router",
+            title: "audit-router",
+            provider: .codex,
+            cwd: "/tmp",
+            project: "vapor",
+            rexSession: "vapor",
+            sessionId: "sess-99",
+            state: .working,
+            headline: "",
+            createdAtSecs: now,
+            updatedAtSecs: now
+        )
+        let lease = Lease(
+            token: 1,
+            sessionId: "sess-99",
+            hostId: "h1",
+            accountId: "codex:team",
+            provider: .codex,
+            tier: .frontier,
+            acquiredAtSecs: now - 10,
+            expiresAtSecs: now + 290
+        )
+        let leasedDesc = TaskModelResolver.resolve(task: leasedTask, leases: [lease])
+        XCTAssertEqual(leasedDesc.weight, .heavy)
+        XCTAssertEqual(leasedDesc.shortLabel, "Frontier")
+    }
 }

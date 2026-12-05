@@ -7,12 +7,36 @@ final class WireContractTests: XCTestCase {
     private let encoder = JSONEncoder()
 
     func testVaporMacVersionConstants() {
-        XCTAssertEqual(VaporMacVersion.current, "0.7.1")
-        XCTAssertEqual(VaporMacVersion.buildNumber, "14")
+        XCTAssertEqual(VaporMacVersion.current, "0.7.2")
+        XCTAssertEqual(VaporMacVersion.buildNumber, "15")
         XCTAssertEqual(
             VaporMacVersion.sparklePublicKey,
             "q3Sn8WkrC5wZWxnaTYiCt/EMw2ioJXjHJ+vm21jgf2Q="
         )
+    }
+
+    func testSixSlotProviderPaletteSeparation() {
+        XCTAssertEqual(ProviderPaletteSlot.allCases.count, 6)
+        XCTAssertEqual(ProviderPaletteSlot.slot(for: .claude), .slot1Claude)
+        XCTAssertEqual(ProviderPaletteSlot.slot(for: .codex), .slot2Codex)
+        XCTAssertEqual(ProviderPaletteSlot.slot(for: .antigravity), .slot3Antigravity)
+
+        let activeSlots: Set<ProviderPaletteSlot> = [
+            ProviderPaletteSlot.slot(for: .claude),
+            ProviderPaletteSlot.slot(for: .codex),
+            ProviderPaletteSlot.slot(for: .antigravity),
+        ]
+        XCTAssertEqual(activeSlots.count, 3)
+
+        // Known and arbitrary future providers must land in the 3 reserved slots (4, 5, 6), never colliding with 1..3.
+        for future in ["gemini", "kimi", "deepseek", "grok", "mistral", "future-agent-x", "future-agent-y"] {
+            let slot = ProviderPaletteSlot.slot(for: .unknown(future))
+            XCTAssertTrue(slot.isReservedFutureSlot, "Expected reserved slot for \(future), got \(slot)")
+            XCTAssertFalse(activeSlots.contains(slot))
+        }
+        XCTAssertEqual(ProviderPaletteSlot.slot(for: .unknown("gemini")), .slot4ReservedA)
+        XCTAssertEqual(ProviderPaletteSlot.slot(for: .unknown("kimi")), .slot5ReservedB)
+        XCTAssertEqual(ProviderPaletteSlot.slot(for: .unknown("deepseek")), .slot6ReservedC)
     }
 
     func testHealthResponseDecoding() throws {

@@ -56,6 +56,7 @@ final class PoolStore {
     var isInlineAddExpanded = false
     var nowSecs: UInt64 = UInt64(Date().timeIntervalSince1970)
     var isBusy = false
+    var isSyncingUsage = false
     var errorMessage: String? {
         didSet {
             if let errorMessage, !errorMessage.isEmpty {
@@ -84,6 +85,7 @@ final class PoolStore {
                 startTickTimer()
                 if case .connected = state.connection {
                     refreshTasksAndProjects()
+                    maybeAutoSyncUsage(maxAgeSecs: 45)
                 }
                 refreshBrowserStatus()
             } else {
@@ -119,6 +121,8 @@ final class PoolStore {
     private var tickTask: Task<Void, Never>?
     private var refreshTasksTask: Task<Void, Never>?
     private var refreshBrowserTask: Task<Void, Never>?
+    private var syncUsageTask: Task<Void, Never>?
+    private var lastUsageSyncAttemptSecs: UInt64 = 0
     private var browserRefreshGeneration: UInt64 = 0
     private var taskMutationGeneration: UInt64 = 0
     private var lastReportedBadge: PoolBadgeState = .offline
@@ -389,6 +393,9 @@ final class PoolStore {
                         notifyBadgeIfNeeded()
                         if shouldFetchTasksAndProjects {
                             refreshTasksAndProjects()
+                            if isPopoverOpen {
+                                maybeAutoSyncUsage(maxAgeSecs: 45)
+                            }
                         }
                         if notificationsEnabled {
                             for intent in intents {
@@ -549,12 +556,86 @@ final class PoolStore {
 
     // MARK: - HTTP Actions
 
+    func maybeAutoSyncUsage(maxAgeSecs: UInt64 = 45, minAttemptGapSecs: UInt64 = 30) {
+        guard case .connected = state.connection, !isSyncingUsage else { return }
+        let now = UInt64(Date().timeIntervalSince1970)
+        if lastUsageSyncAttemptSecs > 0 && now > lastUsageSyncAttemptSecs && (now - lastUsageSyncAttemptSecs) < minAttemptGapSecs {
+            return
+        }
+        guard UsageFreshnessFormatter.shouldAutoSync(
+            accounts: state.accounts,
+            lastSnapshotAtSecs: state.lastSnapshotAtSecs,
+            nowSecs: now,
+            maxAgeSecs: maxAgeSecs
+        ) else {
+            return
+        }
+        syncUsageTask?.cancel()
+        syncUsageTask = Task { [weak self] in
+            await self?.syncUsage(userInitiated: false)
+        }
+    }
+
     func probeNow() async {
+        await syncUsage(userInitiated: true)
+    }
+
+    func syncUsage(userInitiated: Bool = false) async {
+        guard !isSyncingUsage else { return }
+        isSyncingUsage = true
+        let startSecs = UInt64(Date().timeIntervalSince1970)
+        lastUsageSyncAttemptSecs = startSecs
+        let previousLatest = UsageFreshnessFormatter.latestSyncTimestamp(
+            accounts: state.accounts,
+            lastSnapshotAtSecs: state.lastSnapshotAtSecs
+        )
         let start = Date()
-        await performBusyAction(eventName: "probe_now") {
-            _ = try await self.sendRequest(method: "POST", path: "/v1/probe")
+        defer { isSyncingUsage = false }
+
+        do {
+            let data = try await sendRequest(
+                method: "POST",
+                path: "/v1/probe",
+                timeoutInterval: 45
+            )
+            let now = UInt64(Date().timeIntervalSince1970)
+            if let snapshot = try? JSONDecoder().decode(PoolSnapshot.self, from: data) {
+                _ = PoolReducer.reduce(state: &state, event: .snapshot(snapshot), nowSecs: now)
+                notifyBadgeIfNeeded()
+            }
+            nowSecs = now
             let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
-            self.recorder.record(level: .info, event: "probe_now", detail: "ok", ms: elapsedMs)
+            recorder.record(
+                level: .info,
+                event: userInitiated ? "probe_now" : "auto_sync_usage",
+                detail: "ok",
+                ms: elapsedMs
+            )
+        } catch {
+            if Task.isCancelled { return }
+            let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
+            recorder.record(
+                level: .warn,
+                event: userInitiated ? "probe_now_failed" : "auto_sync_usage_failed",
+                detail: error.localizedDescription,
+                ms: elapsedMs
+            )
+            let currentLatest = UsageFreshnessFormatter.latestSyncTimestamp(
+                accounts: state.accounts,
+                lastSnapshotAtSecs: state.lastSnapshotAtSecs
+            )
+            let receivedPartialUpdates = (currentLatest ?? 0) > (previousLatest ?? 0)
+            if userInitiated && !receivedPartialUpdates {
+                showNotice(
+                    VaporNotice(
+                        tone: .warning,
+                        message: "Usage sync is taking longer than usual — Vapor will update automatically in the background.",
+                        primaryAction: VaporNoticeAction(label: "Retry") { [weak self] in
+                            Task { await self?.syncUsage(userInitiated: true) }
+                        }
+                    )
+                )
+            }
         }
     }
 
@@ -1218,12 +1299,20 @@ final class PoolStore {
         }
     }
 
-    private func sendRequest(method: String, path: String, body: Data? = nil) async throws -> Data {
+    private func sendRequest(
+        method: String,
+        path: String,
+        body: Data? = nil,
+        timeoutInterval: TimeInterval? = nil
+    ) async throws -> Data {
         guard let url = endpointURL(path: path) else {
             throw URLError(.badURL)
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
+        if let timeoutInterval {
+            request.timeoutInterval = timeoutInterval
+        }
         if let body {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -1279,6 +1368,9 @@ final class PoolStore {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled else { return }
                 self.nowSecs = UInt64(Date().timeIntervalSince1970)
+                if self.isPopoverOpen {
+                    self.maybeAutoSyncUsage(maxAgeSecs: 90, minAttemptGapSecs: 60)
+                }
             }
         }
     }
