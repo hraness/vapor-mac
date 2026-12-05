@@ -49,7 +49,17 @@ final class RemoteAttachmentTests: XCTestCase {
     }
 
     @MainActor
-    private func makeStore(selectedHost: String) -> (PoolStore, URLSession) {
+    func testWithOneMacTheHiddenPickerIsNotRequired() async {
+        let (store, session) = makeStore(selectedHost: nil)
+        defer { session.invalidateAndCancel() }
+        store.state.hosts = [HostSummary(hostId: "host_this_mac", name: "This Mac", online: true,
+                                         lastSeenSecs: 1, projectCount: 0, activeTasks: 0)]
+        await store.dispatchTask()
+        XCTAssertEqual(RemoteAttachmentProtocol.fixture.relayPaths, ["/api/relay/v1/dispatch"])
+    }
+
+    @MainActor
+    private func makeStore(selectedHost: String?) -> (PoolStore, URLSession) {
         RemoteAttachmentProtocol.fixture.reset()
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RemoteAttachmentProtocol.self]

@@ -186,6 +186,9 @@ final class PoolStore {
     private var cloudAuthGeneration = UUID()
     private var cloudCleanupTask: Task<Void, Never>?
     private var cloudExpiryCheck: Task<Void, Never>?
+    private var cloudExpiryOperation: UUID?
+    /// The shown error, when it came from the daemon being unreachable.
+    private var connectionErrorMessage: String?
     var cloudExpiryConfirmDelay: Duration = .seconds(3)
     private var syncUsageTask: Task<Void, Never>?
     private var lastUsageSyncAttemptSecs: UInt64 = 0
@@ -588,24 +591,32 @@ final class PoolStore {
         guard let token = cloudToken, cloudExpiryCheck == nil else { return }
         let checkClient = client
         let delay = cloudExpiryConfirmDelay
+        let operation = UUID()
+        cloudExpiryOperation = operation
         cloudExpiryCheck = Task { [weak self] in
             try? await Task.sleep(for: delay)
             var expired = false
+            var stillValid = false
             if !Task.isCancelled {
-                do { _ = try await checkClient.fetchBillingStatus(token: token) }
+                do { _ = try await checkClient.fetchBillingStatus(token: token); stillValid = true }
                 catch VaporClientError.unauthorized { expired = true }
                 catch {}
             }
-            guard let self else { return }
+            // A sign-out or a newer check may have replaced this one; leave theirs alone.
+            guard let self, self.cloudExpiryOperation == operation else { return }
             self.cloudExpiryCheck = nil
-            if expired, !Task.isCancelled, self.cloudToken == token {
+            self.cloudExpiryOperation = nil
+            guard !Task.isCancelled, self.cloudToken == token else { return }
+            if expired {
                 self.expireCloudSession()
+            } else if stillValid {
+                // The refresh that saw the 401 applied nothing; catch up now.
+                self.refreshTasksAndProjects()
             }
         }
     }
 
     private func expireCloudSession() {
-        cancelCloudSignIn()
         cloudHostLinkError = nil
         clearCloudToken()
         cloudToken = nil
@@ -621,6 +632,7 @@ final class PoolStore {
     func signOutOfCloud() {
         cloudExpiryCheck?.cancel()
         cloudExpiryCheck = nil
+        cloudExpiryOperation = nil
         cancelCloudSignIn()
         let generation = cloudAuthGeneration
         cloudHostLinkError = nil
@@ -799,6 +811,10 @@ final class PoolStore {
                     // Action errors stay until the person acts; live updates don't clear them.
                     if !loggedConnect {
                         loggedConnect = true
+                        // A failure that was only the daemon being unreachable is over now;
+                        // other action errors stay until the person reads them.
+                        if let shown = errorMessage, shown == connectionErrorMessage { errorMessage = nil }
+                        connectionErrorMessage = nil
                         let elapsedMs = Int(Date().timeIntervalSince(connectStart) * 1000)
                         recorder.record(level: .info, event: "ws_connected", detail: wsURL.absoluteString, ms: elapsedMs)
                     }
@@ -938,30 +954,37 @@ final class PoolStore {
         guard !isBusy,
               ComposerPrompt.canSubmit(text: dispatchPrompt, attachments: composerAttachments)
         else { return }
-        if !composerAttachments.isEmpty, client.mode.isCloudRelay {
-            // Attachments are sent as paths on this Mac; another Mac can't open them.
-            let thisMac = try? await VaporClient(mode: .local(endpoint), session: session).fetchHosts().first?.hostId
-            guard let target = state.selectedHostId, target == thisMac else {
-                errorMessage = "Attachments are files on this Mac. Choose this Mac in the Mac picker to send them, or remove them."
-                return
-            }
-        }
         let trimmed = ComposerPrompt.assemble(text: dispatchPrompt, attachments: composerAttachments)
+        let hasAttachments = !composerAttachments.isEmpty
 
         let start = Date()
+        // Everything after the guard runs busy, so a second ⌘↩ during the host check is ignored.
         await performBusyAction(eventName: "dispatch_task") {
+            // With one Mac the picker is hidden and nothing is selected: that Mac is the target.
+            var target = self.state.selectedHostId
+                ?? (self.state.hosts.count == 1 ? self.state.hosts[0].hostId : nil)
+            if hasAttachments, self.client.mode.isCloudRelay {
+                // Attachments are sent as paths on this Mac; another Mac can't open them.
+                let thisMac = try? await VaporClient(mode: .local(self.endpoint), session: self.session)
+                    .fetchHosts().first?.hostId
+                guard let thisMac, target == nil || target == thisMac else {
+                    self.errorMessage = "Attachments are files on this Mac. Choose this Mac in the Mac picker to send them, or remove them."
+                    return
+                }
+                target = thisMac
+            }
             let req = DispatchRequest(
                 prompt: trimmed,
                 project: self.selectedProject,
                 cwd: nil,
                 provider: self.selectedProvider,
-                hostId: self.state.selectedHostId
+                hostId: target
             )
             let resp = try await self.client.dispatchTask(req)
             let taskId = resp.task.id
             self.taskMutationGeneration &+= 1
             let now = UInt64(Date().timeIntervalSince1970)
-            _ = PoolReducer.reduce(state: &self.state, event: .taskUpdated(resp.task), nowSecs: now)
+            _ = PoolReducer.reduce(state: &self.state, event: .taskUpdated(resp.task), nowSecs: now, hostId: target)
             let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
             self.recorder.record(
                 level: .info,
@@ -1814,6 +1837,7 @@ final class PoolStore {
             }
         } catch {
             errorMessage = error.localizedDescription
+            connectionErrorMessage = error is URLError ? errorMessage : nil
             if let eventName {
                 recorder.record(level: .error, event: "\(eventName)_failed", detail: error.localizedDescription)
             }
@@ -1832,14 +1856,33 @@ final class PoolStore {
         proc.standardError = errPipe
         do {
             try proc.run()
-            let watchdog = DispatchWorkItem { if proc.isRunning { proc.terminate() } }
+            let timedOut = ProcessTimeoutFlag()
+            let pid = proc.processIdentifier
+            let watchdog = DispatchWorkItem {
+                guard proc.isRunning else { return }
+                timedOut.set()
+                proc.terminate()
+                // A process that ignores SIGTERM gets SIGKILL a few seconds later.
+                DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
+                    if proc.isRunning { kill(pid, SIGKILL) }
+                }
+            }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
-            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            // Read stderr off this thread: a grandchild that inherited it could keep the
+            // pipe open after the command itself exits.
+            let errBox = ProcessTimeoutFlag.DataBox()
+            let readDone = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async {
+                errBox.data = errPipe.fileHandleForReading.readDataToEndOfFile()
+                readDone.signal()
+            }
             proc.waitUntilExit()
             watchdog.cancel()
-            if proc.terminationReason == .uncaughtSignal, proc.terminationStatus == SIGTERM {
+            _ = readDone.wait(timeout: .now() + 1)
+            if timedOut.isSet {
                 return (-1, "\(URL(fileURLWithPath: executable).lastPathComponent) \(arguments.joined(separator: " ")) did not finish within \(Int(timeout)) seconds")
             }
+            let errData = errBox.data
             let errText = String(data: errData, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let firstLine = errText.split(separator: "\n").first.map(String.init) ?? ""
@@ -1881,5 +1924,22 @@ private extension Result {
     var failureError: Failure? {
         if case .failure(let err) = self { return err }
         return nil
+    }
+}
+
+/// Thread-safe flag and buffer for `PoolStore.runProcess`'s watchdog and stderr reader.
+private final class ProcessTimeoutFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.withLock { value = true } }
+    var isSet: Bool { lock.withLock { value } }
+
+    final class DataBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored = Data()
+        var data: Data {
+            get { lock.withLock { stored } }
+            set { lock.withLock { stored = newValue } }
+        }
     }
 }

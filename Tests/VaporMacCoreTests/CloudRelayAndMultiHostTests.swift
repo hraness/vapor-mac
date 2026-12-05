@@ -34,6 +34,8 @@ final class CloudRelayAndMultiHostTests: XCTestCase {
         _ = PoolReducer.reduce(state: &state, event: .taskUpdated(update), nowSecs: 3, hostId: "mini")
         XCTAssertEqual(state.tasks.first { $0.hostId == "studio" }?.state, .idle, "An update from one Mac leaves the other alone.")
         XCTAssertEqual(state.tasks.count, 2)
+        XCTAssertEqual(state.tasks.first { $0.state == .working }?.hostId, "mini",
+                       "The envelope's host is kept on the stored task, not just used to match it.")
         PoolReducer.setTasks(state: &state, tasks: [task("studio"), task("mini")])
         PoolReducer.removeDismissedTask(state: &state, taskId: "task-100-0", hostId: "mini", nowSecs: 5)
         XCTAssertEqual(state.tasks.map(\.hostId), ["studio"], "Task IDs repeat across Macs; the host decides.")

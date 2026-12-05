@@ -13,6 +13,8 @@ enum IOSTab: String, CaseIterable, Hashable, Sendable {
 @MainActor
 @Observable
 final class IOSPoolStore {
+    /// The shown error, when it came from the relay being unreachable.
+    private var connectionErrorMessage: String?
     var state = PoolState()
     var selectedTab: IOSTab = .tasks
     var pushTaskId: String?
@@ -357,7 +359,12 @@ final class IOSPoolStore {
             do {
                 while !Task.isCancelled {
                     let message = try await socket.receive()
-                    // Action errors stay until the person acts; live updates don't clear them.
+                    // Action errors stay until the person acts; only one caused by the
+                    // relay being unreachable clears once updates flow again.
+                    if !receivedMessage, let shown = errorMessage, shown == connectionErrorMessage {
+                        errorMessage = nil
+                        connectionErrorMessage = nil
+                    }
                     receivedMessage = true
                     let data: Data
                     switch message {
@@ -622,6 +629,7 @@ final class IOSPoolStore {
             signOut()
         } else {
             errorMessage = error.localizedDescription
+            connectionErrorMessage = error is URLError ? errorMessage : nil
         }
     }
 

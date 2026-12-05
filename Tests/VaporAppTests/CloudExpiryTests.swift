@@ -41,6 +41,7 @@ final class CloudExpiryTests: XCTestCase {
         try await waitForRequests(2)
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(store.cloudToken, "fixture-token", "A single 401 can be an edge glitch.")
+        XCTAssertGreaterThan(CloudExpiryProtocol.fixture.requests, 2, "A token that checks out again refreshes the stale lists.")
         XCTAssertEqual(unlinks, 0)
     }
 
@@ -83,6 +84,6 @@ final class CloudExpiryTests: XCTestCase {
         while CloudExpiryProtocol.fixture.requests < count, Date() < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
-        XCTAssertEqual(CloudExpiryProtocol.fixture.requests, count)
+        XCTAssertGreaterThanOrEqual(CloudExpiryProtocol.fixture.requests, count)
     }
 }

@@ -818,7 +818,9 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
     public let headline: String
     public let createdAtSecs: UInt64
     public let updatedAtSecs: UInt64
-    public let hostId: String?
+    /// The Mac running the task. The relay may stamp it on the event envelope instead of
+    /// the record; the reducer copies it in, so every stored relay task knows its Mac.
+    public var hostId: String?
     public let tier: ModelTier?
     public let model: String?
     /// Set only while the task waits on a person. Daemons before 0.4 never send it.

@@ -458,7 +458,9 @@ public enum PoolReducer {
     /// Removes a task the person dismissed. Task IDs are only unique per Mac, so the
     /// host must match too: another Mac may have a task with the same ID.
     public static func removeDismissedTask(state: inout PoolState, taskId: String, hostId: String?, nowSecs: UInt64) {
-        if let idx = state.tasks.firstIndex(where: { $0.id == taskId && $0.hostId == hostId }) {
+        // An exact match first; a row captured before its host was known matches leniently.
+        if let idx = state.tasks.firstIndex(where: { $0.id == taskId && $0.hostId == hostId })
+            ?? state.tasks.firstIndex(where: { sameTask($0, id: taskId, hostId: hostId) }) {
             removeTask(state: &state, at: idx, nowSecs: nowSecs)
         }
     }
@@ -686,8 +688,9 @@ public enum PoolReducer {
                 )
             )
 
-        case .taskUpdated(let task):
+        case .taskUpdated(var task):
             let eventHost = task.hostId ?? hostId
+            task.hostId = eventHost
             let existingIdx = state.tasks.firstIndex(where: { sameTask($0, id: task.id, hostId: eventHost) })
             let previousState: TaskState?
             let previousTask: TaskRecord?
