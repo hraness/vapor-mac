@@ -62,6 +62,32 @@ enum SnapshotRenderer {
                 )
                 return AnyView(makeRoot(store: store, canCheckForUpdates: true))
             }),
+            ("06-home-completed-tasks.png", {
+                let tasks = sampleActiveTasks(nowSecs: baseNow).map { task in
+                    TaskRecord(
+                        id: task.id,
+                        prompt: task.prompt,
+                        title: task.title,
+                        provider: task.provider,
+                        cwd: task.cwd,
+                        project: task.project,
+                        rexSession: task.rexSession,
+                        rexWindow: task.rexWindow,
+                        rexBlock: task.rexBlock,
+                        state: .exited,
+                        headline: "Finished",
+                        createdAtSecs: task.createdAtSecs,
+                        updatedAtSecs: task.updatedAtSecs
+                    )
+                }
+                let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: tasks)
+                return AnyView(makeRoot(store: store))
+            }),
+            ("07-home-offline.png", {
+                let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: [])
+                store.state.connection = .disconnected
+                return AnyView(makeRoot(store: store))
+            }),
         ]
 
         var writtenPaths: [String] = []
@@ -164,6 +190,7 @@ enum SnapshotRenderer {
         store.selectedTab = tab
         store.dispatchPrompt = dispatchPrompt
         store.selectedProject = selectedProject
+        store.localDaemonPath = "/usr/local/bin/vapord"
         store.selectedProvider = .claude
         store.daemonVersion = "0.1.0"
         store.state = PoolState(

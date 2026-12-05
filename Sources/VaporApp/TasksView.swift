@@ -1,9 +1,10 @@
 import SwiftUI
 import VaporMacCore
 
-/// Inline grouped task section rendered at the top of `Home` only when tasks exist.
+/// Attention-needed work precedes accounts; completed history follows them.
 struct TasksView: View {
     let store: PoolStore
+    let completedOnly: Bool
 
     private var blockedTasks: [TaskRecord] {
         store.state.tasks.filter { $0.state == .waiting || $0.state == .failed }
@@ -22,7 +23,7 @@ struct TasksView: View {
     var body: some View {
         if !store.state.tasks.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
-                if !blockedTasks.isEmpty {
+                if !completedOnly && !blockedTasks.isEmpty {
                     VaporSectionHeader("Blocked", dotColor: VaporTheme.err)
                         .padding(.horizontal, VaporTheme.horizontalMargin)
                     VStack(spacing: 2) {
@@ -33,7 +34,7 @@ struct TasksView: View {
                     .padding(.horizontal, 6)
                 }
 
-                if !workingTasks.isEmpty {
+                if !completedOnly && !workingTasks.isEmpty {
                     VaporSectionHeader("Working")
                         .padding(.horizontal, VaporTheme.horizontalMargin)
                     VStack(spacing: 2) {
@@ -44,7 +45,7 @@ struct TasksView: View {
                     .padding(.horizontal, 6)
                 }
 
-                if !doneTasks.isEmpty {
+                if completedOnly && !doneTasks.isEmpty {
                     VaporSectionHeader("Done")
                         .padding(.horizontal, VaporTheme.horizontalMargin)
                     VStack(spacing: 2) {

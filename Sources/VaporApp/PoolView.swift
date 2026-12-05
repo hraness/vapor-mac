@@ -399,8 +399,10 @@ struct PoolView: View {
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if !store.state.tasks.isEmpty {
-                    TasksView(store: store)
+                if store.state.tasks.contains(where: {
+                    $0.state == .waiting || $0.state == .failed || $0.state == .working || $0.state == .launching
+                }) {
+                    TasksView(store: store, completedOnly: false)
 
                     VaporHairline()
                         .padding(.horizontal, VaporTheme.horizontalMargin)
@@ -439,6 +441,8 @@ struct PoolView: View {
                     .padding(.top, 8)
 
                 browserSection
+
+                TasksView(store: store, completedOnly: true)
             }
             .padding(.top, 2)
             .padding(.bottom, 12)

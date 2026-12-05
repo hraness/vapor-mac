@@ -34,3 +34,20 @@ To smoke-test the scenario server standalone (headless, no UI):
 ```bash
 python3 scripts/scenario-server.py --self-test
 ```
+
+## Home View Journeys
+
+Start with the pinned journey map:
+
+```bash
+bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra map
+```
+
+Replay the real SwiftUI Home views with synthetic state and inspect every checkpoint:
+
+```bash
+host-run --lane=mac-native --mode=heavy --label=vapor-home-journey -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk home-accounts-and-tasks
+host-run --lane=mac-native --mode=heavy --label=vapor-home-recovery -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk home-daemon-recovery
+```
+
+These journeys require macOS and render offscreen with activation prohibited. They inspect long project labels, active tasks, completed-only history, and daemon-offline recovery affordances; they do not exercise network or click behavior. Run the existing scenario-server + `agent-desktop` harness above in the `mac-ui` lane for interactive dispatch, tab closing, and navigation. No native UI harness may run directly on the owner's screen.

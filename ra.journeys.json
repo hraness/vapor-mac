@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "journeys": {
+    "home-accounts-and-tasks": {
+      "title": "See quotas alongside dispatched work on Home",
+      "start": "macOS 14+, Swift 6, and the mac-native host-run lane. Uses the real SwiftUI views with synthetic state; it never opens an on-screen window or connects to live daemons.",
+      "steps": [
+        {"action": "Open Home with no tasks and a long selected project name.", "expect": "The project pill truncates, toolbar actions keep their positions, and accounts with quota bars appear first.", "image": "01-home-accounts-first.png"},
+        {"action": "Show a blocked task and a working task in the same Home view.", "expect": "Blocked and Working groups precede accounts; the composer and bottom navigation remain visible.", "image": "02-home-with-active-tasks.png"},
+        {"action": "Finish all tasks and return to Home.", "expect": "Accounts appear first again. Completed history remains below accounts and browser status, without pushing quotas down the initial viewport.", "image": "06-home-completed-tasks.png"}
+      ],
+      "run": ["bash", "scripts/replay-home.sh"],
+      "sources": ["Sources/VaporApp/PoolView.swift", "Sources/VaporApp/TasksView.swift", "Sources/VaporApp/SnapshotRenderer.swift"]
+    },
+    "home-daemon-recovery": {
+      "title": "Recover when the local daemon is unavailable",
+      "start": "Same offscreen mac-native runner as home-accounts-and-tasks. These checkpoints inspect connection recovery affordances; the separate mac-ui scenario harness exercises clicks.",
+      "steps": [
+        {"action": "Open Home while vapord is disconnected.", "expect": "Dispatch is disabled and the Home view explains the connection problem with a local daemon start action.", "image": "07-home-offline.png"},
+        {"action": "Restore the daemon connection and its initial snapshot.", "expect": "Home shows account quotas and the enabled composer again, with the same panel geometry.", "image": "01-home-accounts-first.png"}
+      ],
+      "run": ["bash", "scripts/replay-home.sh"],
+      "sources": ["Sources/VaporApp/PoolView.swift", "Sources/VaporApp/PoolStore.swift", "Sources/VaporApp/SnapshotRenderer.swift"]
+    }
+  }
+}
