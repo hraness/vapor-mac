@@ -2,6 +2,10 @@
 
 All notable changes to Vapor for macOS will be documented in this file.
 
+## 0.9.1
+
+- Bundle Vapor Browser `v0.4.3` in place of `v0.4.2`. The bundled browser now refuses requests that come from a web page (a cross-origin or DNS-rebinding call to its local port), and can require a token for callers on other machines. Admitted through the same source, checksum, Developer ID and notarization checks. A browser that is already running keeps running the old version: run `vapor-browser service install` once, or log out and back in, to restart it on the new one.
+
 ## 0.9.0
 
 - **Needs you** — The menu bar item shows an amber count only for sessions the daemon reports as waiting on a named request (permission, question, sign-in, limit or error), and nothing otherwise. Those sessions are listed first on Home, tinted, with the request in the row. Requires `vapord` 0.4.0; with an older daemon there is no count rather than a guessed one. Sessions started by hand with `vapor claude` are listed too.
