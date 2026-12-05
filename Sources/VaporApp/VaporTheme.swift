@@ -126,6 +126,10 @@ enum VaporGlyph: String {
     case terminal = "\u{EA85}"     // cod-terminal
     case external = "\u{EB14}"     // cod-link_external
     case copy = "\u{EBCC}"         // cod-copy
+    case file = "\u{EA7B}"         // cod-file
+    case fileMedia = "\u{EAEA}"    // cod-file_media
+    case folder = "\u{EA83}"       // cod-folder
+    case paperclip = "\u{F440}"    // oct-paperclip
 }
 
 struct VaporGlyphIcon: View {

@@ -6,7 +6,7 @@ import SwiftUI
 /// Flipped `NSClipView` with GPU-backed layer compositing (`layerContentsRedrawPolicy = .onSetNeedsDisplay`)
 /// so scrolling composites existing GPU layers at 120Hz ProMotion without
 /// re-rasterizing the viewport on every scroll tick.
-private final class VaporGPUClipView: NSClipView {
+final class VaporGPUClipView: NSClipView {
     override var isFlipped: Bool { true }
 
     override init(frame frameRect: NSRect) {
@@ -23,7 +23,7 @@ private final class VaporGPUClipView: NSClipView {
 }
 
 /// Ultra-minimal matte overlay scrollbar matching Zed/Rex aesthetics (zero Aqua chrome).
-private final class VaporOverlayScroller: NSScroller {
+final class VaporOverlayScroller: NSScroller {
     override class var isCompatibleWithOverlayScrollers: Bool { true }
 
     override init(frame frameRect: NSRect) {
