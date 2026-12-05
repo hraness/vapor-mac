@@ -53,6 +53,11 @@ class HTTPSReleaseRedirect(urllib.request.HTTPRedirectHandler):
 
 def fetch_bytes(url, limit):
     request = urllib.request.Request(url, headers={"User-Agent": "Vapor-release-admission", "Accept": "application/vnd.github+json"})
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if token and urllib.parse.urlsplit(url).hostname == "api.github.com":
+        # Hosted runners share IPs that exhaust the anonymous API quota. Unredirected,
+        # so the token never follows a download redirect to an asset host.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
     with urllib.request.build_opener(HTTPSReleaseRedirect()).open(request, timeout=30) as response:
         body = response.read(limit + 1)
     if len(body) > limit:

@@ -74,6 +74,24 @@ class AdmissionTests(unittest.TestCase):
             self.assertIn(["xcrun", "stapler", "validate"], calls)
             self.assertIn(["spctl", "--assess", "--type"], calls)
 
+    def test_api_token_is_sent_only_to_the_api_host_and_never_redirected(self):
+        from unittest import mock
+        seen = []
+
+        class Opener:
+            def open(self, request, timeout):
+                seen.append(request)
+                return io.BytesIO(b"{}")
+
+        with mock.patch.dict("os.environ", {"GH_TOKEN": "fixture-token"}, clear=False), \
+                mock.patch.object(ADMISSION.urllib.request, "build_opener", return_value=Opener()):
+            ADMISSION.fetch_bytes(ADMISSION.API + "/releases/tags/v0.3.3", 1024)
+            ADMISSION.fetch_bytes(ADMISSION.release_url("0.3.3", "SHA256SUMS"), 1024)
+        api, download = seen
+        self.assertEqual(api.unredirected_hdrs.get("Authorization"), "Bearer fixture-token")
+        self.assertNotIn("Authorization", api.headers)
+        self.assertIsNone(download.get_header("Authorization"))
+
     def test_metadata_and_tag_mismatch_fail_before_output_creation(self):
         pin, release, _ = self.fixture()
         for field, value in [("draft", True), ("prerelease", True), ("immutable", False), ("immutable", None), ("tag_name", "v0.3.2")]:
