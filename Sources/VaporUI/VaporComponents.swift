@@ -193,34 +193,43 @@ public struct VaporTaskRowContent: View {
     public let nowSecs: UInt64
     public var hostName: String?
     public var hideTimestamp: Bool
+    public var compact: Bool
+    public var modelDescriptor: TaskModelDescriptor?
 
     public init(
         task: TaskRecord,
         nowSecs: UInt64,
         hostName: String? = nil,
-        hideTimestamp: Bool = false
+        hideTimestamp: Bool = false,
+        compact: Bool = false,
+        modelDescriptor: TaskModelDescriptor? = nil
     ) {
         self.task = task
         self.nowSecs = nowSecs
         self.hostName = hostName
         self.hideTimestamp = hideTimestamp
+        self.compact = compact
+        self.modelDescriptor = modelDescriptor
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 10) {
-                VaporProviderBadge(provider: task.provider)
+            HStack(alignment: .center, spacing: compact ? 8 : 10) {
+                VaporProviderBadge(provider: task.provider, compact: compact)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(task.title)
-                        .font(VaporFont.bold(13.5))
+                        .font(compact ? VaporFont.regular(12) : VaporFont.bold(13.5))
                         .foregroundStyle(VaporTheme.ink)
                         .lineLimit(1)
                         .truncationMode(.tail)
 
                     HStack(spacing: 6) {
+                        if let modelDescriptor {
+                            VaporModelTierBadge(descriptor: modelDescriptor, provider: task.provider)
+                        }
                         Text(rexLocationSubtitle)
-                            .font(VaporFont.regular(12))
+                            .font(VaporFont.regular(compact ? 11 : 12))
                             .foregroundStyle(VaporTheme.inkMuted)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -233,7 +242,7 @@ public struct VaporTaskRowContent: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 Text(VaporTheme.relativeTime(since: task.updatedAtSecs, nowSecs: nowSecs))
-                    .font(VaporFont.regular(12))
+                    .font(VaporFont.regular(compact ? 11.5 : 12))
                     .monospacedDigit()
                     .foregroundStyle(VaporTheme.inkMuted)
                     .opacity(hideTimestamp ? 0 : 1)
@@ -241,17 +250,23 @@ public struct VaporTaskRowContent: View {
 
             if shouldShowCallout {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(calloutStatusLabel)
-                        .font(VaporFont.bold(12))
-                        .foregroundStyle(calloutStatusColor)
+                    HStack(spacing: 5) {
+                        if compact {
+                            Circle().fill(calloutStatusColor).frame(width: 5, height: 5)
+                        }
+                        Text(calloutStatusLabel)
+                            .font(compact ? VaporFont.regular(11) : VaporFont.bold(12))
+                            .foregroundStyle(calloutStatusColor)
+                    }
 
                     Text(calloutBodyText)
-                        .font(VaporFont.regular(12))
+                        .font(VaporFont.regular(compact ? 11.5 : 12))
                         .foregroundStyle(VaporTheme.ink.opacity(0.88))
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(10)
+                .padding(.horizontal, compact ? 9 : 10)
+                .padding(.vertical, compact ? 7.5 : 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)

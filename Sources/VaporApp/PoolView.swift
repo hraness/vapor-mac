@@ -209,8 +209,8 @@ struct PoolView: View {
                         VaporMenuTrigger(
                             id: "dispatch.provider",
                             coordinator: overlayCoordinator,
-                            minWidth: 136,
-                            maxWidth: 180,
+                            minWidth: 140,
+                            maxWidth: 184,
                             alignment: .leading,
                             accessibilityId: "vapor.dispatch.provider",
                             items: {
@@ -218,7 +218,7 @@ struct PoolView: View {
                                     VaporMenuItem(
                                         id: "provider.\(provider.rawValue)",
                                         title: provider.displayName,
-                                        dotColor: VaporTheme.providerColor(provider),
+                                        providerIcon: provider,
                                         isSelected: store.selectedProvider == provider,
                                         accessibilityId: "vapor.dispatch.provider.\(provider.rawValue)",
                                         action: { store.selectedProvider = provider }
@@ -226,10 +226,12 @@ struct PoolView: View {
                                 }
                             }
                         ) { isOpen, isHovered in
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(providerColor)
-                                    .frame(width: 5.5, height: 5.5)
+                            HStack(spacing: 5.5) {
+                                VaporProviderIcon(
+                                    provider: store.selectedProvider,
+                                    size: 12,
+                                    tint: providerColor
+                                )
                                 Text(store.selectedProvider.displayName)
                                     .font(VaporFont.regular(11.5))
                                     .foregroundStyle(isOpen || isHovered ? VaporTheme.ink : VaporTheme.ink.opacity(0.88))
@@ -270,16 +272,6 @@ struct PoolView: View {
                             .frame(width: 6.5, height: 6.5)
                             .help(connectionSubtitle)
                             .padding(.trailing, 4)
-
-                        Button {
-                            Task { await store.probeNow(hostId: store.state.selectedHostId) }
-                        } label: {
-                            VaporGlyphIcon(glyph: .sync, size: 15)
-                        }
-                        .buttonStyle(VaporToolButtonStyle())
-                        .help("Probe account usage now")
-                        .disabled(!isConnected || store.isBusy)
-                        .accessibilityIdentifier("vapor.header.probe")
 
                         Button {
                             store.selectedTab = .home
@@ -507,10 +499,38 @@ struct PoolView: View {
 
                 VaporSectionHeader("Accounts") {
                     if !accounts.isEmpty {
-                        Text("\(readyCount) ready")
-                            .font(VaporFont.regular(10.5))
-                            .monospacedDigit()
-                            .foregroundStyle(VaporTheme.inkSubtle)
+                        HStack(spacing: 5) {
+                            Text("\(readyCount) ready")
+                                .font(VaporFont.regular(10.5))
+                                .monospacedDigit()
+                                .foregroundStyle(VaporTheme.inkSubtle)
+
+                            if let freshness = UsageFreshnessFormatter.formatFreshness(
+                                accounts: accounts,
+                                lastSnapshotAtSecs: store.state.lastSnapshotAtSecs,
+                                nowSecs: store.nowSecs,
+                                isSyncing: store.isSyncingUsage
+                            ) {
+                                Text("·")
+                                    .font(VaporFont.regular(10.5))
+                                    .foregroundStyle(VaporTheme.inkSubtle)
+
+                                Button {
+                                    Task { await store.syncUsage(userInitiated: true) }
+                                } label: {
+                                    Text(freshness)
+                                        .font(VaporFont.regular(10.5))
+                                        .monospacedDigit()
+                                        .foregroundStyle(
+                                            store.isSyncingUsage ? VaporTheme.inkMuted : VaporTheme.inkSubtle
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(store.isSyncingUsage)
+                                .help("Usage syncs automatically · Click to sync now")
+                                .accessibilityIdentifier("vapor.accounts.freshness")
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal, VaporTheme.horizontalMargin)
@@ -651,13 +671,13 @@ struct PoolView: View {
                     .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
                     .disabled(store.isBusy)
                 } else if !hasUsage {
-                    Button("Probe") {
-                        Task { await store.probeNow(hostId: account.hostId ?? account.pinnedHost) }
+                    Button(store.isSyncingUsage ? "Syncing…" : "Sync") {
+                        Task { await store.syncUsage(userInitiated: true, hostId: account.hostId ?? account.pinnedHost) }
                     }
                     .buttonStyle(.plain)
                     .font(VaporFont.regular(11))
                     .foregroundStyle(VaporTheme.inkMuted)
-                    .disabled(store.isBusy)
+                    .disabled(store.isSyncingUsage)
                 }
 
                 VaporMenuTrigger(
@@ -734,7 +754,7 @@ struct PoolView: View {
                         VaporPrecisionMeter(title: "7d", window: weekly, nowSecs: store.nowSecs)
                     }
                 }
-                .padding(.leading, 25)
+                .padding(.leading, 27)
             }
 
             if let pending = pendingForceRemove, pending.id == account.hostIdentity {

@@ -3,7 +3,7 @@ import Foundation
 /// Build and distribution metadata for Vapor for macOS.
 public enum VaporMacVersion {
     public static let current = "0.8.0"
-    public static let buildNumber = "15"
+    public static let buildNumber = "16"
     public static let sparklePublicKey = "q3Sn8WkrC5wZWxnaTYiCt/EMw2ioJXjHJ+vm21jgf2Q="
 }
 
@@ -63,6 +63,51 @@ extension ProviderKind: Codable {
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.singleValueContainer()
         try container.encode(rawValue)
+    }
+}
+
+/// Six-segment perceptual provider color space:
+/// 3 active segments (`claude`, `codex`, `antigravity`) + 3 reserved segments for future providers,
+/// kept strictly orthogonal to semantic status colors (`ok` emerald, `warn` amber, `err` crimson).
+public enum ProviderPaletteSlot: Int, CaseIterable, Equatable, Hashable, Sendable {
+    case slot1Claude = 1
+    case slot2Codex = 2
+    case slot3Antigravity = 3
+    case slot4ReservedA = 4
+    case slot5ReservedB = 5
+    case slot6ReservedC = 6
+
+    public var isReservedFutureSlot: Bool {
+        rawValue >= 4
+    }
+
+    public static func slot(for provider: ProviderKind) -> ProviderPaletteSlot {
+        switch provider {
+        case .claude:
+            return .slot1Claude
+        case .codex:
+            return .slot2Codex
+        case .antigravity:
+            return .slot3Antigravity
+        case .unknown(let raw):
+            let key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            switch key {
+            case "gemini", "grok", "xai", "qwen":
+                return .slot4ReservedA
+            case "kimi", "cursor", "mistral":
+                return .slot5ReservedB
+            case "deepseek", "opencode", "ollama":
+                return .slot6ReservedC
+            default:
+                let reserved: [ProviderPaletteSlot] = [.slot4ReservedA, .slot5ReservedB, .slot6ReservedC]
+                var hash: UInt32 = 2_166_136_261
+                for byte in key.utf8 {
+                    hash ^= UInt32(byte)
+                    hash &*= 16_777_619
+                }
+                return reserved[Int(hash % UInt32(reserved.count))]
+            }
+        }
     }
 }
 
@@ -658,6 +703,8 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
     public let createdAtSecs: UInt64
     public let updatedAtSecs: UInt64
     public let hostId: String?
+    public let tier: ModelTier?
+    public let model: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -677,6 +724,8 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
         case createdAtSecs = "created_at_secs"
         case updatedAtSecs = "updated_at_secs"
         case hostId = "host_id"
+        case tier
+        case model
     }
 
     public init(
@@ -696,7 +745,9 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
         headline: String,
         createdAtSecs: UInt64,
         updatedAtSecs: UInt64,
-        hostId: String? = nil
+        hostId: String? = nil,
+        tier: ModelTier? = nil,
+        model: String? = nil
     ) {
         self.id = id
         self.prompt = prompt
@@ -715,6 +766,8 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
         self.createdAtSecs = createdAtSecs
         self.updatedAtSecs = updatedAtSecs
         self.hostId = hostId
+        self.tier = tier
+        self.model = model
     }
 }
 

@@ -21,6 +21,11 @@
           "image": "08-home-busy-multiline.png"
         },
         {
+          "action": "Show active work with heavy, standard and light model metadata.",
+          "expect": "Provider artwork and model tier bars remain distinct from status colors, while account usage stays above the task list.",
+          "image": "16-active-tasks-model-tiers.png"
+        },
+        {
           "action": "Finish all tasks and return to Home.",
           "expect": "Accounts appear first again. Completed history remains below accounts and browser status, without pushing quotas down the initial viewport.",
           "image": "06-home-completed-tasks.png"

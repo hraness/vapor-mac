@@ -10,6 +10,11 @@ All notable changes to Vapor for macOS will be documented in this file.
 - Pin the Apple client to a contract fixture produced by the actual Worker integration test, and cover auth races and native subprocess cancellation.
 - Integrate the current obsidian native design with cloud subscription recovery. Open the local browser from the menu, preserve local-only reset recovery and wait for cancelled cloud linking before sign-out cleanup.
 - Stage the explicitly admitted Browser helper for signed releases, preserving exact source, checksums, Developer ID and notarization evidence.
+- Preserve vector provider artwork, model tier badges and usage freshness, with authenticated refresh scoped to the selected Mac and fenced across reconnects.
+
+## 0.7.2
+
+- Add vector provider icons, distinct provider colors, automatic usage sync and model tier badges.
 
 ## 0.7.1
 

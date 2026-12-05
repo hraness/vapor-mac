@@ -148,12 +148,21 @@ public enum VaporTheme {
     /// Crimson error (`#d94b3d`)
     public static let err = Color(red: 0.851, green: 0.294, blue: 0.239)
 
-    /// Claude warm terracotta (`#d97547`)
-    public static let claude = Color(red: 0.851, green: 0.459, blue: 0.278)
-    /// Codex calm teal (`#2fa36b`)
-    public static let codex = Color(red: 0.184, green: 0.639, blue: 0.420)
-    /// Antigravity periwinkle (`#7c8cff`)
-    public static let antigravity = Color(red: 0.486, green: 0.549, blue: 1.000)
+    // MARK: - 6-Slot Perceptual Provider Color Space (3 Active + 3 Reserved Future Slots)
+    // Calibrated in perceptual OKLCH (~60° hue spacing on `#141414` obsidian, orthogonal to ok/warn/err).
+
+    /// Slot 1 — Claude warm clay-terracotta (`#e57b4e`)
+    public static let claude = Color(red: 0.898, green: 0.482, blue: 0.306)
+    /// Slot 2 — Codex glacier cyan-sky (`#38bdf8`, cleanly distinct from status emerald `#2fa36b`)
+    public static let codex = Color(red: 0.220, green: 0.741, blue: 0.973)
+    /// Slot 3 — Antigravity cosmic iris-violet (`#9482ff`)
+    public static let antigravity = Color(red: 0.580, green: 0.510, blue: 1.000)
+    /// Slot 4 (Reserved Future A) — Rose-orchid (`#e879d8`)
+    public static let providerSlot4 = Color(red: 0.910, green: 0.475, blue: 0.847)
+    /// Slot 5 (Reserved Future B) — Citron-chartreuse (`#b8d84e`)
+    public static let providerSlot5 = Color(red: 0.722, green: 0.847, blue: 0.306)
+    /// Slot 6 (Reserved Future C) — Seafoam aqua-teal (`#2dd4bf`)
+    public static let providerSlot6 = Color(red: 0.176, green: 0.831, blue: 0.749)
 
     // MARK: - Compact Raycast-Grade Panel Dimensions
 
@@ -163,13 +172,19 @@ public enum VaporTheme {
     public static let bottomBarHeight: CGFloat = 32
     public static let horizontalMargin: CGFloat = 12
 
-    public static func providerColor(_ provider: ProviderKind) -> Color {
-        switch provider {
-        case .claude: return claude
-        case .codex: return codex
-        case .antigravity: return antigravity
-        case .unknown: return inkMuted
+    public static func color(for slot: ProviderPaletteSlot) -> Color {
+        switch slot {
+        case .slot1Claude: return claude
+        case .slot2Codex: return codex
+        case .slot3Antigravity: return antigravity
+        case .slot4ReservedA: return providerSlot4
+        case .slot5ReservedB: return providerSlot5
+        case .slot6ReservedC: return providerSlot6
         }
+    }
+
+    public static func providerColor(_ provider: ProviderKind) -> Color {
+        color(for: ProviderPaletteSlot.slot(for: provider))
     }
 
     public static func providerGlyph(_ provider: ProviderKind) -> String {
@@ -264,22 +279,20 @@ extension VaporSectionHeader where Trailing == EmptyView {
 // MARK: - Compact Provider Monogram (`18×18pt`, `4.5pt` radius, Regular weight)
 
 public struct VaporProviderBadge: View {
-    public init(provider: ProviderKind, compact: Bool = true) { self.provider = provider; self.compact = compact }
+    public init(provider: ProviderKind, compact: Bool = false) { self.provider = provider; self.compact = compact }
     public let provider: ProviderKind
     public var compact: Bool = true
 
     public var body: some View {
         let tint = VaporTheme.providerColor(provider)
-        let dim: CGFloat = compact ? 18 : 22
-        let fontSize: CGFloat = compact ? 10.5 : 12
-        let radius: CGFloat = compact ? 4.5 : 5.5
-        Text(VaporTheme.providerGlyph(provider))
-            .font(VaporFont.regular(fontSize))
-            .foregroundStyle(tint)
+        let dim: CGFloat = compact ? 20 : 24
+        let iconSize: CGFloat = compact ? 12.5 : 15
+        let radius: CGFloat = compact ? 5 : 6
+        VaporProviderIcon(provider: provider, size: iconSize, tint: tint)
             .frame(width: dim, height: dim)
             .background(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(tint.opacity(0.14))
+                    .fill(tint.opacity(0.13))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -606,11 +619,13 @@ public struct VaporMonoChip: View {
 public struct VaporMiniSegmentedOption<ID: Hashable>: Identifiable {
     public let id: ID
     public let label: String
+    public let provider: ProviderKind?
     public let accessibilityId: String?
 
-    public init(id: ID, label: String, accessibilityId: String? = nil) {
+    public init(id: ID, label: String, provider: ProviderKind? = nil, accessibilityId: String? = nil) {
         self.id = id
         self.label = label
+        self.provider = provider
         self.accessibilityId = accessibilityId
     }
 }
@@ -648,16 +663,25 @@ public struct VaporMiniSegmented<ID: Hashable>: View {
 
         var body: some View {
             Button(action: action) {
-                Text(option.label)
-                    .font(VaporFont.regular(11))
-                    .foregroundStyle(foregroundColor)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3.5)
-                    .background(
-                        isSelected ? VaporTheme.tabActiveBg : (isHovered ? VaporTheme.hoverFill : Color.clear),
-                        in: RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                HStack(spacing: 5) {
+                    if let provider = option.provider {
+                        VaporProviderIcon(
+                            provider: provider,
+                            size: 11.5,
+                            tint: isSelected ? VaporTheme.providerColor(provider) : VaporTheme.providerColor(provider).opacity(0.75)
+                        )
+                    }
+                    Text(option.label)
+                        .font(VaporFont.regular(11))
+                        .foregroundStyle(foregroundColor)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(
+                    isSelected ? VaporTheme.tabActiveBg : (isHovered ? VaporTheme.hoverFill : Color.clear),
+                    in: RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
             }
             .buttonStyle(.plain)
             .modifier(OptionalAccessibilityIdentifier(id: option.accessibilityId))

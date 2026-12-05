@@ -63,6 +63,7 @@ final class PoolStore {
     var isInlineAddExpanded = false
     var nowSecs: UInt64 = UInt64(Date().timeIntervalSince1970)
     var isBusy = false
+    var isSyncingUsage = false
     var errorMessage: String? {
         didSet {
             if let errorMessage, !errorMessage.isEmpty {
@@ -118,6 +119,7 @@ final class PoolStore {
                 startTickTimer()
                 if case .connected = state.connection {
                     refreshTasksAndProjects()
+                    maybeAutoSyncUsage(maxAgeSecs: 45)
                 }
                 refreshBrowserStatus()
             } else {
@@ -170,6 +172,9 @@ final class PoolStore {
     private var cloudHostLinkOperation: UUID?
     private var cloudAuthGeneration = UUID()
     private var cloudCleanupTask: Task<Void, Never>?
+    private var syncUsageTask: Task<Void, Never>?
+    private var lastUsageSyncAttemptSecs: UInt64 = 0
+    private var usageSyncOperation: UUID?
     private var browserRefreshGeneration: UInt64 = 0
     private var taskMutationGeneration: UInt64 = 0
     private var lastReportedBadge: PoolBadgeState = .offline
@@ -421,6 +426,10 @@ final class PoolStore {
         activeSocket = nil
         refreshTasksTask?.cancel()
         refreshTasksTask = nil
+        syncUsageTask?.cancel()
+        syncUsageTask = nil
+        usageSyncOperation = nil
+        isSyncingUsage = false
         taskMutationGeneration &+= 1
         state.tasks = []
         state.projects = []
@@ -755,6 +764,9 @@ final class PoolStore {
                         notifyBadgeIfNeeded()
                         if shouldFetchTasksAndProjects {
                             refreshTasksAndProjects()
+                            if isPopoverOpen {
+                                maybeAutoSyncUsage(maxAgeSecs: 45)
+                            }
                         }
                         if notificationsEnabled {
                             for intent in intents {
@@ -928,12 +940,120 @@ final class PoolStore {
 
     // MARK: - HTTP Actions
 
+    func maybeAutoSyncUsage(maxAgeSecs: UInt64 = 45, minAttemptGapSecs: UInt64 = 30) {
+        guard case .connected = state.connection, !isSyncingUsage else { return }
+        let now = UInt64(Date().timeIntervalSince1970)
+        if lastUsageSyncAttemptSecs > 0 {
+            if now <= lastUsageSyncAttemptSecs || (now - lastUsageSyncAttemptSecs) < minAttemptGapSecs {
+                return
+            }
+        }
+        guard UsageFreshnessFormatter.shouldAutoSync(
+            accounts: state.filteredAccounts,
+            lastSnapshotAtSecs: state.lastSnapshotAtSecs,
+            nowSecs: now,
+            maxAgeSecs: maxAgeSecs
+        ) else {
+            return
+        }
+        syncUsageTask?.cancel()
+        syncUsageTask = Task { [weak self] in
+            await self?.syncUsage(userInitiated: false)
+        }
+    }
+
     func probeNow(hostId: String? = nil) async {
+        await syncUsage(userInitiated: true, hostId: hostId)
+    }
+
+    func syncUsage(userInitiated: Bool = false, hostId: String? = nil) async {
+        guard !isSyncingUsage else { return }
+        let targetClient = client
+        let targetHostId = hostId ?? state.selectedHostId
+        let targetHosts: [String?]
+        if targetClient.mode.isCloudRelay, targetHostId == nil {
+            targetHosts = state.hosts.filter(\.online).map { Optional($0.hostId) }
+            guard !targetHosts.isEmpty else { return }
+        } else {
+            targetHosts = [targetHostId]
+        }
+        let operation = UUID()
+        usageSyncOperation = operation
+        isSyncingUsage = true
+        let startSecs = UInt64(Date().timeIntervalSince1970)
+        lastUsageSyncAttemptSecs = startSecs
+        let previousLatest = UsageFreshnessFormatter.latestSyncTimestamp(
+            accounts: state.filteredAccounts,
+            lastSnapshotAtSecs: state.lastSnapshotAtSecs
+        )
         let start = Date()
-        await performBusyAction(eventName: "probe_now") {
-            try await self.client.probeNow(hostId: hostId ?? self.state.selectedHostId)
+        defer {
+            if usageSyncOperation == operation {
+                isSyncingUsage = false
+                usageSyncOperation = nil
+            }
+        }
+
+        do {
+            for target in targetHosts {
+                guard !Task.isCancelled, usageSyncOperation == operation,
+                      connectionMode == targetClient.mode else { return }
+                let snapshot = try await targetClient.probeSnapshot(hostId: target)
+                guard !Task.isCancelled, usageSyncOperation == operation,
+                      connectionMode == targetClient.mode else { return }
+                // Relay snapshots are aggregated on the event stream. A single
+                // host's RPC response must not replace the other hosts' accounts.
+                if !targetClient.mode.isCloudRelay, let snapshot {
+                    let now = UInt64(Date().timeIntervalSince1970)
+                    _ = PoolReducer.reduce(state: &state, event: .snapshot(snapshot), nowSecs: now)
+                    notifyBadgeIfNeeded()
+                }
+            }
+            let now = UInt64(Date().timeIntervalSince1970)
+            nowSecs = now
             let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
-            self.recorder.record(level: .info, event: "probe_now", detail: "ok", ms: elapsedMs)
+            recorder.record(
+                level: .info,
+                event: userInitiated ? "probe_now" : "auto_sync_usage",
+                detail: "ok",
+                ms: elapsedMs
+            )
+        } catch {
+            guard !Task.isCancelled, usageSyncOperation == operation,
+                  connectionMode == targetClient.mode else { return }
+            if case VaporClientError.subscriptionRequired(let upgradeURL, let message) = error {
+                PoolReducer.markSubscriptionRequired(state: &state, upgradeURL: upgradeURL)
+                errorMessage = message ?? error.localizedDescription
+                return
+            }
+            if case VaporClientError.unauthorized = error {
+                errorMessage = error.localizedDescription
+                return
+            }
+            let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
+            recorder.record(
+                level: .warn,
+                event: userInitiated ? "probe_now_failed" : "auto_sync_usage_failed",
+                detail: error.localizedDescription,
+                ms: elapsedMs
+            )
+            let currentLatest = UsageFreshnessFormatter.latestSyncTimestamp(
+                accounts: state.filteredAccounts,
+                lastSnapshotAtSecs: state.lastSnapshotAtSecs
+            )
+            let receivedPartialUpdates = (currentLatest ?? 0) > (previousLatest ?? 0)
+            if userInitiated && !receivedPartialUpdates {
+                showNotice(
+                    VaporNotice(
+                        tone: .warning,
+                        message: "Usage sync is taking longer than usual — Vapor will update automatically in the background.",
+                        primaryAction: VaporNoticeAction(label: "Retry") { [weak self] in
+                            guard let self, self.connectionMode == targetClient.mode else { return }
+                            Task { await self.syncUsage(userInitiated: true, hostId: targetHostId) }
+                        }
+                    )
+                )
+            }
         }
     }
 
@@ -1628,6 +1748,9 @@ final class PoolStore {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled else { return }
                 self.nowSecs = UInt64(Date().timeIntervalSince1970)
+                if self.isPopoverOpen {
+                    self.maybeAutoSyncUsage(maxAgeSecs: 90, minAttemptGapSecs: 60)
+                }
             }
         }
     }

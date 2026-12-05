@@ -81,6 +81,12 @@ private struct TaskRowView: View {
     @State private var isHovering = false
 
     var body: some View {
+        let modelDescriptor = TaskModelResolver.resolve(
+            task: task,
+            leases: store.state.leases,
+            accounts: store.state.accounts
+        )
+
         ZStack(alignment: .topTrailing) {
             Button {
                 Task { await store.focusTask(task) }
@@ -89,7 +95,9 @@ private struct TaskRowView: View {
                     task: task,
                     nowSecs: store.nowSecs,
                     hostName: showHostBadge ? store.state.hostName(for: task.hostId) : nil,
-                    hideTimestamp: isHovering
+                    hideTimestamp: isHovering,
+                    compact: true,
+                    modelDescriptor: modelDescriptor
                 )
                 .padding(.horizontal, 8)
                 .padding(.vertical, 8)
@@ -103,8 +111,7 @@ private struct TaskRowView: View {
             Button {
                 Task { await store.dismissTask(id: task.id) }
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11.5, weight: .semibold))
+                VaporGlyphIcon(glyph: .close, size: 13)
                     .foregroundStyle(VaporTheme.inkMuted)
                     .frame(width: 24, height: 24)
                     .background(

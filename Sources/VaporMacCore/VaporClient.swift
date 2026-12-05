@@ -242,7 +242,15 @@ public struct VaporClient: Sendable {
     }
 
     public func probeNow(hostId: String? = nil) async throws {
-        _ = try await sendRaw(method: "POST", path: "/v1/probe", queryItems: hostQuery(hostId))
+        _ = try await probeSnapshot(hostId: hostId, timeoutInterval: 15)
+    }
+
+    /// Some daemons return their refreshed pool directly; others publish it on the event stream.
+    public func probeSnapshot(hostId: String? = nil, timeoutInterval: TimeInterval = 45) async throws -> PoolSnapshot? {
+        var request = try buildRequest(method: "POST", path: "/v1/probe", queryItems: hostQuery(hostId))
+        request.timeoutInterval = timeoutInterval
+        let data = try await executeRaw(request)
+        return try? JSONDecoder().decode(PoolSnapshot.self, from: data)
     }
 
     public func claimReset(accountId: String, hostId: String? = nil) async throws -> ClaimResetResponse {
