@@ -20,11 +20,13 @@ enum VaporFonts {
                 candidateDirs.append(resourceURL.appendingPathComponent("Fonts", isDirectory: true))
                 let resSwiftPM = resourceURL.appendingPathComponent("VaporMac_VaporApp.bundle", isDirectory: true)
                 candidateDirs.append(resSwiftPM.appendingPathComponent("Fonts", isDirectory: true))
+                candidateDirs.append(resSwiftPM.appendingPathComponent("Contents/Resources/Fonts", isDirectory: true))
                 candidateDirs.append(resSwiftPM)
             }
             if let execDir = Bundle.main.executableURL?.deletingLastPathComponent() {
                 let devSwiftPM = execDir.appendingPathComponent("VaporMac_VaporApp.bundle", isDirectory: true)
                 candidateDirs.append(devSwiftPM.appendingPathComponent("Fonts", isDirectory: true))
+                candidateDirs.append(devSwiftPM.appendingPathComponent("Contents/Resources/Fonts", isDirectory: true))
                 candidateDirs.append(devSwiftPM)
             }
 

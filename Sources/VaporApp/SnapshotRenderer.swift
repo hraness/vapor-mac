@@ -9,6 +9,10 @@ import VaporUI
 enum SnapshotRenderer {
     static func renderAll(to outputDir: String) throws -> [String] {
         VaporFonts.register()
+        guard VaporFontRegistry.isRegularAvailable, VaporFontRegistry.isBoldAvailable else {
+            throw NSError(domain: "VaporSnapshotRenderer", code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "The native journey requires both bundled OpenMono fonts."])
+        }
         let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
         try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
 
