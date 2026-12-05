@@ -9,11 +9,14 @@ usage() {
 Usage: scripts/bundle-app.sh [options]
 
 Options:
-  --out <app-path>         Output .app bundle path (default: dist/Vapor.app)
-  --version <semver>       CFBundleShortVersionString (default: read from Models.swift)
-  --build-number <number>  CFBundleVersion (default: read from Models.swift)
-  --binary <path>          Pre-built Vapor executable path (default: swift build -c release)
-  -h, --help               Show this help
+  --out <app-path>               Output .app bundle path (default: dist/Vapor.app)
+  --version <semver>             CFBundleShortVersionString (default: read from Models.swift)
+  --build-number <number>        CFBundleVersion (default: read from Models.swift)
+  --binary <path>                Pre-built Vapor executable path (default: swift build -c release)
+  --browser-app <app-path>       Optional VaporBrowser.app to bundle in Contents/Helpers/
+  --claude-reset-app <app-path>  Optional VaporClaudeReset.app to bundle in Contents/Helpers/
+  --skip-builtins                Do not bundle built-in helper apps
+  -h, --help                     Show this help
 EOF
 }
 
@@ -26,6 +29,9 @@ OUT_PATH="$ROOT_DIR/dist/Vapor.app"
 VERSION=""
 BUILD_NUMBER=""
 BINARY_PATH=""
+BROWSER_APP="${VAPOR_BROWSER_APP:-}"
+CLAUDE_RESET_APP="${VAPOR_CLAUDE_RESET_APP:-}"
+SKIP_BUILTINS=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -44,6 +50,18 @@ while [[ $# -gt 0 ]]; do
     --binary)
       BINARY_PATH="$2"
       shift 2
+      ;;
+    --browser-app)
+      BROWSER_APP="$2"
+      shift 2
+      ;;
+    --claude-reset-app)
+      CLAUDE_RESET_APP="$2"
+      shift 2
+      ;;
+    --skip-builtins)
+      SKIP_BUILTINS=1
+      shift
       ;;
     -h|--help)
       usage
@@ -123,6 +141,37 @@ if [[ -d "$SWIFTPM_BUNDLE" ]]; then
 fi
 
 ditto "$SPARKLE_SRC" "$OUT_PATH/Contents/Frameworks/Sparkle.framework"
+
+# Bundle built-in helper apps (VaporBrowser.app & VaporClaudeReset.app) when available.
+if [[ "$SKIP_BUILTINS" -eq 0 ]]; then
+  if [[ -z "$BROWSER_APP" ]]; then
+    for candidate in "$HOME/Applications/VaporBrowser.app" "/Applications/VaporBrowser.app"; do
+      if [[ -d "$candidate" ]]; then
+        BROWSER_APP="$candidate"
+        break
+      fi
+    done
+  fi
+  if [[ -z "$CLAUDE_RESET_APP" ]]; then
+    for candidate in "$HOME/Applications/VaporClaudeReset.app" "/Applications/VaporClaudeReset.app"; do
+      if [[ -d "$candidate" ]]; then
+        CLAUDE_RESET_APP="$candidate"
+        break
+      fi
+    done
+  fi
+
+  if [[ -n "$BROWSER_APP" && -d "$BROWSER_APP" ]]; then
+    mkdir -p "$OUT_PATH/Contents/Helpers"
+    echo "Bundling built-in VaporBrowser.app from $BROWSER_APP..."
+    ditto "$BROWSER_APP" "$OUT_PATH/Contents/Helpers/VaporBrowser.app"
+  fi
+  if [[ -n "$CLAUDE_RESET_APP" && -d "$CLAUDE_RESET_APP" ]]; then
+    mkdir -p "$OUT_PATH/Contents/Helpers"
+    echo "Bundling built-in VaporClaudeReset.app from $CLAUDE_RESET_APP..."
+    ditto "$CLAUDE_RESET_APP" "$OUT_PATH/Contents/Helpers/VaporClaudeReset.app"
+  fi
+fi
 
 cat > "$OUT_PATH/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -204,16 +253,41 @@ sign_item() {
   codesign "${args[@]}" "$@" "$target"
 }
 
-SPARKLE_FW="$OUT_PATH/Contents/Frameworks/Sparkle.framework"
-SPARKLE_VER="$SPARKLE_FW/Versions/B"
+sign_sparkle_framework() {
+  local fw="$1"
+  local ver="$fw/Versions/B"
+  [[ -d "$ver" ]] || return 0
+  [[ -d "$ver/XPCServices/Installer.xpc" ]] && sign_item "$ver/XPCServices/Installer.xpc"
+  [[ -d "$ver/XPCServices/Downloader.xpc" ]] && sign_item "$ver/XPCServices/Downloader.xpc" --preserve-metadata=entitlements
+  [[ -f "$ver/Autoupdate" ]] && sign_item "$ver/Autoupdate"
+  [[ -f "$ver/Updater.app/Contents/MacOS/Updater" ]] && sign_item "$ver/Updater.app/Contents/MacOS/Updater"
+  [[ -d "$ver/Updater.app" ]] && sign_item "$ver/Updater.app"
+  sign_item "$fw"
+}
 
-echo "Signing Sparkle.framework and Vapor.app inside-out..."
-sign_item "$SPARKLE_VER/XPCServices/Installer.xpc"
-sign_item "$SPARKLE_VER/XPCServices/Downloader.xpc" --preserve-metadata=entitlements
-sign_item "$SPARKLE_VER/Autoupdate"
-sign_item "$SPARKLE_VER/Updater.app/Contents/MacOS/Updater"
-sign_item "$SPARKLE_VER/Updater.app"
-sign_item "$SPARKLE_FW"
+sign_helper_app() {
+  local helper="$1"
+  [[ -d "$helper" ]] || return 0
+  if [[ -d "$helper/Contents/Frameworks/Sparkle.framework" ]]; then
+    sign_sparkle_framework "$helper/Contents/Frameworks/Sparkle.framework"
+  fi
+  if [[ -d "$helper/Contents/MacOS" ]]; then
+    for bin in "$helper/Contents/MacOS"/*; do
+      [[ -f "$bin" ]] && sign_item "$bin"
+    done
+  fi
+  sign_item "$helper"
+}
+
+SPARKLE_FW="$OUT_PATH/Contents/Frameworks/Sparkle.framework"
+
+echo "Signing helpers, Sparkle.framework, and Vapor.app inside-out..."
+if [[ -d "$OUT_PATH/Contents/Helpers" ]]; then
+  for helper_app in "$OUT_PATH/Contents/Helpers"/*.app; do
+    [[ -d "$helper_app" ]] && sign_helper_app "$helper_app"
+  done
+fi
+sign_sparkle_framework "$SPARKLE_FW"
 sign_item "$EXEC_BIN"
 sign_item "$OUT_PATH"
 

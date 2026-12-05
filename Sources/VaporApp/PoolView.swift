@@ -567,6 +567,17 @@ struct PoolView: View {
                     alignment: .trailing,
                     accessibilityId: "vapor.account.menu.\(account.id)",
                     items: {
+                        var menuItems: [VaporMenuItem] = []
+                        if account.provider == .claude && store.localClaudeResetPath != nil {
+                            menuItems.append(
+                                VaporMenuItem(
+                                    id: "signin-reset.\(account.id)",
+                                    title: "Sign In for Reset...",
+                                    icon: "person.badge.key",
+                                    action: { store.launchClaudeResetLogin(accountId: account.id) }
+                                )
+                            )
+                        }
                         let holdItem: VaporMenuItem = account.readiness.isHeld
                             ? VaporMenuItem(
                                 id: "unhold.\(account.id)",
@@ -594,7 +605,9 @@ struct PoolView: View {
                                 }
                             }
                         )
-                        return [holdItem, removeItem]
+                        menuItems.append(holdItem)
+                        menuItems.append(removeItem)
+                        return menuItems
                     }
                 ) { isOpen, isHovered in
                     Image(systemName: "ellipsis")
