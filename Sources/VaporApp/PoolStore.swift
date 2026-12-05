@@ -474,7 +474,7 @@ final class PoolStore {
             )
             guard !Task.isCancelled, cloudAuthGeneration == generation else { return }
             cloudAuthSession = startResp
-            recorder.record(level: .info, event: "cloud_auth_started", detail: startResp.userCode)
+            recorder.record(level: .info, event: "cloud_auth_started")
             if let url = startResp.preferredVerificationURL {
                 openVerificationURL(url)
             }
@@ -601,7 +601,7 @@ final class PoolStore {
                         isSigningInToCloud = false
                         cloudAuthSession = nil
                         useCloudRelay = true
-                        recorder.record(level: .info, event: "cloud_auth_approved", detail: poll.email)
+                        recorder.record(level: .info, event: "cloud_auth_approved")
                         if pendingCloudHostId != nil {
                             do { try await performCloudHostLink(token: token, generation: generation) }
                             catch {
