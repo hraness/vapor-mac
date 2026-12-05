@@ -116,6 +116,9 @@ public struct VaporHostBadge: View {
     }
 }
 
+/// iOS host picker. Its horizontal SwiftUI `ScrollView` is the native iOS surface; Mac
+/// surfaces must use `VaporSmoothScrollView` and the custom menu triggers instead.
+@available(macOS, unavailable)
 public struct VaporHostFilterBar: View {
     public let hosts: [HostSummary]
     public let selectedHostId: String?

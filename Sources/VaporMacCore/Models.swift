@@ -798,6 +798,10 @@ extension TaskOrigin: Codable {
 }
 
 public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
+    /// Task IDs are only unique per Mac (`task-<secs>-<counter>`); with Cloud Relay the
+    /// same ID can arrive from two Macs. Lists, updates and notifications key on this.
+    public var hostIdentity: String { hostId.map { "\($0):\(id)" } ?? id }
+
     public let id: String
     public let prompt: String
     public let title: String
@@ -1668,6 +1672,18 @@ public enum RelayConnectionMode: Equatable, Hashable, Sendable {
         case .cloudRelay(let baseURL, _):
             return baseURL.absoluteString
         }
+    }
+
+    /// The relay that receives the account's bearer token. Release builds always use
+    /// vapor.town; a stored override is honored only when `allowCustom` (debug builds,
+    /// for testing a local Worker) and only over HTTPS or loopback HTTP.
+    public static func trustedRelayURL(stored: String?, allowCustom: Bool) -> URL {
+        guard allowCustom,
+              let raw = stored?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+              let url = URL(string: raw), isSecureCloudURL(url) else {
+            return defaultCloudRelayURL
+        }
+        return url
     }
 
     public static func isSecureCloudURL(_ url: URL) -> Bool {

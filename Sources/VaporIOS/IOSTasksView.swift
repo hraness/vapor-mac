@@ -53,7 +53,7 @@ struct IOSTasksView: View {
                     List {
                         if !blockedTasks.isEmpty {
                             Section {
-                                ForEach(blockedTasks) { task in
+                                ForEach(blockedTasks, id: \.hostIdentity) { task in
                                     taskRow(task)
                                 }
                             } header: {
@@ -66,7 +66,7 @@ struct IOSTasksView: View {
 
                         if !workingTasks.isEmpty {
                             Section {
-                                ForEach(workingTasks) { task in
+                                ForEach(workingTasks, id: \.hostIdentity) { task in
                                     taskRow(task)
                                 }
                             } header: {
@@ -79,7 +79,7 @@ struct IOSTasksView: View {
 
                         if !doneTasks.isEmpty {
                             Section {
-                                ForEach(doneTasks) { task in
+                                ForEach(doneTasks, id: \.hostIdentity) { task in
                                     taskRow(task)
                                 }
                             } header: {
@@ -123,7 +123,7 @@ struct IOSTasksView: View {
                     hostName: store.state.hostName(for: task.hostId),
                     nowSecs: store.nowSecs,
                     onDismissTask: {
-                        Task { await store.dismissTask(id: task.id) }
+                        Task { await store.dismissTask(task) }
                     }
                 )
             }
@@ -154,7 +154,7 @@ struct IOSTasksView: View {
         .buttonStyle(.plain)
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button(role: .destructive) {
-                Task { await store.dismissTask(id: task.id) }
+                Task { await store.dismissTask(task) }
             } label: {
                 Label("Dismiss", systemImage: "xmark")
             }

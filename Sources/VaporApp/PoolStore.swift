@@ -52,6 +52,11 @@ final class PoolStore {
     private static let notificationsKey = "vapor.notificationsEnabled"
     private static let useCloudRelayKey = "vapor.useCloudRelay"
     private static let cloudRelayURLKey = "vapor.cloudRelayURL"
+    #if DEBUG
+    private static let allowsCustomRelay = true
+    #else
+    private static let allowsCustomRelay = false
+    #endif
 
     var state = PoolState()
     var page: PopoverPage = .pool
@@ -193,7 +198,7 @@ final class PoolStore {
     var connectionMode: RelayConnectionMode {
         if let connectionModeOverride { return connectionModeOverride }
         if useCloudRelay, !hasDaemonURLEnvOverride, let token = cloudToken, !token.isEmpty {
-            let baseURL = URL(string: cloudRelayURLString) ?? RelayConnectionMode.defaultCloudRelayURL
+            let baseURL = RelayConnectionMode.trustedRelayURL(stored: cloudRelayURLString, allowCustom: Self.allowsCustomRelay)
             return .cloudRelay(baseURL: baseURL, token: token)
         }
         return .local(endpoint)
@@ -833,9 +838,9 @@ final class PoolStore {
             async let healthResult: Result<HealthResponse, Error> = {
                 do { return .success(try await activeClient.fetchHealth()) } catch { return .failure(error) }
             }()
-            async let hostsResult: [HostSummary]? = activeClient.mode.isCloudRelay
-                ? (try? await activeClient.fetchHosts())
-                : nil
+            // Local vapord answers with this Mac alone; account actions need its host ID to
+            // recognize accounts pinned here (`vapor accounts add --host`).
+            async let hostsResult: [HostSummary]? = try? await activeClient.fetchHosts()
 
             let (tasksRes, projectsRes, healthRes, hosts) = await (tasksResult, projectsResult, healthResult, hostsResult)
             guard !Task.isCancelled else { return }
@@ -920,14 +925,13 @@ final class PoolStore {
         }
     }
 
-    func dismissTask(id: String) async {
+    func dismissTask(_ task: TaskRecord) async {
         await performBusyAction {
-            let hostId = self.state.tasks.first(where: { $0.id == id })?.hostId
-            let resp = try await self.client.dismissTask(id: id, hostId: hostId)
+            let resp = try await self.client.dismissTask(id: task.id, hostId: task.hostId)
             if resp.dismissed {
                 self.taskMutationGeneration &+= 1
                 let now = UInt64(Date().timeIntervalSince1970)
-                _ = PoolReducer.reduce(state: &self.state, event: .taskRemoved(taskId: id), nowSecs: now)
+                PoolReducer.removeDismissedTask(state: &self.state, taskId: task.id, hostId: task.hostId, nowSecs: now)
                 self.notifyBadgeIfNeeded()
             }
         }

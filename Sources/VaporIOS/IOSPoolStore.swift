@@ -483,16 +483,15 @@ final class IOSPoolStore {
         }
     }
 
-    func dismissTask(id: String) async {
+    func dismissTask(_ task: TaskRecord) async {
         beginBusy()
         defer { endBusy() }
         do {
-            let hostId = state.tasks.first(where: { $0.id == id })?.hostId
-            let resp = try await client.dismissTask(id: id, hostId: hostId)
+            let resp = try await client.dismissTask(id: task.id, hostId: task.hostId)
             if resp.dismissed {
                 taskMutationGeneration &+= 1
                 let now = UInt64(Date().timeIntervalSince1970)
-                _ = PoolReducer.reduce(state: &state, event: .taskRemoved(taskId: id), nowSecs: now)
+                PoolReducer.removeDismissedTask(state: &state, taskId: task.id, hostId: task.hostId, nowSecs: now)
             }
         } catch {
             handleActionError(error)
@@ -502,11 +501,24 @@ final class IOSPoolStore {
     func probeNow() async {
         beginBusy()
         defer { endBusy() }
-        do {
-            try await client.probeNow(hostId: state.selectedHostId)
-            refreshAll()
-        } catch {
-            handleActionError(error)
+        // "All Macs" probes every online Mac; the relay would otherwise pick one.
+        let targets: [String?] = state.selectedHostId.map { [$0] } ?? {
+            let online = state.hosts.filter(\.online).map { Optional($0.hostId) }
+            return online.isEmpty ? [nil] : online
+        }()
+        var firstError: Error?
+        for hostId in targets {
+            do {
+                try await client.probeNow(hostId: hostId)
+            } catch {
+                firstError = firstError ?? error
+                if case VaporClientError.unauthorized = error { break }
+                if case VaporClientError.subscriptionRequired = error { break }
+            }
+        }
+        refreshAll()
+        if let firstError {
+            handleActionError(firstError)
         }
     }
 
