@@ -302,9 +302,14 @@ struct MainSidebarView: View {
                     }
                 }
                 .buttonStyle(VaporToolButtonStyle())
-                .help("Forum (⌘4)")
+                .help("Forum (⌘3)")
                 .accessibilityLabel("Forum")
                 .accessibilityIdentifier("vapor.main.forum")
+
+                Button { model.showsSessionHistory = true } label: {
+                    VaporGlyphIcon(glyph: .history, size: 14).frame(width: 26, height: 26)
+                }.buttonStyle(VaporToolButtonStyle()).help("Session history").accessibilityLabel("Session history")
+
 
                 Button {
                     Task { await store.openVaporBrowser() }
@@ -342,17 +347,6 @@ struct MainSidebarView: View {
     private var footerStatus: String {
         guard store.isConnected else { return store.connectionSubtitle }
         return AccountsSummary.line(accounts: store.state.filteredAccounts, mentionsReset: false)
-    }
-}
-
-/// The selected row's frame inside the session list, so the list can keep it in view.
-private struct SelectedSessionFrameKey: PreferenceKey {
-    static let defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        let next = nextValue()
-        if next != .zero {
-            value = next
-        }
     }
 }
 
@@ -492,7 +486,7 @@ private struct MainSessionRow: View {
         .accessibilityIdentifier("vapor.main.session.\(task.id)")
         .accessibilityLabel("\(TaskPresentation.title(task)), \(SessionMarkView.spokenState(mark)), \(meta)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .vaporContextMenu(id: "main.session.\(task.id)", coordinator: overlayCoordinator) {
+        .vaporContextMenu(id: "main.session.\(task.hostIdentity)", coordinator: overlayCoordinator) {
             VaporSessionMenu.items(node: slots.node(.sessionRowContextMenu, task: task),
                                    defaults: SessionActions.menuItems(task: task, store: store, model: model),
                                    onAction: handleSlotAction)

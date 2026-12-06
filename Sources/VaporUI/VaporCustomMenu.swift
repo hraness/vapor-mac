@@ -103,6 +103,7 @@ public struct VaporMenuSearch {
 @Observable
 public final class VaporOverlayCoordinator {
     public var activeMenu: VaporMenuPresentation?
+    public var keyboardContextMenuID: String?
     public var highlightedIndex: Int?
     public var query: String = "" {
         didSet {
@@ -425,6 +426,11 @@ private struct VaporContextMenuModifier: ViewModifier {
                 if rect != .zero && rect != rowRect {
                     rowRect = rect
                 }
+            }
+            .onChange(of: coordinator.keyboardContextMenuID == id ? rowRect : .zero, initial: true) { _, anchor in
+                guard !anchor.isEmpty else { return }
+                coordinator.keyboardContextMenuID = nil
+                coordinator.open(id: id, anchorRect: anchor, minWidth: minWidth, items: items())
             }
 
         #if os(macOS)

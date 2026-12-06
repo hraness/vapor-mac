@@ -371,7 +371,7 @@ public struct AccountRecord: Codable, Equatable, Hashable, Identifiable, Sendabl
     public let label: String
     public let provider: ProviderKind
     public let pinnedHost: String?
-    public let hostId: String?
+    public var hostId: String?
     public var hostIdentity: String { "\(hostId ?? pinnedHost ?? ""):\(id)" }
     public let configDir: String?
     public var readiness: AccountReadiness

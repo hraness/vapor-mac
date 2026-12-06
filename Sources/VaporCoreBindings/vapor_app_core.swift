@@ -923,6 +923,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         }
     }
 }
+/**
+ * Fold the paired host's projects using the same repository/worktree grouping as Rust clients.
+ */
+public func foldProjectsJson(projectsJson: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeSurfaceError_lift) {
+        uniffiCallStatus in
+    uniffi_vapor_app_core_fn_func_fold_projects_json(
+        FfiConverterString.lower(projectsJson),uniffiCallStatus
+    )
+})
+}
+/**
+ * Reduce an event without opening a database or running package code on the UI thread.
+ */
+public func reducePoolEventJson(snapshotJson: String, eventJson: String, hostId: String?)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeSurfaceError_lift) {
+        uniffiCallStatus in
+    uniffi_vapor_app_core_fn_func_reduce_pool_event_json(
+        FfiConverterString.lower(snapshotJson),
+        FfiConverterString.lower(eventJson),
+        FfiConverterOptionString.lower(hostId),uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -938,6 +962,12 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_vapor_app_core_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_func_fold_projects_json() != 12058) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_func_reduce_pool_event_json() != 46584) {
+        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vapor_app_core_checksum_method_surfacecore_apply_event() != 61643) {
         return InitializationResult.apiChecksumMismatch

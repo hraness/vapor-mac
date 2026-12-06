@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(VaporCoreBindings)
+import VaporCoreBindings
+#endif
 
 /// Live connection state to `vapord`.
 public enum ConnectionState: Equatable, Hashable, Sendable {
@@ -383,7 +386,7 @@ public struct PoolState: Equatable, Sendable {
 
     /// Tasks stopped on a request only a person can answer, oldest request first.
     public var needsYouTasks: [TaskRecord] {
-        tasks.filter(\.needsYou).sorted(by: TaskPresentation.waitedLonger)
+        VaporAppCoreBridge.shared.sessionGroups(tasks, query: "").needsYou
     }
 
     /// High-level badge state for the menu bar icon.
@@ -395,12 +398,12 @@ public struct PoolState: Equatable, Sendable {
         guard case .connected = connection else {
             return .offline
         }
-        let count = tasks.filter(\.needsYou).count
+        let count = needsYouTasks.count
         return count > 0 ? .needsYou(count: count) : .healthy
     }
 
-    public func accountLabel(for accountId: String) -> String {
-        accounts.first(where: { $0.id == accountId })?.label ?? accountId
+    public func accountLabel(for accountId: String, hostId: String? = nil) -> String {
+        accounts.first(where: { $0.id == accountId && (hostId == nil || ($0.hostId ?? $0.pinnedHost) == hostId) })?.label ?? accountId
     }
 }
 
@@ -569,44 +572,32 @@ public enum PoolReducer {
         nowSecs: UInt64,
         hostId: String? = nil
     ) -> [NotificationIntent] {
+        if let hostId {
+            // A rejected origin must never be applied by the forward-compatible reducer.
+            let matches: Bool = switch event {
+            case .snapshot(let snapshot): snapshot.accounts.allSatisfy { $0.hostId == nil || $0.hostId == hostId } && snapshot.leases.allSatisfy { $0.hostId == hostId }
+            case .leaseAcquired(let row): row.hostId == hostId
+            case .accountUpdated(let row): row.hostId == nil || row.hostId == hostId
+            case .taskUpdated(let row): row.hostId == nil || row.hostId == hostId
+            default: true
+            }
+            guard matches else { return [] }
+        }
+        switch event {
+        case .snapshot, .leaseAcquired, .leaseReleased, .accountUpdated, .usageObserved, .limitHit:
+            applyPoolEvent(state: &state, event: event, hostId: hostId)
+        default: break
+        }
         switch event {
         case .snapshot(let snapshot):
-            state.accounts = snapshot.accounts
-            state.leases = snapshot.leases
-            state.metadata = snapshot.metadata
-            state.lastSnapshotAtSecs = snapshot.generatedAtSecs
+            state.lastSnapshotAtSecs = hostId == nil ? snapshot.generatedAtSecs : max(state.lastSnapshotAtSecs ?? 0, snapshot.generatedAtSecs)
             state.connection = .connected(hasInitialSnapshot: true)
-            // Snapshots NEVER emit notifications.
             return []
-
-        case .leaseAcquired(let lease):
-            if let idx = state.leases.firstIndex(where: { $0.token == lease.token && $0.hostId == lease.hostId }) {
-                state.leases[idx] = lease
-            } else {
-                state.leases.append(lease)
-            }
-            return []
-
-        case .leaseReleased(let token, _):
-            state.leases.removeAll { $0.token == token && (hostId == nil || $0.hostId == hostId) }
-            return []
-
-        case .accountUpdated(let account):
-            if let idx = state.accounts.firstIndex(where: { $0.hostIdentity == account.hostIdentity }) {
-                state.accounts[idx] = account
-            } else {
-                state.accounts.append(account)
-            }
-            return []
-
-        case .usageObserved(let accountId, _, let usage):
-            if let idx = state.accounts.firstIndex(where: { $0.id == accountId && (hostId == nil || $0.hostId == hostId) }) {
-                state.accounts[idx].usage = usage
-            }
+        case .leaseAcquired, .leaseReleased, .accountUpdated, .usageObserved:
             return []
 
         case .sessionStarted(let sessionId, let accountId, let provider, let cwd, let startedAtSecs):
-            let label = state.accountLabel(for: accountId)
+            let label = state.accountLabel(for: accountId, hostId: hostId)
             let dirName = shortDirectoryName(cwd)
             appendActivity(
                 to: &state,
@@ -622,7 +613,7 @@ public enum PoolReducer {
             return []
 
         case .sessionEnded(let sessionId, let accountId, let provider, _, let exitCode, _, let durationSecs):
-            let label = state.accountLabel(for: accountId)
+            let label = state.accountLabel(for: accountId, hostId: hostId)
             let durationLabel = DurationFormatter.formatElapsed(since: 0, nowSecs: durationSecs)
             appendActivity(
                 to: &state,
@@ -638,15 +629,7 @@ public enum PoolReducer {
             return []
 
         case .limitHit(let sessionId, let accountId, let provider, let reason):
-            if let idx = state.accounts.firstIndex(where: { $0.id == accountId && (hostId == nil || $0.hostId == hostId) }) {
-                if case .limited(let existingReset, _) = state.accounts[idx].readiness {
-                    state.accounts[idx].readiness = .limited(resetsAtSecs: existingReset, reason: reason)
-                } else {
-                    let resetSecs = state.accounts[idx].usage?.fiveHour?.resetsAtSecs
-                    state.accounts[idx].readiness = .limited(resetsAtSecs: resetSecs, reason: reason)
-                }
-            }
-            let label = state.accountLabel(for: accountId)
+            let label = state.accountLabel(for: accountId, hostId: hostId)
             appendActivity(
                 to: &state,
                 entry: ActivityEntry(
@@ -660,8 +643,8 @@ public enum PoolReducer {
             )
 
         case .handoffCommitted(let receipt):
-            let fromLabel = state.accountLabel(for: receipt.fromAccount)
-            let toLabel = state.accountLabel(for: receipt.toAccount)
+            let fromLabel = state.accountLabel(for: receipt.fromAccount, hostId: hostId)
+            let toLabel = state.accountLabel(for: receipt.toAccount, hostId: hostId)
             appendActivity(
                 to: &state,
                 entry: ActivityEntry(
@@ -675,7 +658,7 @@ public enum PoolReducer {
             )
 
         case .resetEligible(let accountId, let provider, _):
-            let label = state.accountLabel(for: accountId)
+            let label = state.accountLabel(for: accountId, hostId: hostId)
             appendActivity(
                 to: &state,
                 entry: ActivityEntry(
@@ -768,12 +751,83 @@ public enum PoolReducer {
             event: event,
             hasInitialSnapshot: hasSnapshot,
             nowSecs: nowSecs,
-            accountLabel: { id in accountsCopy.first(where: { $0.id == id })?.label ?? id }
+            accountLabel: { id in accountsCopy.first(where: { $0.id == id && (hostId == nil || ($0.hostId ?? $0.pinnedHost) == hostId) })?.label ?? id }
         ) {
             return [intent]
         }
         return []
     }
+
+    private static func applyPoolEvent(state: inout PoolState, event: PoolEvent, hostId: String?) {
+        #if canImport(VaporCoreBindings)
+        let snapshot = PoolSnapshot(generatedAtSecs: state.lastSnapshotAtSecs ?? 0,
+                                    accounts: state.accounts, leases: state.leases, metadata: state.metadata)
+        if let next = try? reducedSnapshot(snapshot, event: event, hostId: hostId) {
+            state.accounts = next.accounts
+            state.leases = next.leases
+            state.metadata = next.metadata
+            return
+        }
+        #endif
+        // Keep newer, unknown wire enum cases readable on an older client and support Linux without the XCFramework.
+        switch event {
+        case .snapshot(let snapshot):
+            if let hostId {
+                state.accounts.removeAll { ($0.hostId ?? $0.pinnedHost) == hostId }
+                state.accounts += snapshot.accounts.map { var row = $0; row.hostId = hostId; return row }
+                state.leases.removeAll { $0.hostId == hostId }
+                state.leases += snapshot.leases
+                state.metadata.merge(snapshot.metadata) { _, incoming in incoming }
+            } else {
+                state.accounts = snapshot.accounts
+                state.leases = snapshot.leases
+                state.metadata = snapshot.metadata
+            }
+
+        case .leaseAcquired(let lease):
+            if let idx = state.leases.firstIndex(where: { $0.token == lease.token && $0.hostId == lease.hostId }) {
+                state.leases[idx] = lease
+            } else {
+                state.leases.append(lease)
+            }
+
+        case .leaseReleased(let token, _):
+            state.leases.removeAll { $0.token == token && (hostId == nil || $0.hostId == hostId) }
+
+        case .accountUpdated(var account):
+            if let hostId { account.hostId = hostId }
+            if let idx = state.accounts.firstIndex(where: { $0.hostIdentity == account.hostIdentity }) {
+                state.accounts[idx] = account
+            } else {
+                state.accounts.append(account)
+            }
+
+        case .usageObserved(let accountId, _, let usage):
+            if let idx = state.accounts.firstIndex(where: { $0.id == accountId && (hostId == nil || ($0.hostId ?? $0.pinnedHost) == hostId) }) {
+                state.accounts[idx].usage = usage
+            }
+
+        case .limitHit(_, let accountId, _, let reason):
+            if let idx = state.accounts.firstIndex(where: { $0.id == accountId && (hostId == nil || ($0.hostId ?? $0.pinnedHost) == hostId) }) {
+                if case .limited(let existingReset, _) = state.accounts[idx].readiness {
+                    state.accounts[idx].readiness = .limited(resetsAtSecs: existingReset, reason: reason)
+                } else {
+                    let resetSecs = state.accounts[idx].usage?.fiveHour?.resetsAtSecs
+                    state.accounts[idx].readiness = .limited(resetsAtSecs: resetSecs, reason: reason)
+                }
+            }
+        default: break
+        }
+    }
+
+    #if canImport(VaporCoreBindings)
+    static func reducedSnapshot(_ snapshot: PoolSnapshot, event: PoolEvent, hostId: String?) throws -> PoolSnapshot {
+        let encoder = JSONEncoder()
+        let next = try reducePoolEventJson(snapshotJson: String(decoding: encoder.encode(snapshot), as: UTF8.self),
+                                           eventJson: String(decoding: encoder.encode(event), as: UTF8.self), hostId: hostId)
+        return try JSONDecoder().decode(PoolSnapshot.self, from: Data(next.utf8))
+    }
+    #endif
 
     /// Clears all recorded activity entries from `state`.
     public static func clearActivity(state: inout PoolState) {

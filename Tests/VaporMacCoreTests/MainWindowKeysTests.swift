@@ -41,6 +41,17 @@ final class MainWindowKeysTests: XCTestCase {
         XCTAssertNil(intent(keyCode: Keys.returnKey, context: Keys.Context(pane: .sessions, hasSelection: false)))
     }
 
+    func testWorkspaceChordsAndSelectedRowMenuMatchTheTerminal() {
+        for command in [true, false] {
+            XCTAssertEqual(intent("2", command: command, context: list), .showPool)
+            XCTAssertEqual(intent("3", command: command, context: list), .showForum)
+            XCTAssertEqual(intent("4", command: command, context: list), .showExtensions)
+        }
+        XCTAssertEqual(intent(".", context: list), .openSessionMenu)
+        XCTAssertNil(intent(".", context: filtering))
+        XCTAssertNil(intent(".", context: Keys.Context(pane: .sessions, hasSelection: false)))
+    }
+
     func testTheFilterKeepsItsLettersButGivesTheListArrowsAndReturn() {
         XCTAssertNil(intent("j", context: filtering))
         XCTAssertNil(intent("k", context: filtering))

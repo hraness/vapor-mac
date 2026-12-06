@@ -6,10 +6,15 @@ enum IOSPreviewScenario: String, CaseIterable {
     case onboarding
     case tasks
     case sessionDetail = "session-detail"
+    case voiceComposer = "voice-composer"
     case pool
     case subscriptionExpired = "subscription-expired"
     case authExpired = "auth-expired"
     case deviceApproval = "device-approval"
+
+    static var current: IOSPreviewScenario? {
+        ProcessInfo.processInfo.environment["VAPOR_IOS_PREVIEW_SCENARIO"].flatMap(Self.init(rawValue:))
+    }
 }
 
 /// Real-view visual fixtures. Release builds do not contain this launcher or its fixture data.
@@ -68,11 +73,13 @@ enum IOSPreview {
         }
     }
 
-    static func writeCheckpoint(_ store: IOSPoolStore) {
-        guard let raw = ProcessInfo.processInfo.environment["VAPOR_IOS_PREVIEW_SCENARIO"],
-              let scenario = IOSPreviewScenario(rawValue: raw) else { return }
+    static func writeCheckpoint(_ store: IOSPoolStore, voiceComposerReady: Bool? = nil) {
+        guard let scenario = IOSPreviewScenario.current else { return }
         let valid: Bool
         switch scenario {
+        case .voiceComposer:
+            guard let voiceComposerReady else { return }
+            valid = voiceComposerReady && store.isSignedIn && store.state.selectedHostId == "studio"
         case .sessionDetail:
             valid = store.selectedTab == .tasks && store.inspectedTaskIdentity == "studio:studio-review" && store.pushTaskId == nil
         case .onboarding:

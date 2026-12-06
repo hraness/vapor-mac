@@ -380,6 +380,16 @@
           "image": "46-device-extension-approval.png"
         },
         {
+          "action": "Open Session history to recover a build outside the live list.",
+          "expect": "The previous build appears as a selectable row with a search field and a return to the live sessions.",
+          "image": "48-older-session-history.png"
+        },
+        {
+          "action": "Open Session history while the selected host is offline.",
+          "expect": "The request error is visible, Retry stays available, and Back to sessions still returns to the live browser.",
+          "image": "49-session-history-retry.png"
+        },
+        {
           "action": "Draw the real window with its title bar.",
           "expect": "The window buttons sit centred in the title strip and clear of New session; the text file beside the image records the measured title bar height and that clicks in the strip reach the app's own controls, with the empty part moving the window.",
           "image": "42-main-window-chrome.png"
@@ -420,6 +430,11 @@
           "action": "Open the Mac Studio session from a notification.",
           "expect": "Its prompt, selected Mac, Rex session, and Back to sessions action fit the compact detail page.",
           "image": "07-ios-session-detail.png"
+        },
+        {
+          "action": "Open New Task on the selected Mac with an empty prompt and a fresh speech cache.",
+          "expect": "Hold to dictate is available before downloading a model. The microphone stays idle, the selected Mac is visible, and Dispatch stays disabled until a prompt is entered.",
+          "image": "08-ios-voice-composer.png"
         },
         {
           "action": "Open Pool for Mac Studio when both hosts share a profile name.",

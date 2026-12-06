@@ -52,6 +52,7 @@ enum MainWindowMetrics {
 @MainActor
 @Observable
 final class MainWindowModel {
+    var showsSessionHistory = false
     var pane: MainPane = .sessions
     var settingsSection: MainSettingsSection = .accounts
     var selection: String?

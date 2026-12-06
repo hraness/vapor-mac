@@ -720,6 +720,18 @@ enum SnapshotRenderer {
                     s.forumFilter = "archived migration"
                 }
             }),
+            ("48-older-session-history.png", MainWindowMetrics.compactPreviewSize, {
+                let historic = TaskRecord(id: "archived-build", prompt: "Recover the previous build and check its packaging log.",
+                    title: "Recover a previous build", provider: .codex, cwd: "/work/vapor", project: "vapor",
+                    rexSession: "vapor", state: .exited, headline: "Finished", createdAtSecs: baseNow - 9000, updatedAtSecs: baseNow - 8000)
+                let page = SessionHistoryPage(tasks: [SessionHistoryRow(historic)])
+                return AnyView(VaporSessionHistoryView(hosts: [], hostID: nil, requiresHost: false, load: { _, _, _ in page }, close: {})
+                    .preferredColorScheme(.dark))
+            }),
+            ("49-session-history-retry.png", MainWindowMetrics.compactPreviewSize, {
+                AnyView(VaporSessionHistoryView(hosts: [], hostID: nil, requiresHost: false, load: { _, _, _ in throw URLError(.notConnectedToInternet) }, close: {})
+                    .preferredColorScheme(.dark))
+            }),
             ("46-device-extension-approval.png", MainWindowMetrics.minimumSize, {
                 let permissions: [String: Any] = ["storage": false, "facets_read": [], "facets_write": [],
                     "ml": ["image.icon"], "network": [], "ui_slots": ["session.row.leading_visual"]]

@@ -17,7 +17,12 @@ struct MainWindowView: View {
             let viewport = VaporAppCoreBridge.shared.viewportClass(widthPoints: Double(geo.size.width))
 
             ZStack(alignment: .topLeading) {
-                if viewport == .compact {
+                if model.showsSessionHistory {
+                    VaporSessionHistoryView(client: store.client, hosts: store.state.hosts, hostID: store.state.selectedHostId) {
+                        model.showsSessionHistory = false
+                    }.padding(.top, model.titlebarHeight)
+                        .id(SessionHistoryScope(client: store.client, hostID: store.state.selectedHostId, hosts: store.state.hosts))
+                } else if viewport == .compact {
                     compactLayout
                 } else {
                     regularLayout

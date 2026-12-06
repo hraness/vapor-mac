@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(VaporCoreBindings)
+import VaporCoreBindings
+#endif
 
 /// What a key press in the main window means. Kept apart from AppKit so the rules can be
 /// tested: which keys belong to a text field, which to the list, and which work anywhere.
@@ -42,6 +45,9 @@ public enum MainWindowKeys {
         case focusFilter
         case showSettings
         case showSessions
+        case showPool
+        case showExtensions
+        case openSessionMenu
         case showForum
         case openBrowser
         case moveSelection(Int)
@@ -75,54 +81,77 @@ public enum MainWindowKeys {
         let plain = !command && !shift && !option && !control
         let commandOnly = command && !shift && !option && !control
 
-        if keyCode == escapeKey, plain {
-            return .escape
-        }
-
+        // These AppKit actions belong to the editor/window and have no TUI equivalent.
+        if command, shift, !option, !control, key == "b" { return .openBrowser }
         if commandOnly {
-            switch key {
-            case "n": return .newSession
-            case "k", "f": return .focusFilter
-            case ",": return .showSettings
-            case "1": return .showSessions
-            case "4": return .showForum
-            case "r":
-                return context.pane == .sessions && context.hasSelection && !context.isRenaming
-                    ? .renameSelected : nil
-            default: break
-            }
-            if isReturn, context.pane == .newSession, !context.isComposerFocused {
-                // With the keyboard in the prompt the prompt sends itself.
-                return .dispatch
-            }
+            if key == "f" { return .focusFilter }
+            if key == "," { return .showSettings }
+            if isReturn, context.pane == .newSession, !context.isComposerFocused { return .dispatch }
             if keyCode == deleteKey, context.pane == .sessions, context.hasSelection, !context.isTyping {
                 return .dismissSelected
             }
-            return nil
         }
-
-        if command, shift, !option, !control, key == "b" {
-            return .openBrowser
+        guard plain || commandOnly else { return nil }
+        let named: String
+        switch keyCode {
+        case returnKey, enterKey: named = "Enter"
+        case escapeKey: named = "Esc"
+        case downArrow: named = "Down"
+        case upArrow: named = "Up"
+        default: named = key
         }
+        let mode: String
+        if context.isRenaming { mode = "rename" }
+        else if context.isFilterFocused { mode = "search" }
+        else if context.isTyping { mode = "composer" }
+        else { mode = "normal" }
 
-        guard context.pane == .sessions, plain else { return nil }
-
-        // The filter keeps typing keys but hands the list its arrows and Return, so a
-        // search can be typed, walked and opened without leaving the field.
-        let listHasKeys = !context.isTyping || (context.isFilterFocused && !context.isRenaming)
-        if listHasKeys {
-            if keyCode == downArrow { return .moveSelection(1) }
-            if keyCode == upArrow { return .moveSelection(-1) }
-            if isReturn, context.hasSelection { return .openSelected }
-        }
-        if !context.isTyping {
-            switch key {
-            case "j": return .moveSelection(1)
-            case "k": return .moveSelection(-1)
-            case "/": return .focusFilter
-            default: break
+        #if canImport(VaporCoreBindings)
+        guard let resolved = SurfaceKeyBinding.resolve(key: named, mode: mode, command: command) else { return nil }
+        let (action, tab) = (resolved.intent, resolved.arg)
+        #else
+        let (action, tab) = portableResolution(key: named, mode: mode, command: command)
+        #endif
+        if action == "dismiss" { return .escape }
+        guard command || context.pane == .sessions else { return nil }
+        switch action {
+        case "open_search": return .focusFilter
+        case "open_composer": return .newSession
+        case "switch_tab":
+            switch tab {
+            case "sessions": return .showSessions
+            case "pool": return .showPool
+            case "forum": return .showForum
+            case "plugins": return .showExtensions
+            default: return nil
             }
+        case "rename_selected" where context.pane == .sessions && context.hasSelection && !context.isRenaming:
+            return .renameSelected
+        case "open_context_menu" where context.hasSelection: return .openSessionMenu
+        case "select_next": return .moveSelection(1)
+        case "select_prev": return .moveSelection(-1)
+        case "confirm" where context.hasSelection && (mode == "search" || mode == "normal"): return .openSelected
+        default: return nil
         }
-        return nil
     }
+
+    #if !canImport(VaporCoreBindings)
+    // The Linux package has no Apple XCFramework. Keep its Foundation-only test client usable.
+    private static func portableResolution(key: String, mode: String, command: Bool) -> (String, String?) {
+        let tabs = ["1": "sessions", "2": "pool", "3": "forum", "4": "plugins"]
+        if command || mode == "normal", let tab = tabs[key] { return ("switch_tab", tab) }
+        if command {
+            return (["k": "open_search", "n": "open_composer", "r": "rename_selected"][key] ?? "noop", nil)
+        }
+        if key == "Esc" { return ("dismiss", nil) }
+        if key == "Enter" { return ("confirm", nil) }
+        if mode == "search" || mode == "normal" {
+            if key == "Up" { return ("select_prev", nil) }
+            if key == "Down" { return ("select_next", nil) }
+        }
+        let normal = ["j": "select_next", "k": "select_prev", "/": "open_search", ".": "open_context_menu",
+                      "n": "open_composer", "r": "rename_selected"]
+        return (mode == "normal" ? (normal[key] ?? "noop") : "noop", nil)
+    }
+    #endif
 }

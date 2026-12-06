@@ -332,6 +332,10 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         if textView?.hasMarkedText() == true {
             return event
         }
+        if model.showsSessionHistory {
+            if event.keyCode == MainWindowKeys.escapeKey && textView?.isEditable != true { model.showsSessionHistory = false; return nil }
+            return event
+        }
         if overlayCoordinator.handleKeyDown(event) {
             return nil
         }
@@ -383,6 +387,15 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             model.pane = .sessions
         case .showForum:
             model.showForum()
+        case .showPool:
+            model.showPool()
+        case .showExtensions:
+            model.showSettings(.extensions)
+        case .openSessionMenu:
+            if let task = model.selectedTask(store) {
+                model.compactShowsDetail = false
+                overlayCoordinator.keyboardContextMenuID = "main.session.\(task.hostIdentity)"
+            }
         case .openBrowser:
             Task { await store.openVaporBrowser() }
         case .moveSelection(let delta):

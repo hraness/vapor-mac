@@ -1,0 +1,40 @@
+import Foundation
+import XCTest
+@testable import VaporMacCore
+
+final class SessionHistoryTests: XCTestCase {
+    func testArchiveRequestPinsTheHostAndKeepsTheCursorExact() throws {
+        let client = VaporClient(mode: .cloudRelay(baseURL: URL(string: "https://example.test")!, token: "fixture"))
+        let cursor = SessionHistoryCursor(updatedAtSecs: "9223372036854775807", id: "session a&b+1")
+        let request = try client.buildSessionHistoryRequest(hostId: "studio", query: "prompt / build", before: cursor)
+        let url = try XCTUnwrap(request.url)
+        XCTAssertTrue(url.absoluteString.contains("%2B"))
+        XCTAssertTrue(url.path.hasSuffix("/history/tasks"))
+        let fields = Dictionary(uniqueKeysWithValues: URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.map { ($0.name, $0.value) })
+        XCTAssertEqual(fields["host_id"], "studio")
+        XCTAssertEqual(fields["before_id"], "session a&b+1")
+        XCTAssertEqual(fields["before_updated_at"], "9223372036854775807")
+        XCTAssertThrowsError(try client.buildSessionHistoryRequest(hostId: nil, query: "", before: nil))
+        XCTAssertThrowsError(try client.buildSessionHistoryRequest(hostId: "studio", query: String(repeating: "界", count: 86), before: nil))
+        XCTAssertTrue(SessionHistoryCursor(updatedAtSecs: cursor.updatedAtSecs, id: "earlier").precedes(cursor))
+        XCTAssertFalse(cursor.precedes(cursor))
+        XCTAssertFalse(SessionHistoryCursor(updatedAtSecs: "+1", id: "old").isValid)
+    }
+
+    #if canImport(VaporCoreBindings)
+    func testNativePoolSnapshotAndWorktreesPreserveHostSeparation() throws {
+        let a = AccountRecord(id: "same", label: "One", provider: .codex, hostId: "a", readiness: .ready)
+        let b = AccountRecord(id: "same", label: "Two", provider: .codex, hostId: "b", readiness: .ready)
+        let input = PoolSnapshot(generatedAtSecs: 5, accounts: [a, b], metadata: ["scope": "confirmed"])
+        let result = try PoolReducer.reducedSnapshot(input, event: .limitHit(sessionId: "work", accountId: "same", provider: .codex, reason: "limit"), hostId: "b")
+        XCTAssertEqual(result.metadata, input.metadata)
+        XCTAssertEqual(result.accounts.first?.readiness, .ready)
+        XCTAssertTrue(result.accounts.last?.readiness.isLimited == true)
+        let projects = [ProjectInfo(name: "repo", path: "/repo", activeRexSession: true, hostId: "a"),
+                        ProjectInfo(name: "tree", path: "/tree", activeRexSession: true, worktreeOf: "repo", hostId: "b")]
+        let groups = try ProjectCatalog.foldedProjects(projects)
+        XCTAssertEqual(groups.filter { $0.primary.hostId == "a" }.first?.worktrees.count, 0)
+        XCTAssertEqual(groups.filter { $0.primary.hostId == "b" }.first?.worktrees.map(\.name), ["tree"])
+    }
+    #endif
+}

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 CONFIGURATION="${1:-Debug}"
 TARGET="${2:-simulator}"
 case "$CONFIGURATION" in Debug|Release) ;; *) echo "Expected Debug or Release" >&2; exit 2 ;; esac
@@ -30,6 +31,8 @@ xcodebuild -onlyUsePackageVersionsFromResolvedFile -quiet -project VaporIOS.xcod
   -configuration "$CONFIGURATION" -destination "generic/platform=$PLATFORM" \
   -derivedDataPath "$BUILD_DIR" CODE_SIGNING_ALLOWED=NO build
 cmp "$ROOT_DIR/Resources/Builtins/VaporSwift-NOTICES.txt" "$PRODUCT/VaporSwift-NOTICES.txt"
+cmp "$ROOT_DIR/Vendor/WhistleEngine/Resources/whistle.cact" "$PRODUCT/VaporMac_WhistleEngine.bundle/whistle.cact"
+cmp "$ROOT_DIR/Vendor/WhistleEngine/Resources/Whistle-NOTICES.txt" "$PRODUCT/VaporMac_WhistleEngine.bundle/Whistle-NOTICES.txt"
 test -s "$PRODUCT/mlx-swift_Cmlx.bundle/default.metallib"
 test -s "$PRODUCT/VaporMac_VaporML.bundle/model-catalog.json"
 python3 - "$PRODUCT/Info.plist" "$CONFIGURATION" <<'PY'

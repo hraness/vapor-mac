@@ -7,12 +7,18 @@ import VaporUI
 
 struct IOSTasksView: View {
     let store: IOSPoolStore
+    @State private var showHistory = false
     @State private var showNewTaskSheet = false
     private var inspectedTask: TaskRecord? {
         visibleTasks.first { $0.hostIdentity == store.inspectedTaskIdentity }
     }
 
     @State private var query = ""
+    @State private var searching = false
+    @State private var keyboardSelection: String?
+    @State private var scrollController = VaporScrollController()
+    @State private var revealKeyboardSelection = false
+    @FocusState private var listFocused: Bool
     @State private var menus = VaporOverlayCoordinator()
     @Environment(\.vaporSessionSlotProjection) private var slots
 
@@ -24,12 +30,15 @@ struct IOSTasksView: View {
         GeometryReader { geometry in
             let regular = VaporAppCoreBridge.shared.viewportClass(widthPoints: Double(geometry.size.width)) == .regular
             HStack(spacing: 0) {
-                if regular || (!showNewTaskSheet && inspectedTask == nil) {
+                if !showHistory && (regular || (!showNewTaskSheet && inspectedTask == nil)) {
                     sessionList(width: regular ? CGFloat(VaporSurfaceTokens.sidebarPoints) : geometry.size.width)
                         .frame(width: regular ? CGFloat(VaporSurfaceTokens.sidebarPoints) : geometry.size.width)
                 }
-                if regular { Rectangle().fill(VaporTheme.rule).frame(width: 1) }
-                if showNewTaskSheet {
+                if !showHistory && regular { Rectangle().fill(VaporTheme.rule).frame(width: 1) }
+                if showHistory {
+                    VaporSessionHistoryView(client: store.client, hosts: store.state.hosts, hostID: store.state.selectedHostId) { showHistory = false }
+                        .id(SessionHistoryScope(client: store.client, hostID: store.state.selectedHostId, hosts: store.state.hosts))
+                } else if showNewTaskSheet {
                     IOSNewTaskSheet(store: store) { showNewTaskSheet = false }
                 } else if let task = inspectedTask {
                     IOSTaskDetailSheet(task: task, hostName: store.state.hostName(for: task.hostId),
@@ -49,7 +58,12 @@ struct IOSTasksView: View {
             openPushedTaskIfReady()
         }
         .onChange(of: store.pushTaskId) { _, _ in openPushedTaskIfReady() }
-        .onAppear { openPushedTaskIfReady() }
+        .onAppear {
+            openPushedTaskIfReady()
+            #if DEBUG
+            if store.isPreview, IOSPreviewScenario.current == .voiceComposer { showNewTaskSheet = true }
+            #endif
+        }
     }
 
     private func sessionList(width: CGFloat) -> some View {
@@ -81,7 +95,7 @@ struct IOSTasksView: View {
                     emptyState
                 } else {
                     let groups = VaporAppCoreBridge.shared.sessionGroups(visibleTasks, query: query, width: Float(width))
-                    VaporSmoothScrollView {
+                    VaporSmoothScrollView(controller: scrollController) {
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(TaskSection.allCases, id: \.self) { section in
                                 let rows = groups.tasks(in: section)
@@ -95,16 +109,29 @@ struct IOSTasksView: View {
                                 Button("Clear search") { query = "" }.buttonStyle(VaporActionButtonStyle(variant: .secondary))
                             }
                         }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                            .coordinateSpace(name: "iosSessionsDocument")
+                            .onPreferenceChange(SelectedSessionFrameKey.self) { frame in
+                                guard !frame.isEmpty, revealKeyboardSelection else { return }
+                                revealKeyboardSelection = false
+                                scrollController.reveal(top: frame.minY - 6, bottom: frame.maxY + 6)
+                            }
                     }
                 }
             }
             .background(VaporTheme.panelBg)
             .navigationTitle("Sessions")
-            .searchable(text: $query, prompt: "Find sessions")
+            .searchable(text: $query, isPresented: $searching, prompt: "Find sessions")
+            .focusable()
+            .focused($listFocused)
+            .onAppear { if !searching { listFocused = true } }
+            .onKeyPress { key in handleListKey(key, width: width) }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     connectionPill
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showHistory = true } label: { VaporGlyphIcon(glyph: .history) }.accessibilityLabel("Session history")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -116,6 +143,42 @@ struct IOSTasksView: View {
                 }
             }
         }
+    }
+
+    private func handleListKey(_ key: KeyPress, width: CGFloat) -> KeyPress.Result {
+        if menus.isMenuOpen { return menus.handleHardwareKey(key.key) ? .handled : .ignored }
+        let code: UInt16
+        switch key.key {
+        case .upArrow: code = MainWindowKeys.upArrow
+        case .downArrow: code = MainWindowKeys.downArrow
+        case .return: code = MainWindowKeys.returnKey
+        case .escape: code = MainWindowKeys.escapeKey
+        default: code = 0
+        }
+        let groups = VaporAppCoreBridge.shared.sessionGroups(visibleTasks, query: query, width: Float(width))
+        let rows = SessionBrowser.ordered(groups)
+        let selected = rows.first { $0.hostIdentity == keyboardSelection } ?? rows.first
+        let intent = MainWindowKeys.intent(keyCode: code, characters: key.characters,
+            command: key.modifiers.contains(.command), shift: key.modifiers.contains(.shift),
+            option: key.modifiers.contains(.option), control: key.modifiers.contains(.control),
+            context: .init(pane: .sessions, isTyping: searching, isFilterFocused: searching, hasSelection: selected != nil))
+        switch intent {
+        case .moveSelection(let delta):
+            let next = SessionBrowser.move(selection: keyboardSelection, by: delta, in: rows)
+            revealKeyboardSelection = next != keyboardSelection
+            keyboardSelection = next
+        case .openSelected: store.inspectedTaskIdentity = selected?.hostIdentity
+        case .openSessionMenu: menus.keyboardContextMenuID = selected?.hostIdentity
+        case .focusFilter: searching = true
+        case .newSession: showNewTaskSheet = true
+        case .showSessions: store.inspectedTaskIdentity = nil
+        case .showPool: store.selectedTab = .pool
+        case .showForum: store.selectedTab = .forum
+        case .showSettings, .showExtensions: store.selectedTab = .settings
+        case .escape where searching: searching = false
+        default: return .ignored
+        }
+        return .handled
     }
 
     private func openPushedTaskIfReady() {
@@ -151,6 +214,14 @@ struct IOSTasksView: View {
             .padding(.vertical, 4)
         }
         .buttonStyle(.plain)
+        .background(keyboardSelection == task.hostIdentity ? VaporTheme.fieldBg : Color.clear)
+        .background {
+            if keyboardSelection == task.hostIdentity {
+                GeometryReader { bounds in
+                    Color.clear.preference(key: SelectedSessionFrameKey.self, value: bounds.frame(in: .named("iosSessionsDocument")))
+                }
+            }
+        }
         .vaporContextMenu(id: task.hostIdentity, coordinator: menus) {
             let defaults = [
                 VaporMenuItem(id: "session.open", title: "Open session") { perform("session.open", task: task) },
@@ -284,14 +355,9 @@ private struct IOSNewTaskSheet: View {
                                 }
                             }
                         }
-                        chooser("Project", value: selectedProject ?? "Auto") {
-                            [VaporMenuItem(id: "auto", title: "Auto", isSelected: selectedProject == nil) { selectedProject = nil }] +
-                            availableProjects.map { project in
-                                VaporMenuItem(id: project.id, title: project.name, detail: project.activeRexSession ? "Rex" : nil, isSelected: selectedProject == project.name) {
-                                    selectedProject = project.name
-                                }
-                            }
-                        }
+                        chooser("Project", value: selectedProject ?? "Auto", search: VaporMenuSearch(
+                            placeholder: "Find a project", emptyText: "No matching projects", items: projectItems
+                        )) { projectItems("") }
                         chooser("Provider", value: selectedProvider.displayName) {
                             [ProviderKind.claude, .codex].map { provider in
                                 VaporMenuItem(id: provider.rawValue, title: provider.displayName, providerIcon: provider, isSelected: selectedProvider == provider) {
@@ -340,10 +406,29 @@ private struct IOSNewTaskSheet: View {
                 sheetActive = true
                 selectedHostId = store.state.selectedHostId
             }
+            #if DEBUG
+            .task {
+                if store.isPreview, IOSPreviewScenario.current == .voiceComposer {
+                    let ready = modelAvailable && prompt.isEmpty && speechHold == nil && !dictation.isRecording
+                    IOSPreview.writeCheckpoint(store, voiceComposerReady: ready)
+                }
+            }
+            #endif
         }
     }
-    private func chooser(_ title: String, value: String, items: @escaping () -> [VaporMenuItem]) -> some View {
-        VaporMenuTrigger(id: title, coordinator: menus, items: items) { _, _ in
+    private func projectItems(_ query: String) -> [VaporMenuItem] {
+        let tasks = store.state.tasks.filter { selectedHostId == nil || $0.hostId == selectedHostId }
+        let rows = ProjectCatalog.choices(projects: availableProjects, recentProjectNames: ProjectCatalog.recentProjectNames(tasks: tasks),
+                                          selected: selectedProject, query: query)
+        var items = rows.map { row in
+            VaporMenuItem(id: row.id, title: row.name, detail: row.detail, isSelected: row.name == selectedProject) { selectedProject = row.name }
+        }
+        if query.isEmpty { items.insert(VaporMenuItem(id: "auto", title: "Auto", isSelected: selectedProject == nil) { selectedProject = nil }, at: 0) }
+        return items
+    }
+
+    private func chooser(_ title: String, value: String, search: VaporMenuSearch? = nil, items: @escaping () -> [VaporMenuItem]) -> some View {
+        VaporMenuTrigger(id: title, coordinator: menus, search: search, items: items) { _, _ in
             HStack {
                 Text(title)
                 Spacer()

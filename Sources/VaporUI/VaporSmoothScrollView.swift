@@ -6,6 +6,17 @@ import UIKit
 import QuartzCore
 import SwiftUI
 
+/// The selected row's frame inside the session list, so the list can keep it in view.
+public struct SelectedSessionFrameKey: PreferenceKey {
+    public static let defaultValue: CGRect = .zero
+    public static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next != .zero {
+            value = next
+        }
+    }
+}
+
 // MARK: - Shared Scroll Height Relay & Document Wrapper
 
 @MainActor

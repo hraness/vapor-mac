@@ -89,6 +89,7 @@ public enum VaporGlyph: String, Sendable {
     case paperclip = "\u{F4FB}"    // oct-paperclip: attach
     // Main window & Unified cross-platform surfaces
     case globe = "\u{EB01}"        // cod-globe: Vapor Browser
+    case history = "\u{EA82}" // cod-history
     case edit = "\u{EA73}"         // cod-edit: rename
     case pin = "\u{EBA0}"          // cod-pinned: a name a person chose
     case plug = "\u{EBE2}"         // cod-plug: extensions

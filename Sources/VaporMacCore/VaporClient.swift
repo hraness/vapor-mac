@@ -79,6 +79,8 @@ public struct VaporClient: Sendable {
         components.path = basePath + normalizedPath
         if !queryItems.isEmpty {
             components.queryItems = queryItems
+            // Both Axum and URLSearchParams decode a literal plus in a query as a space.
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         }
         return components.url
     }
@@ -234,6 +236,19 @@ public struct VaporClient: Sendable {
             queryItems: hostQuery(hostId) + [URLQueryItem(name: "plugin_id", value: page.pluginId)])
     }
 
+    public func buildSessionHistoryRequest(hostId: String?, query: String, before: SessionHistoryCursor?) throws -> URLRequest {
+        guard !mode.isCloudRelay || hostId?.isEmpty == false, query.utf8.count <= 256, before?.isValid != false else {
+            throw VaporClientError.invalidURL
+        }
+        var items = hostQuery(hostId) + [URLQueryItem(name: "limit", value: "25")]
+        if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
+        if let before {
+            items.append(URLQueryItem(name: "before_updated_at", value: before.updatedAtSecs))
+            items.append(URLQueryItem(name: "before_id", value: before.id))
+        }
+        return try buildRequest(method: "GET", path: "/v1/history/tasks", queryItems: items)
+    }
+
     public func buildForumSnapshotRequest(project: String? = nil, hostId: String? = nil) throws -> URLRequest {
         var query = hostQuery(hostId)
         if let project, !project.isEmpty {
@@ -365,6 +380,18 @@ public struct VaporClient: Sendable {
 
     public func fetchTasks() async throws -> [TaskRecord] {
         try await sendDecoded(method: "GET", path: "/v1/tasks")
+    }
+
+    public func fetchSessionHistory(hostId: String?, query: String, before: SessionHistoryCursor?) async throws -> SessionHistoryPage {
+        let request = try buildSessionHistoryRequest(hostId: hostId, query: query, before: before)
+        let data = try await executeRaw(request)
+        guard data.count <= 512 * 1024 else { throw VaporClientError.invalidResponse }
+        let page = try JSONDecoder().decode(SessionHistoryPage.self, from: data)
+        let ids = Set(page.tasks.map(\.id))
+        guard page.tasks.count <= 25, ids.count == page.tasks.count, Set(page.previewIds).isSubset(of: ids),
+              page.nextCursor?.isValid != false else { throw VaporClientError.invalidResponse }
+        if let next = page.nextCursor, let before, !next.precedes(before) { throw VaporClientError.invalidResponse }
+        return page
     }
 
     public func fetchProjects() async throws -> [ProjectInfo] {
