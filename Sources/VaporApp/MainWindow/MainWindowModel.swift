@@ -4,10 +4,12 @@ import SwiftUI
 import VaporMacCore
 import VaporUI
 
-/// What the right-hand side of the main window shows.
+/// What the right-hand side (or active compact mode) of the main window shows.
 enum MainPane: Equatable {
     case sessions
     case newSession
+    case pool
+    case forum
     case settings
 }
 
@@ -33,7 +35,12 @@ enum MainSettingsSection: String, CaseIterable, Identifiable {
 
 enum MainWindowMetrics {
     static let defaultSize = CGSize(width: 960, height: 620)
-    static let minimumSize = CGSize(width: 700, height: 440)
+    /// Lowered to `360×520` so Narrow Mac (`< 620pt`) transitions seamlessly into the iOS `Compact` stack.
+    static let minimumSize = CGSize(width: 360, height: 520)
+    /// Narrowest two-column `Regular` split size (`>= 620pt`) preserved for split-view invariants.
+    static let regularNarrowSize = CGSize(width: 700, height: 440)
+    /// Synthetic Compact Narrow-Mac (`== iPhone`) verification viewport.
+    static let compactPreviewSize = CGSize(width: 390, height: 780)
     static let sidebarWidth: CGFloat = 296
     /// Text columns stop growing here so lines stay readable in a wide window.
     static let readableWidth: CGFloat = 640
@@ -52,6 +59,8 @@ final class MainWindowModel {
     var filterFocusRequest = 0
     var isFilterFocused = false
     var showsAllRecent = false
+    /// In `Compact` (`< 620pt`) single-column mode, tracks whether a session's detail view is pushed onto the root list.
+    var compactShowsDetail = false
 
     /// The session whose name is being edited in place, and the text so far.
     var renamingTaskId: String?
@@ -69,8 +78,7 @@ final class MainWindowModel {
 
     /// Sessions in list order, after the filter.
     func visibleGroups(_ store: PoolStore) -> TaskGroups {
-        let filtered = SessionBrowser.filter(store.state.filteredTasks, query: filter)
-        return TaskPresentation.groups(filtered)
+        VaporAppCoreBridge.shared.sessionGroups(store.state.filteredTasks, query: filter)
     }
 
     func ordered(_ store: PoolStore) -> [TaskRecord] {
@@ -112,7 +120,7 @@ final class MainWindowModel {
         }
     }
 
-    func select(_ id: String, store: PoolStore? = nil, reveal: Bool = false) {
+    func select(_ id: String, store: PoolStore? = nil, reveal: Bool = false, pushCompactDetail: Bool = false) {
         if renamingTaskId != nil, renamingTaskId != id {
             cancelRename()
         }
@@ -127,6 +135,9 @@ final class MainWindowModel {
         }
         selection = id
         pane = .sessions
+        if pushCompactDetail {
+            compactShowsDetail = true
+        }
     }
 
     func moveSelection(by delta: Int, store: PoolStore) {
@@ -147,12 +158,26 @@ final class MainWindowModel {
 
     func showNewSession(store: PoolStore) {
         cancelRename()
+        compactShowsDetail = false
         pane = .newSession
         store.promptFocusRequest &+= 1
     }
 
+    func showForum() {
+        cancelRename()
+        compactShowsDetail = false
+        pane = .forum
+    }
+
+    func showPool() {
+        cancelRename()
+        compactShowsDetail = false
+        pane = .pool
+    }
+
     func showSettings(_ section: MainSettingsSection? = nil) {
         cancelRename()
+        compactShowsDetail = false
         if let section {
             settingsSection = section
         }
@@ -163,6 +188,7 @@ final class MainWindowModel {
     /// back to the list, where its arrows and Return work.
     func focusFilter() {
         cancelRename()
+        compactShowsDetail = false
         pane = .sessions
         filterFocusRequest &+= 1
     }
@@ -200,6 +226,10 @@ final class MainWindowModel {
     func handleEscape() -> Bool {
         if renamingTaskId != nil {
             cancelRename()
+            return true
+        }
+        if compactShowsDetail {
+            compactShowsDetail = false
             return true
         }
         if pane != .sessions {

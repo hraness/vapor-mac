@@ -78,12 +78,16 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
         if let taskId {
             model.filter = ""
-            model.select(taskId, store: store, reveal: true)
+            model.select(taskId, store: store, reveal: true, pushCompactDetail: true)
         } else if let pane {
             switch pane {
             case .newSession: model.showNewSession(store: store)
+            case .pool: model.showPool()
+            case .forum: model.showForum()
             case .settings: model.showSettings()
-            case .sessions: model.pane = .sessions
+            case .sessions:
+                model.compactShowsDetail = false
+                model.pane = .sessions
             }
         }
 
@@ -309,8 +313,19 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
     private func installKeyMonitor() {
         guard keyMonitor == nil else { return }
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
             guard let self, let window = self.window, event.window === window else { return event }
+            if event.type == .flagsChanged {
+                // Right Option (`keyCode == 61`) hold-to-speak live dictation in the composer.
+                if event.keyCode == 61 {
+                    if event.modifierFlags.contains(.option) {
+                        self.store.beginHoldToSpeak()
+                    } else if self.store.isDictating {
+                        Task { await self.store.endHoldToSpeak() }
+                    }
+                }
+                return event
+            }
             return self.handleKeyDown(event, in: window)
         }
     }
@@ -359,6 +374,8 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             // With no sessions the sessions pane shows the composer.
             return store.state.filteredTasks.isEmpty ? .newSession : .sessions
         case .newSession: return .newSession
+        case .pool: return .pool
+        case .forum: return .forum
         case .settings: return .settings
         }
     }
@@ -373,7 +390,10 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             model.showSettings()
         case .showSessions:
             model.cancelRename()
+            model.compactShowsDetail = false
             model.pane = .sessions
+        case .showForum:
+            model.showForum()
         case .openBrowser:
             Task { await store.openVaporBrowser() }
         case .moveSelection(let delta):

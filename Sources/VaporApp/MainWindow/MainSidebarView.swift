@@ -9,6 +9,7 @@ struct MainSidebarView: View {
     @Bindable var store: PoolStore
     @Bindable var model: MainWindowModel
     let overlayCoordinator: VaporOverlayCoordinator
+    var isCompact: Bool = false
 
     @State private var scrollController = VaporScrollController()
     @FocusState private var filterFocused: Bool
@@ -27,10 +28,12 @@ struct MainSidebarView: View {
                 offlineNote
             }
 
-            footer
+            if !isCompact {
+                footer
+            }
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(VaporTheme.footerBg)
+        .background(isCompact ? VaporTheme.panelBg : VaporTheme.footerBg)
     }
 
     // MARK: - Title strip (shares the title bar with the window buttons)
@@ -226,8 +229,9 @@ struct MainSidebarView: View {
                     store: store,
                     model: model,
                     overlayCoordinator: overlayCoordinator,
-                    isSelected: model.pane == .sessions && model.selection == task.id,
-                    showHostBadge: showHostBadges
+                    isSelected: !isCompact && model.pane == .sessions && model.selection == task.id,
+                    showHostBadge: showHostBadges,
+                    isCompact: isCompact
                 )
             }
         }
@@ -278,6 +282,29 @@ struct MainSidebarView: View {
                 .accessibilityIdentifier("vapor.main.status")
 
                 Spacer(minLength: 4)
+
+                Button {
+                    if model.pane == .forum {
+                        model.pane = .sessions
+                    } else {
+                        model.showForum()
+                    }
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        VaporGlyphIcon(glyph: .forum, size: 14)
+                            .foregroundStyle(model.pane == .forum ? VaporTheme.ink : VaporTheme.inkMuted)
+                        if !store.forumSnapshot.unansweredOwnerQuestions.isEmpty {
+                            Circle()
+                                .fill(VaporTheme.warn)
+                                .frame(width: 5.5, height: 5.5)
+                                .offset(x: 3, y: -2)
+                        }
+                    }
+                }
+                .buttonStyle(VaporToolButtonStyle())
+                .help("Forum (⌘4)")
+                .accessibilityLabel("Forum")
+                .accessibilityIdentifier("vapor.main.forum")
 
                 Button {
                     Task { await store.openVaporBrowser() }
@@ -340,12 +367,13 @@ private struct MainSessionRow: View {
     let overlayCoordinator: VaporOverlayCoordinator
     let isSelected: Bool
     let showHostBadge: Bool
+    var isCompact: Bool = false
     @State private var isHovering = false
 
     private var mark: TaskMark { TaskPresentation.mark(for: task) }
 
     private var showsQuickOpen: Bool {
-        isHovering && SessionActions.canOpenInRex(task)
+        !isCompact && isHovering && SessionActions.canOpenInRex(task)
     }
 
     var body: some View {
@@ -362,13 +390,22 @@ private struct MainSessionRow: View {
             .filter { !$0.isEmpty }
             .joined(separator: " · ")
         let since = (task.needsYou ? task.attention?.sinceSecs : nil) ?? task.updatedAtSecs
+        let leadingSlot = VaporAppCoreBridge.shared.evaluateTaskSlot(.sessionRowLeadingVisual, task: task)
+        let badgesSlot = VaporAppCoreBridge.shared.evaluateTaskSlot(.sessionRowBadges, task: task)
+        let slotNum = ProviderPaletteSlot.slot(for: task.provider).rawValue
 
         Button {
-            model.select(task.id)
+            model.select(task.id, store: store, pushCompactDetail: isCompact)
         } label: {
             HStack(alignment: .top, spacing: 8) {
-                SessionMarkView(mark: mark)
-                    .frame(width: 14, height: 15, alignment: .center)
+                VaporSlotRenderer(
+                    node: leadingSlot,
+                    fallbackSeed: "\(task.id):\(task.title)",
+                    providerSlot: slotNum
+                ) {
+                    SessionMarkView(mark: mark)
+                        .frame(width: 14, height: 15, alignment: .center)
+                }
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -378,6 +415,12 @@ private struct MainSessionRow: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if case .defaultSlot = badgesSlot {
+                            EmptyView()
+                        } else {
+                            VaporSlotRenderer(node: badgesSlot, providerSlot: slotNum)
+                        }
 
                         Text(VaporTheme.relativeTime(since: since, nowSecs: store.nowSecs))
                             .font(VaporFont.regular(10.5))

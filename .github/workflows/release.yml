@@ -51,8 +51,9 @@ jobs:
     needs: plan
     permissions:
       contents: write
-    uses: vaportown/.github/.github/workflows/macos-swiftpm-release.yml@663ac2727d14a67b649cc7c745a658ce632e0ef5 # main
+    uses: vaportown/.github/.github/workflows/macos-swiftpm-release.yml@84459bebf6ea572537a5df209ae5a28c36b0b275 # main
     with:
+      use_macos_26: true
       app_name: Vapor
       bundle_script: scripts/release-bundle-app.sh
       version: ${{ needs.plan.outputs.version }}

@@ -1,0 +1,150 @@
+{
+  "pointer_head.q_proj.0.weight": {
+    "offset": 3200,
+    "shape": [
+      512,
+      2048
+    ]
+  },
+  "pointer_head.q_proj.0.bias": {
+    "offset": 2100416,
+    "shape": [
+      512
+    ]
+  },
+  "pointer_head.q_proj.2.weight": {
+    "offset": 2101504,
+    "shape": [
+      512
+    ]
+  },
+  "pointer_head.q_proj.3.weight": {
+    "offset": 2102592,
+    "shape": [
+      512,
+      512
+    ]
+  },
+  "pointer_head.q_proj.3.bias": {
+    "offset": 2626944,
+    "shape": [
+      512
+    ]
+  },
+  "pointer_head.opt_in_proj.weight": {
+    "offset": 2628032,
+    "shape": [
+      512,
+      2048
+    ]
+  },
+  "pointer_head.opt_in_proj.bias": {
+    "offset": 4725248,
+    "shape": [
+      512
+    ]
+  },
+  "pointer_head.set_attn.in_proj_weight": {
+    "offset": 4726336,
+    "shape": [
+      1536,
+      512
+    ]
+  },
+  "pointer_head.set_attn.in_proj_bias": {
+    "offset": 6299264,
+    "shape": [
+      1536
+    ]
+  },
+  "pointer_head.set_attn.out_proj.weight": {
+    "offset": 6302400,
+    "shape": [
+      512,
+      512
+    ]
+  },
+  "pointer_head.set_attn.out_proj.bias": {
+    "offset": 6826752,
+    "shape": [
+      512
+    ]
+  },
+  "pointer_head.norm1.weight": {
+    "offset": 6827840,
+    "shape": [
+      512
+    ]
+  },
+  "pointer_head.ffn.0.weight": {
+    "offset": 6828928,
+    "shape": [
+      1024,
+      512
+    ]
+  },
+  "pointer_head.ffn.0.bias": {
+    "offset": 7877568,
+    "shape": [
+      1024
+    ]
+  },
+  "pointer_head.ffn.2.weight": {
+    "offset": 7879680,
+    "shape": [
+      512,
+      1024
+    ]
+  },
+  "pointer_head.ffn.2.bias": {
+    "offset": 8928320,
+    "shape": [
+      512
+    ]
+  },
+  "pointer_head.norm2.weight": {
+    "offset": 8929408,
+    "shape": [
+      512
+    ]
+  },
+  "escalate_head.state_proj.weight": {
+    "offset": 8930496,
+    "shape": [
+      128,
+      2048
+    ]
+  },
+  "escalate_head.state_proj.bias": {
+    "offset": 9454848,
+    "shape": [
+      128
+    ]
+  },
+  "escalate_head.mlp.0.weight": {
+    "offset": 9455168,
+    "shape": [
+      128,
+      132
+    ]
+  },
+  "escalate_head.mlp.0.bias": {
+    "offset": 9489024,
+    "shape": [
+      128
+    ]
+  },
+  "escalate_head.mlp.2.weight": {
+    "offset": 9489344,
+    "shape": [
+      2,
+      128
+    ]
+  },
+  "escalate_head.mlp.2.bias": {
+    "offset": 9489920,
+    "shape": [
+      2
+    ]
+  }
+}

@@ -7,6 +7,7 @@ enum IOSTab: String, CaseIterable, Hashable, Sendable {
     case tasks
     case pool
     case hosts
+    case forum
     case settings
 }
 

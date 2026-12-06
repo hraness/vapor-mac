@@ -74,7 +74,7 @@ struct VaporIOSApp: App {
         return TabView(selection: $store.selectedTab) {
             IOSTasksView(store: store)
                 .tabItem {
-                    Label("Tasks", systemImage: "terminal")
+                    Label("Sessions", systemImage: "terminal")
                 }
                 .badge(activeCount)
                 .tag(IOSTab.tasks)
@@ -90,6 +90,11 @@ struct VaporIOSApp: App {
                     Label("Hosts", systemImage: "desktopcomputer")
                 }
                 .tag(IOSTab.hosts)
+
+            IOSForumPage(store: store)
+                .id(store.state.selectedHostId)
+                .tabItem { Label("Forum", systemImage: "text.bubble") }
+                .tag(IOSTab.forum)
 
             IOSSettingsView(store: store, onRequestPushRegister: {
                 pushDelegate.requestAuthorizationAndRegister()

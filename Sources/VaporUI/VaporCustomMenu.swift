@@ -1,77 +1,130 @@
+#if os(macOS)
 import AppKit
+#elseif os(iOS)
+import UIKit
+#endif
+import CoreText
 import Observation
 import SwiftUI
 import VaporMacCore
-import VaporUI
 
-// MARK: - Custom Rex-Native Floating Menu System (Zero Stock NSMenu / NSPopover)
+// MARK: - Custom Rex-Native Floating Menu System (Cross-Platform macOS + iOS, Zero Stock Chrome)
 
-struct VaporMenuItem: Identifiable {
-    let id: String
-    let title: String
-    var subtitle: String? = nil
+public struct VaporMenuItem: Identifiable {
+    public let id: String
+    public let title: String
+    public var subtitle: String?
     /// Muted context shown at the trailing edge (a path, a count); it gives way to the title.
-    var detail: String? = nil
-    var providerIcon: ProviderKind? = nil
-    var dotColor: Color? = nil
-    var glyph: VaporGlyph? = nil
-    var isSelected: Bool = false
-    var isDestructive: Bool = false
-    var isDividerBefore: Bool = false
-    var accessibilityId: String? = nil
-    let action: @MainActor () -> Void
+    public var detail: String?
+    public var providerIcon: ProviderKind?
+    public var dotColor: Color?
+    public var glyph: VaporGlyph?
+    public var isSelected: Bool
+    public var isDestructive: Bool
+    public var isDividerBefore: Bool
+    public var accessibilityId: String?
+    public let action: @MainActor () -> Void
+
+    public init(
+        id: String,
+        title: String,
+        subtitle: String? = nil,
+        detail: String? = nil,
+        providerIcon: ProviderKind? = nil,
+        dotColor: Color? = nil,
+        glyph: VaporGlyph? = nil,
+        isSelected: Bool = false,
+        isDestructive: Bool = false,
+        isDividerBefore: Bool = false,
+        accessibilityId: String? = nil,
+        action: @escaping @MainActor () -> Void
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.detail = detail
+        self.providerIcon = providerIcon
+        self.dotColor = dotColor
+        self.glyph = glyph
+        self.isSelected = isSelected
+        self.isDestructive = isDestructive
+        self.isDividerBefore = isDividerBefore
+        self.accessibilityId = accessibilityId
+        self.action = action
+    }
 }
 
-struct VaporMenuPresentation {
-    let id: String
-    let anchorRect: CGRect
-    let minWidth: CGFloat
-    let maxWidth: CGFloat
-    let alignment: HorizontalAlignment
-    let items: [VaporMenuItem]
-    /// When set, the menu opens with a search field and asks for its rows again on every
-    /// keystroke. `items` then holds the rows for an empty query.
-    var search: VaporMenuSearch? = nil
+public struct VaporMenuPresentation {
+    public let id: String
+    public let anchorRect: CGRect
+    public let minWidth: CGFloat
+    public let maxWidth: CGFloat
+    public let alignment: HorizontalAlignment
+    public let items: [VaporMenuItem]
+    public var search: VaporMenuSearch?
+
+    public init(
+        id: String,
+        anchorRect: CGRect,
+        minWidth: CGFloat,
+        maxWidth: CGFloat,
+        alignment: HorizontalAlignment,
+        items: [VaporMenuItem],
+        search: VaporMenuSearch? = nil
+    ) {
+        self.id = id
+        self.anchorRect = anchorRect
+        self.minWidth = minWidth
+        self.maxWidth = maxWidth
+        self.alignment = alignment
+        self.items = items
+        self.search = search
+    }
 }
 
-struct VaporMenuSearch {
-    let placeholder: String
-    let emptyText: String
-    let items: @MainActor (String) -> [VaporMenuItem]
+public struct VaporMenuSearch {
+    public let placeholder: String
+    public let emptyText: String
+    public let items: @MainActor (String) -> [VaporMenuItem]
+
+    public init(
+        placeholder: String,
+        emptyText: String,
+        items: @escaping @MainActor (String) -> [VaporMenuItem]
+    ) {
+        self.placeholder = placeholder
+        self.emptyText = emptyText
+        self.items = items
+    }
 }
 
-/// Root-level coordinator for custom floating selectors and action menus.
-/// Mounted once on `RootPopoverView` so menus never clip inside scroll views
-/// and receive crisp `Esc` / `↑` / `↓` / `Return` keyboard navigation.
+/// Root-level coordinator for custom floating selectors and action menus on macOS and iOS.
 @MainActor
 @Observable
-final class VaporOverlayCoordinator {
-    var activeMenu: VaporMenuPresentation?
-    var highlightedIndex: Int?
-    /// Text typed into a searchable menu's field.
-    var query: String = "" {
+public final class VaporOverlayCoordinator {
+    public var activeMenu: VaporMenuPresentation?
+    public var highlightedIndex: Int?
+    public var query: String = "" {
         didSet {
             guard query != oldValue, let menu = activeMenu, let search = menu.search else { return }
             visibleItems = search.items(query)
             highlightedIndex = visibleItems.isEmpty ? nil : 0
         }
     }
-    /// The rows currently shown: all of them, or the matches for `query`.
-    private(set) var visibleItems: [VaporMenuItem] = []
+    public private(set) var visibleItems: [VaporMenuItem] = []
 
-    var isMenuOpen: Bool { activeMenu != nil }
+    public var isMenuOpen: Bool { activeMenu != nil }
 
-    /// Called when a menu with a search field closes. The field held the keyboard, so
-    /// whoever opened the menu has to take it back.
-    @ObservationIgnored var onSearchMenuDismiss: (() -> Void)?
-    /// Bumped whenever the arrow keys move the highlight, so the list can keep it in view.
-    private(set) var keyboardMoves = 0
+    @ObservationIgnored public var onSearchMenuDismiss: (() -> Void)?
+    public private(set) var keyboardMoves = 0
 
-    func isOpen(id: String) -> Bool {
+    public init() {}
+
+    public func isOpen(id: String) -> Bool {
         activeMenu?.id == id
     }
 
-    func toggle(
+    public func toggle(
         id: String,
         anchorRect: CGRect,
         minWidth: CGFloat = 156,
@@ -95,7 +148,7 @@ final class VaporOverlayCoordinator {
         )
     }
 
-    func open(
+    public func open(
         id: String,
         anchorRect: CGRect,
         minWidth: CGFloat = 156,
@@ -122,7 +175,7 @@ final class VaporOverlayCoordinator {
         highlightedIndex = items.firstIndex(where: \.isSelected) ?? (items.isEmpty ? nil : 0)
     }
 
-    func dismiss() {
+    public func dismiss() {
         let hadSearch = activeMenu?.search != nil
         activeMenu = nil
         highlightedIndex = nil
@@ -133,7 +186,7 @@ final class VaporOverlayCoordinator {
         }
     }
 
-    func moveHighlight(delta: Int) {
+    public func moveHighlight(delta: Int) {
         guard activeMenu != nil, !visibleItems.isEmpty else { return }
         let count = visibleItems.count
         let current = highlightedIndex ?? (delta > 0 ? -1 : 0)
@@ -143,12 +196,10 @@ final class VaporOverlayCoordinator {
     }
 
     @discardableResult
-    func commitHighlighted() -> Bool {
+    public func commitHighlighted() -> Bool {
         guard activeMenu != nil,
               let idx = highlightedIndex,
               visibleItems.indices.contains(idx) else {
-            // A searchable menu with no match keeps Return to itself rather than letting
-            // it fall through to whatever is underneath.
             return activeMenu?.search != nil
         }
         let item = visibleItems[idx]
@@ -157,9 +208,8 @@ final class VaporOverlayCoordinator {
         return true
     }
 
-    /// Handles Escape, Up/Down arrows, and Return/Enter while a custom menu is open.
-    /// Returns `true` if the event was consumed.
-    func handleKeyDown(_ event: NSEvent) -> Bool {
+    #if os(macOS)
+    public func handleKeyDown(_ event: NSEvent) -> Bool {
         guard activeMenu != nil else { return false }
         switch event.keyCode {
         case 53: // Escape
@@ -177,9 +227,30 @@ final class VaporOverlayCoordinator {
             return false
         }
     }
+    #endif
+
+    /// Cross-platform hardware keyboard navigation (`↑` / `↓` / `Return` / `Esc`) on iOS/iPadOS & SwiftUI `.onKeyPress`.
+    public func handleHardwareKey(_ key: KeyEquivalent) -> Bool {
+        guard activeMenu != nil else { return false }
+        switch key {
+        case .escape:
+            dismiss()
+            return true
+        case .downArrow:
+            moveHighlight(delta: 1)
+            return true
+        case .upArrow:
+            moveHighlight(delta: -1)
+            return true
+        case .return:
+            return commitHighlighted()
+        default:
+            return false
+        }
+    }
 }
 
-// MARK: - Coordinate-Space Frame Capture (macOS 14+ Compatible)
+// MARK: - Coordinate-Space Frame Capture
 
 private struct VaporFramePreferenceKey: PreferenceKey {
     static let defaultValue: CGRect = .zero
@@ -191,28 +262,48 @@ private struct VaporFramePreferenceKey: PreferenceKey {
     }
 }
 
-/// Custom matte selector/menu trigger button.
-/// Captures its exact frame inside the `"vaporPanel"` coordinate space and opens
-/// a GPU-composited floating `VaporCustomMenu` at the root overlay layer.
-struct VaporMenuTrigger<Label: View>: View {
-    let id: String
-    let coordinator: VaporOverlayCoordinator
-    var minWidth: CGFloat = 156
-    var maxWidth: CGFloat = 280
-    var alignment: HorizontalAlignment = .leading
-    var accessibilityId: String? = nil
-    var search: VaporMenuSearch? = nil
-    let items: () -> [VaporMenuItem]
-    @ViewBuilder let label: (_ isOpen: Bool, _ isHovered: Bool) -> Label
+/// Custom matte selector/menu trigger button shared by macOS and iOS.
+public struct VaporMenuTrigger<Label: View>: View {
+    public let id: String
+    public let coordinator: VaporOverlayCoordinator
+    public var minWidth: CGFloat
+    public var maxWidth: CGFloat
+    public var alignment: HorizontalAlignment
+    public var accessibilityId: String?
+    public var search: VaporMenuSearch?
+    public let items: () -> [VaporMenuItem]
+    @ViewBuilder public let label: (_ isOpen: Bool, _ isHovered: Bool) -> Label
 
     @State private var anchorRect: CGRect = .zero
     @State private var isHovered = false
+
+    public init(
+        id: String,
+        coordinator: VaporOverlayCoordinator,
+        minWidth: CGFloat = 156,
+        maxWidth: CGFloat = 280,
+        alignment: HorizontalAlignment = .leading,
+        accessibilityId: String? = nil,
+        search: VaporMenuSearch? = nil,
+        items: @escaping () -> [VaporMenuItem],
+        @ViewBuilder label: @escaping (_ isOpen: Bool, _ isHovered: Bool) -> Label
+    ) {
+        self.id = id
+        self.coordinator = coordinator
+        self.minWidth = minWidth
+        self.maxWidth = maxWidth
+        self.alignment = alignment
+        self.accessibilityId = accessibilityId
+        self.search = search
+        self.items = items
+        self.label = label
+    }
 
     private var isOpen: Bool {
         coordinator.isOpen(id: id)
     }
 
-    var body: some View {
+    public var body: some View {
         Button {
             coordinator.toggle(
                 id: id,
@@ -260,8 +351,9 @@ private struct VaporOptionalAccessibilityId: ViewModifier {
     }
 }
 
-// MARK: - Secondary-Click (Right-Click) Custom Context Menu Modifier
+// MARK: - Secondary-Click (macOS) & Long-Press (iOS) Custom Context Menu
 
+#if os(macOS)
 private struct VaporRightClickCatcher: NSViewRepresentable {
     let onRightClick: @MainActor (CGPoint) -> Void
 
@@ -279,7 +371,6 @@ private struct VaporRightClickCatcher: NSViewRepresentable {
         var onRightClick: (@MainActor (CGPoint) -> Void)?
 
         override func hitTest(_ point: NSPoint) -> NSView? {
-            // Only intercept secondary (right) clicks; let normal left clicks & hover pass straight through.
             guard let event = NSApp.currentEvent,
                   event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) else {
                 return nil
@@ -297,9 +388,10 @@ private struct VaporRightClickCatcher: NSViewRepresentable {
         }
     }
 }
+#endif
 
-extension View {
-    /// Attaches a custom Rex-native right-click menu using `VaporOverlayCoordinator` (zero stock `.contextMenu`).
+public extension View {
+    /// Attaches a custom Rex-native context menu using `VaporOverlayCoordinator` (zero stock `.contextMenu`).
     func vaporContextMenu(
         id: String,
         coordinator: VaporOverlayCoordinator,
@@ -319,7 +411,7 @@ private struct VaporContextMenuModifier: ViewModifier {
     @State private var rowRect: CGRect = .zero
 
     func body(content: Content) -> some View {
-        content
+        let base = content
             .background(
                 GeometryReader { geo in
                     Color.clear
@@ -334,31 +426,70 @@ private struct VaporContextMenuModifier: ViewModifier {
                     rowRect = rect
                 }
             }
-            .overlay(
-                VaporRightClickCatcher { localPoint in
-                    let anchor = CGRect(
-                        x: rowRect.minX + localPoint.x,
-                        y: rowRect.minY + localPoint.y,
-                        width: 1,
-                        height: 1
-                    )
-                    coordinator.open(
-                        id: id,
-                        anchorRect: anchor,
-                        minWidth: minWidth,
-                        maxWidth: 210,
-                        alignment: .leading,
-                        items: items()
-                    )
-                }
-            )
+
+        #if os(macOS)
+        return base.overlay(
+            VaporRightClickCatcher { localPoint in
+                let anchor = CGRect(
+                    x: rowRect.minX + localPoint.x,
+                    y: rowRect.minY + localPoint.y,
+                    width: 1,
+                    height: 1
+                )
+                coordinator.open(
+                    id: id,
+                    anchorRect: anchor,
+                    minWidth: minWidth,
+                    maxWidth: 220,
+                    alignment: .leading,
+                    items: items()
+                )
+            }
+        )
+        #else
+        return base.simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.42).onEnded { _ in
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                coordinator.open(
+                    id: id,
+                    anchorRect: rowRect,
+                    minWidth: minWidth,
+                    maxWidth: 240,
+                    alignment: .leading,
+                    items: items()
+                )
+            }
+        )
+        #endif
+    }
+}
+
+// MARK: - CoreText Cross-Platform Typographic Width Measurement
+
+private enum VaporMenuTypography {
+    static func measureWidth(_ text: String, size: CGFloat) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        let ctFont: CTFont
+        if VaporFontRegistry.isRegularAvailable {
+            ctFont = CTFontCreateWithName(VaporFontRegistry.regularPostScriptName as CFString, size, nil)
+        } else {
+            ctFont = CTFontCreateUIFontForLanguage(.userFixedPitch, size, nil)
+                ?? CTFontCreateWithName("Menlo-Regular" as CFString, size, nil)
+        }
+        let attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): ctFont,
+        ]
+        let attrStr = NSAttributedString(string: text, attributes: attrs)
+        let line = CTLineCreateWithAttributedString(attrStr)
+        let width = CTLineGetTypographicBounds(line, nil, nil, nil)
+        return CGFloat(ceil(max(0, width)))
     }
 }
 
 // MARK: - Root Floating Overlay Host
 
-struct VaporMenuOverlayHost: View {
-    let coordinator: VaporOverlayCoordinator
+public struct VaporMenuOverlayHost: View {
+    public let coordinator: VaporOverlayCoordinator
 
     private static let rowHeight: CGFloat = 28
     private static let dividerHeight: CGFloat = 9
@@ -370,11 +501,14 @@ struct VaporMenuOverlayHost: View {
     private static let edgeInset: CGFloat = 8
     private static let anchorGap: CGFloat = 4
 
-    var body: some View {
+    public init(coordinator: VaporOverlayCoordinator) {
+        self.coordinator = coordinator
+    }
+
+    public var body: some View {
         GeometryReader { container in
             if let menu = coordinator.activeMenu {
                 ZStack(alignment: .topLeading) {
-                    // Instant click-outside dismissal without dismissing the FloatingPanel
                     Color.black.opacity(0.001)
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -399,6 +533,12 @@ struct VaporMenuOverlayHost: View {
                     )
                 }
                 .frame(width: container.size.width, height: container.size.height, alignment: .topLeading)
+                #if os(iOS)
+                .focusable()
+                .onKeyPress { press in
+                    coordinator.handleHardwareKey(press.key) ? .handled : .ignored
+                }
+                #endif
             }
         }
         .animation(.easeOut(duration: 0.10), value: coordinator.activeMenu?.id)
@@ -413,27 +553,21 @@ struct VaporMenuOverlayHost: View {
     }
 
     private func computeLayout(for menu: VaporMenuPresentation, in containerSize: CGSize) -> MenuLayout {
-        let measureFont = NSFont(name: VaporFontRegistry.regularPostScriptName, size: 12)
-            ?? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         let items = coordinator.visibleItems
-        let detailFont = NSFont(name: VaporFontRegistry.regularPostScriptName, size: 10.5)
-            ?? NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
         let widestRowPx = items.map { item -> CGFloat in
-            let titleWidth = (item.title as NSString).size(withAttributes: [.font: measureFont]).width
+            let titleWidth = VaporMenuTypography.measureWidth(item.title, size: 12)
             let subWidth: CGFloat = item.subtitle.map {
-                ($0 as NSString).size(withAttributes: [.font: measureFont]).width + 18
+                VaporMenuTypography.measureWidth($0, size: 12) + 18
             } ?? 0
             let detailWidth: CGFloat = item.detail.map {
-                ($0 as NSString).size(withAttributes: [.font: detailFont]).width + 12
+                VaporMenuTypography.measureWidth($0, size: 10.5) + 12
             } ?? 0
             let leadingWidth: CGFloat = (item.providerIcon != nil || item.dotColor != nil || item.glyph != nil) ? 24 : 0
             let trailingCheckWidth: CGFloat = item.isSelected ? 22 : 6
-            // 8 list inset + 18 row padding + 8 gap before the spacer, so the widest title is
-            // never cut in the middle (the spacer's own 6 is in trailingCheckWidth).
             return ceil(titleWidth + subWidth + detailWidth + leadingWidth + trailingCheckWidth + 34)
         }.max() ?? 140
-        let widthLimit = min(menu.maxWidth, containerSize.width - Self.edgeInset * 2)
-        // A searchable menu keeps one width so it does not jump as matches change.
+
+        let widthLimit = min(menu.maxWidth, max(120, containerSize.width - Self.edgeInset * 2))
         let width = menu.search != nil ? widthLimit : min(max(menu.minWidth, widestRowPx), widthLimit)
 
         let dividerCount = items.enumerated().filter { $0.offset > 0 && $0.element.isDividerBefore }.count
@@ -442,7 +576,6 @@ struct VaporMenuOverlayHost: View {
             : CGFloat(items.count) * Self.rowHeight + CGFloat(dividerCount) * Self.dividerHeight
         let chromeHeight = Self.verticalPadding * 2 + (menu.search != nil ? Self.searchHeight : 0)
         let contentHeight = rowsHeight + chromeHeight
-        // A searchable list is worth more room than a short action menu.
         let heightLimit = menu.search != nil ? Self.maxSearchMenuHeight : Self.maxMenuHeight
         let height = min(contentHeight, heightLimit)
         let needsScroll = contentHeight > heightLimit
@@ -532,12 +665,10 @@ private struct VaporFloatingMenuSurface: View {
         .accessibilityIdentifier("vapor.menu.\(menu.id)")
     }
 
-    /// Keeps the row the arrow keys moved to inside the scrolled list.
     private func revealHighlightedRow() {
         guard let index = coordinator.highlightedIndex else { return }
         let items = coordinator.visibleItems
         guard items.indices.contains(index) else { return }
-        // Mirrors `itemsStack`: 4 pt padding, 28 pt rows, 9 pt for a divider before a row.
         var top: CGFloat = 4
         for (offset, item) in items.enumerated() where offset <= index {
             if item.isDividerBefore && offset > 0 { top += 9 }
@@ -561,12 +692,15 @@ private struct VaporFloatingMenuSurface: View {
             .font(VaporFont.regular(12))
             .foregroundStyle(VaporTheme.ink)
             .focused($isSearchFocused)
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            #endif
             .accessibilityIdentifier("vapor.menu.\(menu.id).search")
         }
         .padding(.horizontal, 11)
         .frame(height: VaporMenuOverlayHost.searchHeight - 1)
         .onAppear {
-            // Focus after the panel has made the overlay part of its key view loop.
             DispatchQueue.main.async {
                 isSearchFocused = true
             }
@@ -621,8 +755,6 @@ private struct VaporMenuRow: View {
 
     var body: some View {
         Button(action: onSelect) {
-            // Trailing context is shown only when the whole row fits; a long name keeps its
-            // space rather than leaving a clipped fragment of the detail beside it.
             ViewThatFits(in: .horizontal) {
                 rowContent(showsDetail: true)
                 rowContent(showsDetail: false)
@@ -658,9 +790,6 @@ private struct VaporMenuRow: View {
                     .frame(width: 15, alignment: .center)
             }
 
-            // With the detail shown the title takes its full width (or the variant does not
-            // fit); without it a long name is cut in the middle so both its start and its
-            // distinguishing end stay readable.
             Text(item.title)
                 .font(VaporFont.regular(12))
                 .foregroundStyle(titleColor)

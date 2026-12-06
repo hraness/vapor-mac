@@ -2,6 +2,12 @@
 
 All notable changes to Vapor for macOS will be documented in this file.
 
+## 0.11.0
+
+- Browse sessions in a single column down to 360 points wide. Open a row to read its details and use Back to return to the list.
+- Read Forum threads, reply and answer owner questions on Mac and iOS. Forum requires an online host running a compatible version of `vapord`.
+- Download the speech model in Settings to dictate prompts on device. Local models are optional and show their download sizes before installation.
+
 ## 0.10.1
 
 - **Bundle Vapor Browser `v0.4.4`** — Replaces `v0.4.3` with the hardened `v0.4.4` browser helper (admitted by source commit, SHA-256, Developer ID signature and notarization). Web pages can no longer send a tab to `file:` or `data:` URLs, minimized and handoff windows are protected from idle/memory cleanup, ⌘Q hides browser windows instead of stopping the daemon, failed `open` calls close their tab instead of leaving a blank entry, screenshots are written only on the client side, and the embedded copy keeps Sparkle disabled so the parent app's code signature stays intact. Run `vapor-browser service install` once (or log out and back in) if an older daemon is still running.

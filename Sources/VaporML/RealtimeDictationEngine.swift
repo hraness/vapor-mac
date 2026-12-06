@@ -1,0 +1,450 @@
+import AVFoundation
+import FluidAudio
+import HranessModels
+import os
+import Foundation
+import Observation
+import VaporMacCore
+
+// MARK: - Pluggable 16 kHz Mono Transcriber Backend
+
+public protocol TranscriberBackend: Sendable {
+    var modelId: String { get }
+    var attribution: String? { get }
+    func transcribe(samples16kHz: [Float], isPartial: Bool) async throws -> String
+}
+
+/// Silence & low-energy phantom token hallucination guard (ported from `yaptake`).
+public enum SpeechEvidenceGuard {
+    public static let minimumRMS: Float = 0.0008
+    public static let minimumActiveFrameRatio: Double = 0.035
+    public static let activeFramePeakThreshold: Float = 0.002
+
+    private static let knownSilenceHallucinations: Set<String> = [
+        "thank you",
+        "thank you.",
+        "thanks for watching",
+        "thanks for watching.",
+        "you",
+        "bye",
+        "...",
+        "[blank_audio]",
+        "(silence)",
+    ]
+
+    public struct Evidence: Equatable, Sendable {
+        public let rms: Float
+        public let peak: Float
+        public let activeFrameRatio: Double
+        public let hasSpeechEvidence: Bool
+    }
+
+    public static func analyze(samples16kHz: [Float]) -> Evidence {
+        guard !samples16kHz.isEmpty else {
+            return Evidence(rms: 0, peak: 0, activeFrameRatio: 0, hasSpeechEvidence: false)
+        }
+        var sumSq: Double = 0
+        var peak: Float = 0
+        let frameSize = 320 // 20 ms @ 16 kHz
+        var totalFrames = 0
+        var activeFrames = 0
+
+        var idx = 0
+        while idx < samples16kHz.count {
+            let end = min(idx + frameSize, samples16kHz.count)
+            var framePeak: Float = 0
+            for s in samples16kHz[idx..<end] {
+                let a = abs(s)
+                if a > framePeak { framePeak = a }
+                sumSq += Double(s * s)
+            }
+            if framePeak > peak { peak = framePeak }
+            totalFrames += 1
+            if framePeak >= activeFramePeakThreshold {
+                activeFrames += 1
+            }
+            idx = end
+        }
+
+        let rms = Float(sqrt(sumSq / Double(samples16kHz.count)))
+        let ratio = totalFrames > 0 ? Double(activeFrames) / Double(totalFrames) : 0
+        let valid = rms >= minimumRMS && ratio >= minimumActiveFrameRatio
+        return Evidence(rms: rms, peak: peak, activeFrameRatio: ratio, hasSpeechEvidence: valid)
+    }
+
+    /// Returns sanitized text, or `""` when silence / phantom hallucinations are detected.
+    public static func filter(transcript: String, samples16kHz: [Float]) -> String {
+        let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let evidence = analyze(samples16kHz: samples16kHz)
+        guard evidence.hasSpeechEvidence else { return "" }
+
+        let lowered = trimmed.lowercased()
+        if knownSilenceHallucinations.contains(lowered) && evidence.activeFrameRatio < 0.15 {
+            return ""
+        }
+        return trimmed
+    }
+}
+
+/// CoreML Apple Neural Engine (`cpuAndNeuralEngine`) loader for `FluidInference/parakeet-ultra-coreml`
+/// (`CC-BY-4.0`, NVIDIA Parakeet TDT 0.6B v3) stored in `HranessModels`.
+public actor CoreMLParakeetBackend: TranscriberBackend {
+    public static let shared = CoreMLParakeetBackend()
+    public nonisolated let modelId = ParakeetArtifacts.model
+    public nonisolated let attribution: String? = ModelArtifactStore.parakeetAttribution
+    private let store: ModelArtifactStore
+    private var manager: AsrManager?
+    private var idleEviction: Task<Void, Never>?
+    private var activeRequests = 0
+    public init(store: ModelArtifactStore = .shared) { self.store = store }
+
+    private func loadManager() throws -> AsrManager {
+        if let manager { return manager }
+        let sharedStore = ModelStore(root: store.modelsRootURL)
+        let manifest = ParakeetArtifacts.manifest
+        guard let root = try sharedStore.verifiedEntry(for: manifest) else {
+            throw ModelArtifactStore.ArtifactError.missingArtifact(ParakeetArtifacts.model)
+        }
+        try store.recordInstalledModels()
+        let models = try AsrModels.loadLocal(from: root, version: .ultra)
+        let loaded = AsrManager(config: .default, models: models)
+        manager = loaded
+        return loaded
+    }
+
+    public func transcribe(samples16kHz: [Float], isPartial: Bool) async throws -> String {
+        guard SpeechEvidenceGuard.analyze(samples16kHz: samples16kHz).hasSpeechEvidence else { return "" }
+        idleEviction?.cancel()
+        activeRequests += 1
+        defer {
+            activeRequests -= 1
+            if activeRequests == 0 {
+                let delay = Duration.seconds(store.idleEvictionSeconds)
+                idleEviction = Task { [weak self] in
+                    do { try await Task.sleep(for: delay) } catch { return }
+                    await self?.releaseIfIdle()
+                }
+            }
+        }
+        let recognizer = try loadManager()
+        var state = TdtDecoderState.make(decoderLayers: await recognizer.decoderLayerCount)
+        let padded = samples16kHz + Array(repeating: Float.zero, count: max(0, 16_000 - samples16kHz.count))
+        let result = try await recognizer.transcribe(padded, decoderState: &state)
+        return SpeechEvidenceGuard.filter(transcript: result.text, samples16kHz: samples16kHz)
+    }
+    private func releaseIfIdle() {
+        guard activeRequests == 0, !Task.isCancelled else { return }
+        manager = nil
+        idleEviction = nil
+    }
+}
+
+// MARK: - Realtime Hold-to-Speak Dictation Engine (`300ms` rolling preview + `3.5s` quiet-trough commit)
+
+/// Hold-to-speak live dictation engine shared across `VaporApp` (macOS) and `VaporIOS` (iOS/iPadOS).
+///
+/// Key invariants:
+/// - **16 kHz mono Float32** ring buffer + crash-safe `.caf` recovery file.
+/// - **300 ms** rolling uncommitted tail (`<= 6.0s`) preview callback for instant partial composer text.
+/// - **3.5 s** quiet-trough (`peak <= 0.0005` over `25 ms` = 400 samples) word commitment ported from `SpongeNotes`.
+/// - **`SpeechEvidenceGuard`** silence hallucination filter ported from `yaptake`.
+@MainActor
+@Observable
+public final class RealtimeDictationEngine {
+    public static let sampleRate: Int = 16_000
+    public static let previewIntervalMs: UInt64 = 300
+    public static let maxRollingTailSeconds: Double = 6.0
+    public static let commitHorizonSeconds: Double = 3.5
+    public static let quietTroughWindowSamples: Int = 400 // 25 ms @ 16 kHz
+    public static let quietTroughPeakThreshold: Float = 0.0005
+
+    public private(set) var isRecording = false
+    public private(set) var committedText = ""
+    public private(set) var uncommittedPreview = ""
+    public private(set) var activeRecoveryFileURL: URL?
+
+    /// Combined prompt transcript (`committedText` + `uncommittedPreview`).
+    public var liveTranscript: String {
+        switch (committedText.isEmpty, uncommittedPreview.isEmpty) {
+        case (true, true): return ""
+        case (false, true): return committedText
+        case (true, false): return uncommittedPreview
+        case (false, false): return "\(committedText) \(uncommittedPreview)"
+        }
+    }
+
+    public var onTranscriptUpdate: (@MainActor (_ committed: String, _ preview: String) -> Void)?
+
+    private let backend: any TranscriberBackend
+    private let recoveryDirectoryURL: URL
+    private var uncommittedSamples: [Float] = []
+    private var lastPreviewElapsedMs: UInt64 = 0
+    private var totalIngestedSamples: Int = 0
+
+    private var audioEngine: AVAudioEngine?
+    private var recoveryAudioFile: AVAudioFile?
+    private var previewTimerTask: Task<Void, Never>?
+    private var finalTask: Task<Void, Never>?
+    private var revision: UInt64 = 0
+    public private(set) var lastError: String?
+    public private(set) var isFinishing = false
+
+    public init(
+        backend: (any TranscriberBackend)? = nil,
+        recoveryDirectoryURL: URL? = nil
+    ) {
+        self.backend = backend ?? CoreMLParakeetBackend.shared
+        let fm = FileManager.default
+        let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
+        self.recoveryDirectoryURL = recoveryDirectoryURL
+            ?? caches.appendingPathComponent("town.vapor.app/dictation-recovery", isDirectory: true)
+    }
+
+    // MARK: - Quiet-Trough Finder (Pure & Deterministic)
+
+    /// Finds the latest `25 ms` (`400`-sample) quiet trough (`peak <= 0.0005`) at or after `minSampleIndex`
+    /// so continuous speech commits cleanly between words without slicing syllables.
+    public static func findQuietTroughSplitIndex(
+        in samples: [Float],
+        minSampleIndex: Int = Int(commitHorizonSeconds * Double(sampleRate)),
+        windowSamples: Int = quietTroughWindowSamples,
+        peakThreshold: Float = quietTroughPeakThreshold
+    ) -> Int? {
+        guard samples.count >= minSampleIndex, windowSamples > 0, samples.count >= windowSamples else {
+            return nil
+        }
+        let searchStart = max(0, minSampleIndex - windowSamples)
+        let searchEnd = samples.count - windowSamples
+        guard searchEnd >= searchStart else { return nil }
+
+        var cursor = searchEnd
+        while cursor >= searchStart {
+            var windowPeak: Float = 0
+            for i in cursor..<(cursor + windowSamples) {
+                let mag = abs(samples[i])
+                if mag > windowPeak {
+                    windowPeak = mag
+                    if windowPeak > peakThreshold { break }
+                }
+            }
+            if windowPeak <= peakThreshold {
+                return cursor + (windowSamples / 2)
+            }
+            cursor -= max(1, windowSamples / 2)
+        }
+        return nil
+    }
+
+    // MARK: - Deterministic Synthetic / Live Audio Ingestion
+
+    public func beginSyntheticSession() throws {
+        guard !isRecording, !isFinishing else { throw CocoaError(.userCancelled) }
+        revision &+= 1
+        lastError = nil
+        committedText = ""
+        uncommittedPreview = ""
+        uncommittedSamples.removeAll(keepingCapacity: true)
+        lastPreviewElapsedMs = 0
+        totalIngestedSamples = 0
+        try openRecoveryFile()
+        isRecording = true
+    }
+
+    /// Feeds 16 kHz mono Float32 samples into the ring buffer, persists to the crash-safe `.caf`
+    /// recovery file, commits at `>= 3.5s` quiet troughs, and triggers `300 ms` rolling tail previews.
+    public func ingestSamples(_ chunk: [Float]) async {
+        guard isRecording, !chunk.isEmpty else { return }
+        uncommittedSamples.append(contentsOf: chunk)
+        totalIngestedSamples += chunk.count
+        writeRecoverySamples(chunk)
+
+        let limit = Int(Self.maxRollingTailSeconds * Double(Self.sampleRate))
+        if let cut = Self.findQuietTroughSplitIndex(in: uncommittedSamples) ?? (uncommittedSamples.count >= limit ? limit : nil) {
+            enqueueCommit(Array(uncommittedSamples.prefix(cut)))
+            uncommittedSamples.removeFirst(cut)
+            revision &+= 1
+            uncommittedPreview = ""
+        }
+        let elapsed = UInt64(totalIngestedSamples) * 1000 / UInt64(Self.sampleRate)
+        if elapsed >= lastPreviewElapsedMs + Self.previewIntervalMs, previewTimerTask == nil {
+            lastPreviewElapsedMs = elapsed
+            let epoch = revision
+            previewTimerTask = Task {
+                await refreshPreviewNow()
+                if !Task.isCancelled, revision == epoch || isRecording { previewTimerTask = nil }
+            }
+        }
+    }
+
+    private func enqueueCommit(_ samples: [Float]) {
+        guard !samples.isEmpty else { return }
+        let previous = finalTask
+        finalTask = Task {
+            await previous?.value
+            do {
+                let raw = try await backend.transcribe(samples16kHz: samples, isPartial: false)
+                appendCommitted(SpeechEvidenceGuard.filter(transcript: raw, samples16kHz: samples))
+            } catch { lastError = error.localizedDescription }
+        }
+    }
+
+    public func refreshPreviewNow() async {
+        let snapshot = uncommittedSamples
+        let epoch = revision
+        guard !snapshot.isEmpty else { return }
+        guard let raw = try? await backend.transcribe(samples16kHz: snapshot, isPartial: true),
+              !Task.isCancelled, isRecording, revision == epoch else { return }
+        uncommittedPreview = SpeechEvidenceGuard.filter(transcript: raw, samples16kHz: snapshot)
+        onTranscriptUpdate?(committedText, uncommittedPreview)
+    }
+
+    @discardableResult
+    public func finishRecording() async -> String {
+        guard isRecording else { return committedText }
+        isFinishing = true
+        isRecording = false
+        revision &+= 1
+        previewTimerTask?.cancel()
+        previewTimerTask = nil
+        stopHardwareAudioEngine()
+        enqueueCommit(uncommittedSamples)
+        uncommittedSamples.removeAll()
+        await finalTask?.value
+        finalTask = nil
+        uncommittedPreview = ""
+        recoveryAudioFile = nil
+        if lastError == nil { closeAndRemoveRecoveryFile() }
+        onTranscriptUpdate?(committedText, "")
+        isFinishing = false
+        return committedText
+    }
+
+    // MARK: - Live Microphone Hold-to-Speak (`AVAudioEngine`)
+
+    public func startMicrophoneCapture() throws {
+        guard !isRecording else { return }
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.record, mode: .measurement)
+        try session.setActive(true)
+        #endif
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+        let hwFormat = inputNode.outputFormat(forBus: 0)
+        guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0,
+              let targetFormat = AVAudioFormat(
+                  commonFormat: .pcmFormatFloat32,
+                  sampleRate: Double(Self.sampleRate),
+                  channels: 1,
+                  interleaved: false
+              ),
+              let converter = AVAudioConverter(from: hwFormat, to: targetFormat)
+        else { throw CocoaError(.featureUnsupported) }
+
+        try beginSyntheticSession()
+        let receive: @Sendable ([Float]) -> Void = { [weak self] samples in
+            Task { @MainActor in await self?.ingestSamples(samples) }
+        }
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: hwFormat,
+            block: Self.makeTap(converter, hwFormat, targetFormat, receive: receive))
+        engine.prepare()
+        do { try engine.start() } catch {
+            inputNode.removeTap(onBus: 0)
+            closeAndRemoveRecoveryFile()
+            isRecording = false
+            throw error
+        }
+        audioEngine = engine
+    }
+
+    nonisolated private static func makeTap(_ converter: AVAudioConverter, _ hwFormat: AVAudioFormat,
+                                 _ targetFormat: AVAudioFormat, receive: @escaping @Sendable ([Float]) -> Void) -> AVAudioNodeTapBlock {
+        { buffer, _ in
+            let ratio = targetFormat.sampleRate / hwFormat.sampleRate
+            let outCapacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * ratio)) + 16
+            guard let converted = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCapacity) else {
+                return
+            }
+            var error: NSError?
+            let input = OSAllocatedUnfairLock(uncheckedState: Optional(buffer))
+            converter.convert(to: converted, error: &error) { _, outStatus in
+                input.withLockUnchecked { next in
+                    outStatus.pointee = next == nil ? .noDataNow : .haveData
+                    defer { next = nil }
+                    return next
+                }
+            }
+            guard error == nil, converted.frameLength > 0,
+                  let ch = converted.floatChannelData?[0] else { return }
+            let samples = Array(UnsafeBufferPointer(start: ch, count: Int(converted.frameLength)))
+            receive(samples)
+        }
+    }
+
+    private func stopHardwareAudioEngine() {
+        if let engine = audioEngine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            audioEngine = nil
+            #if os(iOS)
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            #endif
+        }
+    }
+
+    private func appendCommitted(_ segment: String) {
+        guard !segment.isEmpty else { return }
+        if committedText.isEmpty {
+            committedText = segment
+        } else {
+            committedText += " " + segment
+        }
+        onTranscriptUpdate?(committedText, uncommittedPreview)
+    }
+
+    // MARK: - Crash-Safe `.caf` Recovery File
+
+    private func openRecoveryFile() throws {
+        try FileManager.default.createDirectory(at: recoveryDirectoryURL, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let fileURL = recoveryDirectoryURL.appendingPathComponent("dictation-\(UUID().uuidString).caf")
+        if let format = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: Double(Self.sampleRate),
+            channels: 1,
+            interleaved: false
+        ) {
+            recoveryAudioFile = try AVAudioFile(forWriting: fileURL, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            activeRecoveryFileURL = fileURL
+        }
+    }
+
+    private func writeRecoverySamples(_ samples: [Float]) {
+        guard let file = recoveryAudioFile,
+              let format = AVAudioFormat(
+                  commonFormat: .pcmFormatFloat32,
+                  sampleRate: Double(Self.sampleRate),
+                  channels: 1,
+                  interleaved: false
+              ),
+              let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count))
+        else { return }
+        pcm.frameLength = AVAudioFrameCount(samples.count)
+        if let dst = pcm.floatChannelData?[0] {
+            samples.withUnsafeBufferPointer { buf in
+                if let base = buf.baseAddress {
+                    dst.update(from: base, count: samples.count)
+                }
+            }
+            try? file.write(from: pcm)
+        }
+    }
+
+    private func closeAndRemoveRecoveryFile() {
+        recoveryAudioFile = nil
+        if let url = activeRecoveryFileURL {
+            try? FileManager.default.removeItem(at: url)
+            activeRecoveryFileURL = nil
+        }
+    }
+}

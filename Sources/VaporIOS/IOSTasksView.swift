@@ -1,5 +1,7 @@
 import SwiftUI
 import UIKit
+import AVFoundation
+import VaporML
 import VaporMacCore
 import VaporUI
 
@@ -8,22 +10,10 @@ struct IOSTasksView: View {
     @State private var showNewTaskSheet = false
     @State private var inspectedTask: TaskRecord?
 
+    @State private var query = ""
+
     private var visibleTasks: [TaskRecord] {
         store.state.filteredTasks
-    }
-
-    private var blockedTasks: [TaskRecord] {
-        visibleTasks.filter { $0.state == .waiting || $0.state == .failed }
-    }
-
-    private var workingTasks: [TaskRecord] {
-        visibleTasks.filter { $0.state == .working || $0.state == .launching }
-    }
-
-    private var doneTasks: [TaskRecord] {
-        visibleTasks.filter {
-            $0.state != .waiting && $0.state != .failed && $0.state != .working && $0.state != .launching
-        }
     }
 
     var body: some View {
@@ -50,56 +40,28 @@ struct IOSTasksView: View {
                 if visibleTasks.isEmpty {
                     emptyState
                 } else {
-                    List {
-                        if !blockedTasks.isEmpty {
-                            Section {
-                                ForEach(blockedTasks, id: \.hostIdentity) { task in
-                                    taskRow(task)
+                    let groups = VaporAppCoreBridge.shared.sessionGroups(visibleTasks, query: query, width: 360)
+                    VaporSmoothScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(TaskSection.allCases, id: \.self) { section in
+                                let rows = groups.tasks(in: section)
+                                if !rows.isEmpty {
+                                    VaporSectionHeader(TaskPresentation.header(for: section, count: rows.count))
+                                    ForEach(rows, id: \.hostIdentity) { task in taskRow(task) }
                                 }
-                            } header: {
-                                Text("Blocked")
-                                    .font(VaporFont.bold(12))
-                                    .foregroundStyle(VaporTheme.err)
                             }
-                            .listRowBackground(VaporTheme.panelBg)
-                        }
-
-                        if !workingTasks.isEmpty {
-                            Section {
-                                ForEach(workingTasks, id: \.hostIdentity) { task in
-                                    taskRow(task)
-                                }
-                            } header: {
-                                Text("Working")
-                                    .font(VaporFont.bold(12))
-                                    .foregroundStyle(VaporTheme.inkMuted)
+                            if SessionBrowser.ordered(groups).isEmpty {
+                                Text("No matching sessions").font(VaporFont.regular(12))
+                                Button("Clear search") { query = "" }.buttonStyle(VaporActionButtonStyle(variant: .secondary))
                             }
-                            .listRowBackground(VaporTheme.panelBg)
-                        }
-
-                        if !doneTasks.isEmpty {
-                            Section {
-                                ForEach(doneTasks, id: \.hostIdentity) { task in
-                                    taskRow(task)
-                                }
-                            } header: {
-                                Text("Done")
-                                    .font(VaporFont.bold(12))
-                                    .foregroundStyle(VaporTheme.inkMuted)
-                            }
-                            .listRowBackground(VaporTheme.panelBg)
-                        }
-                    }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .background(VaporTheme.panelBg)
-                    .refreshable {
-                        store.refreshAll()
+                        }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
             .background(VaporTheme.panelBg)
-            .navigationTitle("Tasks")
+            .environment(\.vaporBlobSource, store.isPreview ? nil : VaporBlobSource(client: store.client, hostId: store.state.selectedHostId))
+            .navigationTitle("Sessions")
+            .searchable(text: $query, prompt: "Find sessions")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -215,9 +177,15 @@ private struct IOSNewTaskSheet: View {
     let store: IOSPoolStore
     @Environment(\.dismiss) private var dismiss
     @State private var prompt = ""
+    @State private var dictation = RealtimeDictationEngine()
+    @State private var speechStatus = ""
+    @State private var installingSpeech = false
+    @State private var sheetActive = true
+    @State private var modelAvailable = ModelArtifactStore.shared.isParakeetInstalled()
     @State private var selectedHostId: String?
     @State private var selectedProject: String?
     @State private var selectedProvider: ProviderKind = .claude
+    @State private var menus = VaporOverlayCoordinator()
 
     private var availableProjects: [ProjectInfo] {
         guard let selectedHostId else { return store.state.projects }
@@ -231,32 +199,39 @@ private struct IOSNewTaskSheet: View {
                     TextEditor(text: $prompt)
                         .font(VaporFont.regular(14))
                         .frame(minHeight: 110)
+                    if !dictation.uncommittedPreview.isEmpty { Text(dictation.uncommittedPreview).foregroundStyle(VaporTheme.inkMuted) }
+                    Button(modelAvailable ? (dictation.isRecording ? "Finish dictation" : "Dictate prompt") : "Download speech model (632 MB)") {
+                        Task { await toggleDictation() }
+                    }.disabled(installingSpeech || dictation.isFinishing)
+                    if !speechStatus.isEmpty { Text(speechStatus).font(VaporFont.regular(11)) }
                 }
 
                 Section("Target") {
                     if !store.state.hosts.isEmpty {
-                        Picker("Mac Host", selection: $selectedHostId) {
-                            Text("Auto").tag(String?.none)
-                            ForEach(store.state.hosts) { host in
-                                Text(host.online ? host.name : "\(host.name) (offline)")
-                                    .tag(Optional(host.hostId))
+                        chooser("Mac host", value: store.state.hostName(for: selectedHostId) ?? "Auto") {
+                            [VaporMenuItem(id: "auto", title: "Auto", isSelected: selectedHostId == nil) { selectedHostId = nil }] +
+                            store.state.hosts.map { host in
+                                VaporMenuItem(id: host.hostId, title: host.name, detail: host.online ? nil : "Offline", isSelected: selectedHostId == host.hostId) {
+                                    selectedHostId = host.hostId
+                                }
                             }
                         }
                     }
-
-                    Picker("Project", selection: $selectedProject) {
-                        Text("Auto").tag(String?.none)
-                        ForEach(availableProjects) { project in
-                            Text(project.activeRexSession ? "\(project.name) (Rex)" : project.name)
-                                .tag(Optional(project.name))
+                    chooser("Project", value: selectedProject ?? "Auto") {
+                        [VaporMenuItem(id: "auto", title: "Auto", isSelected: selectedProject == nil) { selectedProject = nil }] +
+                        availableProjects.map { project in
+                            VaporMenuItem(id: project.id, title: project.name, detail: project.activeRexSession ? "Rex" : nil, isSelected: selectedProject == project.name) {
+                                selectedProject = project.name
+                            }
                         }
                     }
-
-                    Picker("Provider", selection: $selectedProvider) {
-                        Text("Claude").tag(ProviderKind.claude)
-                        Text("Codex").tag(ProviderKind.codex)
+                    chooser("Provider", value: selectedProvider.displayName) {
+                        [ProviderKind.claude, .codex].map { provider in
+                            VaporMenuItem(id: provider.rawValue, title: provider.displayName, providerIcon: provider, isSelected: selectedProvider == provider) {
+                                selectedProvider = provider
+                            }
+                        }
                     }
-                    .pickerStyle(.segmented)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -282,11 +257,59 @@ private struct IOSNewTaskSheet: View {
                     .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.isBusy)
                 }
             }
+            .overlay { VaporMenuOverlayHost(coordinator: menus) }
+            .coordinateSpace(name: "vaporPanel")
+            .onChange(of: selectedHostId) { _, _ in
+                if let selectedProject, !availableProjects.contains(where: { $0.name == selectedProject }) { self.selectedProject = nil }
+            }
+            .onDisappear {
+                sheetActive = false
+                if dictation.isRecording { Task { await dictation.finishRecording() } }
+            }
             .onAppear {
+                sheetActive = true
                 selectedHostId = store.state.selectedHostId
             }
         }
     }
+    private func chooser(_ title: String, value: String, items: @escaping () -> [VaporMenuItem]) -> some View {
+        VaporMenuTrigger(id: title, coordinator: menus, items: items) { _, _ in
+            HStack {
+                Text(title)
+                Spacer()
+                Text(value).foregroundStyle(VaporTheme.inkMuted)
+                VaporGlyphIcon(glyph: .chevronDown, size: 12)
+            }.frame(minHeight: 32).contentShape(Rectangle())
+        }
+    }
+
+    private func toggleDictation() async {
+        speechStatus = ""
+        do {
+            if !modelAvailable {
+                installingSpeech = true
+                defer { installingSpeech = false }
+                speechStatus = "Downloading speech model…"
+                try await ModelArtifactStore.shared.installDictationModel()
+                modelAvailable = true
+                speechStatus = "Dictation is ready."
+            } else if dictation.isRecording {
+                _ = await dictation.finishRecording()
+                speechStatus = dictation.lastError ?? ""
+            } else {
+                guard await AVAudioApplication.requestRecordPermission(), sheetActive else {
+                    speechStatus = "Allow microphone access to dictate a prompt."
+                    return
+                }
+                let prefix = prompt
+                dictation.onTranscriptUpdate = { committed, _ in
+                    if !committed.isEmpty { prompt = prefix.isEmpty ? committed : prefix + " " + committed }
+                }
+                try dictation.startMicrophoneCapture()
+            }
+        } catch { speechStatus = error.localizedDescription }
+    }
+
 }
 
 // MARK: - Task Detail & Rex Handoff Sheet

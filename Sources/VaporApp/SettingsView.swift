@@ -133,6 +133,9 @@ struct SettingsView: View {
 
                     VaporHairline()
 
+                    LocalModelSettings()
+                    VaporHairline()
+
                     // Tools & Diagnostics
                     VStack(alignment: .leading, spacing: 10) {
                         Text("TOOLS & DIAGNOSTICS")

@@ -1,7 +1,7 @@
 import AppKit
 import CoreText
 import os
-import VaporUI
+@_exported import VaporUI
 
 // MARK: - macOS OpenMono Nerd Font Registration
 

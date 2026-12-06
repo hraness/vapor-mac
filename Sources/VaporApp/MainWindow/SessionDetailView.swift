@@ -30,6 +30,16 @@ struct SessionDetailView: View {
                     promptBlock
                 }
                 factsBlock
+                let bodySlot = VaporAppCoreBridge.shared.evaluateTaskSlot(.sessionDetailBodyCards, task: task)
+                if case .defaultSlot = bodySlot {
+                    EmptyView()
+                } else {
+                    VaporSlotRenderer(
+                        node: bodySlot,
+                        fallbackSeed: task.id,
+                        providerSlot: ProviderPaletteSlot.slot(for: task.provider).rawValue
+                    )
+                }
             }
             .padding(.horizontal, MainWindowMetrics.detailPadding)
             .padding(.top, 18)
@@ -295,9 +305,18 @@ struct SessionHeaderView: View {
     private var isRenaming: Bool { model.renamingTaskId == task.id }
 
     var body: some View {
+        let headerVisualSlot = VaporAppCoreBridge.shared.evaluateTaskSlot(.sessionDetailHeaderVisual, task: task)
+        let slotNum = ProviderPaletteSlot.slot(for: task.provider).rawValue
+
         HStack(spacing: 8) {
-            SessionMarkView(mark: TaskPresentation.mark(for: task))
-                .frame(width: 14, height: 15)
+            VaporSlotRenderer(
+                node: headerVisualSlot,
+                fallbackSeed: "\(task.id):\(task.title)",
+                providerSlot: slotNum
+            ) {
+                SessionMarkView(mark: TaskPresentation.mark(for: task))
+                    .frame(width: 14, height: 15)
+            }
 
             if isRenaming {
                 renameField

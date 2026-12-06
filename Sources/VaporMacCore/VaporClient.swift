@@ -198,6 +198,113 @@ public struct VaporClient: Sendable {
         hostId.map { [URLQueryItem(name: "host_id", value: $0)] } ?? []
     }
 
+    // MARK: - Pure Request Builders for ML, Forum, Blobs & D1/R2 Sync (Linux + macOS + iOS)
+
+    public func buildMLTranscribeRequest(_ payload: MLTranscribeRequest) throws -> URLRequest {
+        try buildRequest(method: "POST", path: "/v1/ml/transcribe", body: JSONEncoder().encode(payload))
+    }
+
+    public func buildMLEmbedRequest(_ payload: MLEmbedRequest) throws -> URLRequest {
+        try buildRequest(method: "POST", path: "/v1/ml/embed", body: JSONEncoder().encode(payload))
+    }
+
+    public func buildMLDecideRequest(_ payload: MLDecideRequest) throws -> URLRequest {
+        try buildRequest(method: "POST", path: "/v1/ml/decide", body: JSONEncoder().encode(payload))
+    }
+
+    public func buildMLCompleteRequest(_ payload: MLCompleteRequest) throws -> URLRequest {
+        try buildRequest(method: "POST", path: "/v1/ml/complete", body: JSONEncoder().encode(payload))
+    }
+
+    public func buildMLIconRequest(_ payload: MLIconRequest) throws -> URLRequest {
+        try buildRequest(method: "POST", path: "/v1/ml/icon", body: JSONEncoder().encode(payload))
+    }
+
+    public func buildForumSnapshotRequest(project: String? = nil, hostId: String? = nil) throws -> URLRequest {
+        var query = hostQuery(hostId)
+        if let project, !project.isEmpty {
+            query.append(URLQueryItem(name: "project", value: project))
+        }
+        return try buildRequest(method: "GET", path: "/v1/forum/snapshot", queryItems: query)
+    }
+
+    public func buildForumThreadsRequest(project: String? = nil, hostId: String? = nil) throws -> URLRequest {
+        var query = hostQuery(hostId)
+        if let project, !project.isEmpty {
+            query.append(URLQueryItem(name: "project", value: project))
+        }
+        return try buildRequest(method: "GET", path: "/v1/forum/threads", queryItems: query)
+    }
+
+    public func buildForumPostCreateRequest(_ payload: ForumPostRequest, hostId: String? = nil) throws -> URLRequest {
+        try buildRequest(
+            method: "POST",
+            path: "/v1/forum/posts",
+            queryItems: hostQuery(hostId),
+            body: JSONEncoder().encode(payload)
+        )
+    }
+
+    public func buildForumAnswerQuestionRequest(
+        questionId: String,
+        payload: ForumAnswerRequest,
+        hostId: String? = nil
+    ) throws -> URLRequest {
+        let encoded = Self.encodePathSegment(questionId)
+        return try buildRequest(
+            method: "POST",
+            path: "/v1/forum/questions/\(encoded)/answer",
+            queryItems: hostQuery(hostId),
+            body: JSONEncoder().encode(payload)
+        )
+    }
+
+    public func buildBlobFetchRequest(sha256: String, hostId: String? = nil) throws -> URLRequest {
+        let clean = sha256.hasPrefix("sha256:") ? String(sha256.dropFirst("sha256:".count)) : sha256
+        let encoded = Self.encodePathSegment(clean)
+        var request = try buildRequest(method: "GET", path: "/v1/blobs/\(encoded)", queryItems: hostQuery(hostId))
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+        return request
+    }
+
+    public func buildBlobUploadRequest(sha256: String, data: Data, mimeType: String = "image/png") throws -> URLRequest {
+        let clean = sha256.hasPrefix("sha256:") ? String(sha256.dropFirst("sha256:".count)) : sha256
+        let encoded = Self.encodePathSegment(clean)
+        guard let url = buildURL(path: "/v1/blobs/\(encoded)") else {
+            throw VaporClientError.invalidURL
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.httpBody = data
+        request.setValue(mimeType, forHTTPHeaderField: "Content-Type")
+        if let token = mode.bearerToken {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        return request
+    }
+
+    public func buildSyncPushRequest(_ payload: SyncPushRequest, token: String? = nil) throws -> URLRequest {
+        try buildCloudRequest(
+            method: "POST",
+            path: "/api/relay/v1/sync/push",
+            bearerToken: token,
+            body: JSONEncoder().encode(payload)
+        )
+    }
+
+    public func buildSyncPullRequest(_ payload: SyncPullRequest, token: String? = nil) throws -> URLRequest {
+        try buildCloudRequest(
+            method: "POST",
+            path: "/api/relay/v1/sync/pull",
+            bearerToken: token,
+            body: JSONEncoder().encode(payload)
+        )
+    }
+
+    public func buildSyncQuotaRequest(token: String? = nil) throws -> URLRequest {
+        try buildCloudRequest(method: "GET", path: "/api/relay/v1/sync/quota", bearerToken: token)
+    }
+
     // MARK: - Async Network Operations (macOS + iOS)
 
     #if os(macOS) || os(iOS)
@@ -373,6 +480,70 @@ public struct VaporClient: Sendable {
             body: body
         )
         return try await executeDecoded(request)
+    }
+
+    // MARK: - Local ML, Forum, Content-Addressed Blobs & Per-User D1 Sync
+
+    public func mlTranscribe(_ payload: MLTranscribeRequest) async throws -> MLTranscribeResponse {
+        try await executeDecoded(buildMLTranscribeRequest(payload))
+    }
+
+    public func mlEmbed(_ payload: MLEmbedRequest) async throws -> MLEmbedResponse {
+        try await executeDecoded(buildMLEmbedRequest(payload))
+    }
+
+    public func mlDecide(_ payload: MLDecideRequest) async throws -> MLDecideResponse {
+        try await executeDecoded(buildMLDecideRequest(payload))
+    }
+
+    public func mlComplete(_ payload: MLCompleteRequest) async throws -> MLCompleteResponse {
+        try await executeDecoded(buildMLCompleteRequest(payload))
+    }
+
+    public func mlGenerateIcon(_ payload: MLIconRequest) async throws -> MLIconResponse {
+        try await executeDecoded(buildMLIconRequest(payload))
+    }
+
+    public func fetchForumSnapshot(project: String? = nil, hostId: String? = nil) async throws -> ForumSnapshot {
+        try await executeDecoded(buildForumSnapshotRequest(project: project, hostId: hostId))
+    }
+
+    public func fetchForumThreads(project: String? = nil, hostId: String? = nil) async throws -> [ForumThread] {
+        try await executeDecoded(buildForumThreadsRequest(project: project, hostId: hostId))
+    }
+
+    public func createForumPost(_ payload: ForumPostRequest, hostId: String? = nil) async throws -> ForumPost {
+        try await executeDecoded(buildForumPostCreateRequest(payload, hostId: hostId))
+    }
+
+    public func answerForumQuestion(
+        questionId: String,
+        payload: ForumAnswerRequest,
+        hostId: String? = nil
+    ) async throws -> ForumQuestion {
+        try await executeDecoded(
+            buildForumAnswerQuestionRequest(questionId: questionId, payload: payload, hostId: hostId)
+        )
+    }
+
+    public func fetchBlob(sha256: String, hostId: String? = nil) async throws -> Data {
+        try await executeRaw(buildBlobFetchRequest(sha256: sha256, hostId: hostId))
+    }
+
+    public func uploadBlob(sha256: String, data: Data, mimeType: String = "image/png") async throws {
+        _ = try await executeRaw(buildBlobUploadRequest(sha256: sha256, data: data, mimeType: mimeType))
+    }
+
+    public func syncPush(_ payload: SyncPushRequest, token: String? = nil) async throws -> SyncPushResponse {
+        try await executeDecoded(buildSyncPushRequest(payload, token: token))
+    }
+
+    public func syncPull(_ payload: SyncPullRequest, token: String? = nil) async throws -> SyncPullResponse {
+        try await executeDecoded(buildSyncPullRequest(payload, token: token))
+    }
+
+    public func fetchSyncQuota(token: String? = nil) async throws -> SyncQuotaStatus {
+        try await executeDecoded(buildSyncQuotaRequest(token: token))
     }
 
     // MARK: - Private Execution Helpers

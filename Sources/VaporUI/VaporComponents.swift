@@ -218,7 +218,13 @@ public struct VaporTaskRowContent: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: compact ? 8 : 10) {
-                VaporProviderBadge(provider: task.provider, compact: compact)
+                VaporSlotRenderer(
+                    node: VaporAppCoreBridge.shared.evaluateTaskSlot(.sessionRowLeadingVisual, task: task),
+                    fallbackSeed: task.id,
+                    providerSlot: ProviderPaletteSlot.slot(for: task.provider).rawValue
+                ) {
+                    VaporProviderBadge(provider: task.provider, compact: compact)
+                }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(task.title)

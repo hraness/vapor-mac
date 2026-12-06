@@ -1,8 +1,10 @@
+import AVFoundation
 import AppKit
 import SystemConfiguration
 import Foundation
 import Observation
 import VaporMacCore
+import VaporML
 
 enum PopoverPage: Equatable {
     case pool
@@ -146,6 +148,17 @@ final class PoolStore {
     var plugins: [PluginInfo]?
     var pluginsError: String?
     var isLoadingPlugins = false
+
+    // MARK: - `@vapor/forum` Workspace & Hold-to-Speak Live Dictation State
+    var forumSnapshot = ForumSnapshot()
+    var selectedForumThreadId: String?
+    var forumFilter = ""
+    private var dictationPending = false
+    private var installingSpeech = false
+    var isDictating = false
+    var dictationPreviewText = ""
+    @ObservationIgnored private var dictationPrefixBeforeHold = ""
+    @ObservationIgnored private var dictationEngineInstance: RealtimeDictationEngine?
 
     private func surfaceVisibilityChanged(opened: Bool) {
         if opened {
@@ -439,6 +452,8 @@ final class PoolStore {
         if connectionMode.isLocalLoopback {
             ensureBuiltInPluginsConfigured(restartDaemonIfInstalled: true)
         }
+        do { try VaporMLServer.shared.startUnixSocket() }
+        catch { recorder.record(level: .warn, event: "ml_socket_unavailable", detail: error.localizedDescription) }
         if isSignedInToCloud {
             Task { [weak self] in await self?.refreshCloudBilling() }
         }
@@ -2067,6 +2082,137 @@ final class PoolStore {
             lastReportedBadge = badge
             onBadgeChange?(badge)
         }
+    }
+
+    // MARK: - Forum & Hold-to-Speak Live Dictation Actions
+
+    private var forumConnection: ForumConnection?
+
+    func openForum() async {
+        guard allowConnections else { return }
+        let target = ForumConnection(mode: connectionMode, hostId: state.selectedHostId)
+        if target != forumConnection {
+            forumConnection = target
+            forumSnapshot = ForumSnapshot()
+            selectedForumThreadId = nil
+            forumFilter = ""
+        }
+        await refreshForum()
+    }
+
+    func refreshForum() async {
+        let target = client
+        let host = state.selectedHostId
+        guard allowConnections, isConnected else { return }
+        do {
+            let snapshot = try await target.fetchForumSnapshot(hostId: host)
+            guard !Task.isCancelled, connectionMode == target.mode, host == state.selectedHostId else { return }
+            forumSnapshot = snapshot
+        } catch {
+            guard !Task.isCancelled, connectionMode == target.mode, host == state.selectedHostId else { return }
+            showNotice(VaporNotice(tone: .warning, message: "Forum could not load. " + error.localizedDescription))
+        }
+    }
+
+    func answerForumQuestion(_ question: ForumQuestion, answer: String, keepDecision: Bool) async -> Bool {
+        let target = client
+        let host = state.selectedHostId
+        guard allowConnections, isConnected else { return false }
+        do {
+            _ = try await target.answerForumQuestion(questionId: question.id,
+                payload: ForumAnswerRequest(answer: answer, keepDecision: keepDecision), hostId: host)
+            guard connectionMode == target.mode, host == state.selectedHostId else { return false }
+            await refreshForum()
+            return true
+        } catch {
+            guard connectionMode == target.mode, host == state.selectedHostId else { return false }
+            showNotice(VaporNotice(tone: .warning, message: "Could not confirm your answer. " + error.localizedDescription))
+            return false
+        }
+    }
+
+    func postForumReply(thread: ForumThread, bodyMd: String) async -> Bool {
+        let target = client
+        let host = state.selectedHostId
+        guard allowConnections, isConnected else { return false }
+        do {
+            _ = try await target.createForumPost(ForumPostRequest(threadId: thread.id, bodyMd: bodyMd), hostId: host)
+            guard connectionMode == target.mode, host == state.selectedHostId else { return false }
+            await refreshForum()
+            return true
+        } catch {
+            guard connectionMode == target.mode, host == state.selectedHostId else { return false }
+            showNotice(VaporNotice(tone: .warning, message: "Could not confirm your reply. " + error.localizedDescription))
+            return false
+        }
+    }
+
+    func beginHoldToSpeak() {
+        guard !dictationPending, !isDictating, !installingSpeech, isConnected else { return }
+        guard ModelArtifactStore.shared.isParakeetInstalled() else {
+            showNotice(VaporNotice(tone: .info, message: "Local dictation needs the Parakeet speech model (632 MB).",
+                primaryAction: VaporNoticeAction(label: "Download model") { [weak self] in
+                    guard let self, !self.installingSpeech else { return }
+                    self.installingSpeech = true
+                    self.showNotice(VaporNotice(tone: .info, message: "Downloading the speech model…"))
+                    Task {
+                        defer { self.installingSpeech = false }
+                        do {
+                            try await ModelArtifactStore.shared.installDictationModel()
+                            self.showNotice(VaporNotice(tone: .success, message: "Dictation is ready."))
+                        } catch { self.showNotice(VaporNotice(tone: .warning, message: error.localizedDescription)) }
+                    }
+                }))
+            return
+        }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            dictationPending = true
+            Task {
+                let granted = await AVCaptureDevice.requestAccess(for: .audio)
+                guard dictationPending else { return }
+                dictationPending = false
+                if granted { beginHoldToSpeak() }
+                else { showNotice(VaporNotice(tone: .warning, message: "Allow microphone access to dictate a prompt.")) }
+            }
+            return
+        }
+        let engine = dictationEngineInstance ?? RealtimeDictationEngine()
+        dictationEngineInstance = engine
+        dictationPrefixBeforeHold = dispatchPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        dictationPreviewText = ""
+        engine.onTranscriptUpdate = { [weak self] committed, preview in
+            guard let self else { return }
+            let prefix = self.dictationPrefixBeforeHold
+            if !committed.isEmpty {
+                self.dispatchPrompt = prefix.isEmpty ? committed : "\(prefix) \(committed)"
+            }
+            self.dictationPreviewText = preview
+        }
+        do {
+            try engine.startMicrophoneCapture()
+            isDictating = true
+            recorder.record(level: .info, event: "dictation_started")
+        } catch {
+            isDictating = false
+            dictationPreviewText = ""
+            showNotice(VaporNotice(tone: .warning, message: "Microphone unavailable for hold-to-speak."))
+        }
+    }
+
+    func endHoldToSpeak() async {
+        dictationPending = false
+        guard isDictating else { return }
+        isDictating = false
+        let committed = await dictationEngineInstance?.finishRecording() ?? ""
+        let prefix = dictationPrefixBeforeHold
+        if !committed.isEmpty {
+            dispatchPrompt = prefix.isEmpty ? committed : "\(prefix) \(committed)"
+        }
+        if let error = dictationEngineInstance?.lastError {
+            showNotice(VaporNotice(tone: .warning, message: "Dictation failed. " + error))
+        }
+        dictationPreviewText = ""
+        recorder.record(level: .info, event: "dictation_finished", detail: "chars=\(committed.count)")
     }
 }
 

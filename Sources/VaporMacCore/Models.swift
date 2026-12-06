@@ -2,8 +2,8 @@ import Foundation
 
 /// Build and distribution metadata for Vapor for macOS.
 public enum VaporMacVersion {
-    public static let current = "0.10.1"
-    public static let buildNumber = "23"
+    public static let current = "0.11.0"
+    public static let buildNumber = "24"
     public static let sparklePublicKey = "q3Sn8WkrC5wZWxnaTYiCt/EMw2ioJXjHJ+vm21jgf2Q="
 }
 
@@ -830,10 +830,30 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
     /// True when a person named the session, so the automatic name no longer replaces it.
     /// Daemons before 0.5 never send it.
     public let titlePinned: Bool?
+    /// Open entity facets bag (`Map<Namespace, JSONValue>`) populated by malleable plugins (e.g. `session-art`).
+    /// Omitted on the wire when empty so v1 golden fixtures remain byte-for-byte compatible.
+    public var facets: [String: JSONValue]
 
     /// A person chose this session's name.
     public var hasPinnedTitle: Bool {
         titlePinned == true
+    }
+
+    /// Content-addressed `sha256` icon digest written by `@vapor/bonsai-namer` (`facets["session-art"]`), if present.
+    public var sessionArtIconSha256: String? {
+        if let art = facets["session-art"] {
+            if let sha = art["icon_sha256"]?.stringValue, !sha.isEmpty { return Self.stripShaPrefix(sha) }
+            if let sha = art["sha256"]?.stringValue, !sha.isEmpty { return Self.stripShaPrefix(sha) }
+            if let sha = art.stringValue, !sha.isEmpty { return Self.stripShaPrefix(sha) }
+        }
+        if let sha = facets["icon_sha256"]?.stringValue, !sha.isEmpty {
+            return Self.stripShaPrefix(sha)
+        }
+        return nil
+    }
+
+    private static func stripShaPrefix(_ raw: String) -> String {
+        raw.hasPrefix("sha256:") ? String(raw.dropFirst("sha256:".count)) : raw
     }
 
     /// The task is stopped on a request only a person can answer.
@@ -869,6 +889,7 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
         case attention
         case origin
         case titlePinned = "title_pinned"
+        case facets
     }
 
     public init(
@@ -893,7 +914,8 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
         model: String? = nil,
         attention: TaskAttention? = nil,
         origin: TaskOrigin? = nil,
-        titlePinned: Bool? = nil
+        titlePinned: Bool? = nil,
+        facets: [String: JSONValue] = [:]
     ) {
         self.id = id
         self.prompt = prompt
@@ -917,8 +939,68 @@ public struct TaskRecord: Codable, Equatable, Hashable, Identifiable, Sendable {
         self.attention = attention
         self.origin = origin
         self.titlePinned = titlePinned
+        self.facets = facets
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        prompt = try container.decode(String.self, forKey: .prompt)
+        title = try container.decode(String.self, forKey: .title)
+        provider = try container.decode(ProviderKind.self, forKey: .provider)
+        cwd = try container.decode(String.self, forKey: .cwd)
+        project = try container.decode(String.self, forKey: .project)
+        rexSession = try container.decode(String.self, forKey: .rexSession)
+        rexWindow = try container.decodeIfPresent(String.self, forKey: .rexWindow)
+        rexBlock = try container.decodeIfPresent(String.self, forKey: .rexBlock)
+        accountId = try container.decodeIfPresent(String.self, forKey: .accountId)
+        sessionId = try container.decodeIfPresent(String.self, forKey: .sessionId)
+        pid = try container.decodeIfPresent(UInt32.self, forKey: .pid)
+        state = try container.decode(TaskState.self, forKey: .state)
+        headline = try container.decode(String.self, forKey: .headline)
+        createdAtSecs = try container.decode(UInt64.self, forKey: .createdAtSecs)
+        updatedAtSecs = try container.decode(UInt64.self, forKey: .updatedAtSecs)
+        hostId = try container.decodeIfPresent(String.self, forKey: .hostId)
+        tier = try container.decodeIfPresent(ModelTier.self, forKey: .tier)
+        model = try container.decodeIfPresent(String.self, forKey: .model)
+        attention = try container.decodeIfPresent(TaskAttention.self, forKey: .attention)
+        origin = try container.decodeIfPresent(TaskOrigin.self, forKey: .origin)
+        titlePinned = try container.decodeIfPresent(Bool.self, forKey: .titlePinned)
+        facets = try container.decodeIfPresent([String: JSONValue].self, forKey: .facets) ?? [:]
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(prompt, forKey: .prompt)
+        try container.encode(title, forKey: .title)
+        try container.encode(provider, forKey: .provider)
+        try container.encode(cwd, forKey: .cwd)
+        try container.encode(project, forKey: .project)
+        try container.encode(rexSession, forKey: .rexSession)
+        try container.encodeIfPresent(rexWindow, forKey: .rexWindow)
+        try container.encodeIfPresent(rexBlock, forKey: .rexBlock)
+        try container.encodeIfPresent(accountId, forKey: .accountId)
+        try container.encodeIfPresent(sessionId, forKey: .sessionId)
+        try container.encodeIfPresent(pid, forKey: .pid)
+        try container.encode(state, forKey: .state)
+        try container.encode(headline, forKey: .headline)
+        try container.encode(createdAtSecs, forKey: .createdAtSecs)
+        try container.encode(updatedAtSecs, forKey: .updatedAtSecs)
+        try container.encodeIfPresent(hostId, forKey: .hostId)
+        try container.encodeIfPresent(tier, forKey: .tier)
+        try container.encodeIfPresent(model, forKey: .model)
+        try container.encodeIfPresent(attention, forKey: .attention)
+        try container.encodeIfPresent(origin, forKey: .origin)
+        try container.encodeIfPresent(titlePinned, forKey: .titlePinned)
+        if !facets.isEmpty {
+            try container.encode(facets, forKey: .facets)
+        }
     }
 }
+
+/// Canonical cross-surface alias for `TaskRecord`.
+public typealias VaporTask = TaskRecord
 
 /// Request payload for `POST /v1/tasks/{id}/rename`. A `nil` title hands the name back to
 /// the automatic namer; it is sent as an explicit `null`.

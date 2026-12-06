@@ -52,7 +52,7 @@ jobs:
             echo "run_mac=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [[ -n "$(git diff --name-only "$BASE_SHA"...HEAD -- Sources Tests Resources ios Package.swift Package.resolved scripts .github)" ]]; then
+          if [[ -n "$(git diff --name-only "$BASE_SHA"...HEAD -- Sources Tests Resources Vendor ios Package.swift Package.resolved scripts .github)" ]]; then
             echo "run_mac=true" >> "$GITHUB_OUTPUT"
           else
             echo "run_mac=false" >> "$GITHUB_OUTPUT"
@@ -62,8 +62,8 @@ jobs:
     name: macOS build & test
     needs: detect-mac-changes
     if: needs.detect-mac-changes.outputs.run_mac == 'true'
-    runs-on: macos-15 # cost-lint: native-surface
-    timeout-minutes: 20
+    runs-on: macos-26 # cost-lint: native-surface
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -74,9 +74,9 @@ jobs:
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: .build
-          key: macos-15-spm-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          key: macos-26-spm-${{ hashFiles('Package.swift', 'Package.resolved') }}
           restore-keys: |
-            macos-15-spm-
+            macos-26-spm-
 
       - name: Build Vapor (warnings-as-errors)
         run: swift build -Xswiftc -warnings-as-errors
@@ -109,4 +109,4 @@ jobs:
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: .build
-          key: macos-15-spm-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          key: macos-26-spm-${{ hashFiles('Package.swift', 'Package.resolved') }}

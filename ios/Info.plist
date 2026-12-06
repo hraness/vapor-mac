@@ -18,6 +18,8 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Dictate a prompt using on-device speech recognition.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Fonts/OpenMonoNerd-Regular.ttf</string>

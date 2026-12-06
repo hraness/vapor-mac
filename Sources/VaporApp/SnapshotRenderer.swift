@@ -701,6 +701,19 @@ enum SnapshotRenderer {
             ("39-main-narrow.png", MainWindowMetrics.minimumSize, {
                 makeMainWindow(store: store(mainWindowTasks(nowSecs: baseNow)))
             }),
+            ("44-main-narrow-detail.png", MainWindowMetrics.minimumSize, {
+                let s = store(mainWindowTasks(nowSecs: baseNow))
+                return makeMainWindow(store: s) { model, _ in
+                    model.select("task-long", store: s, pushCompactDetail: true)
+                }
+            }),
+            ("45-main-forum-recovery.png", MainWindowMetrics.minimumSize, {
+                let s = store(mainWindowTasks(nowSecs: baseNow))
+                return makeMainWindow(store: s) { model, _ in
+                    model.showForum()
+                    s.forumFilter = "archived migration"
+                }
+            }),
             ("40-main-session-menu.png", size, {
                 let s = store(mainWindowTasks(nowSecs: baseNow))
                 return makeMainWindow(store: s) { model, coordinator in

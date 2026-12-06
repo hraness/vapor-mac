@@ -165,6 +165,8 @@ final class MainWindowDriver {
         let pane: String = switch model.pane {
         case .sessions: "sessions"
         case .newSession: "newSession"
+        case .pool: "pool"
+        case .forum: "forum"
         case .settings: "settings:\(model.settingsSection.rawValue)"
         }
         var entry: [String: Any] = [:]

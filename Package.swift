@@ -16,12 +16,38 @@ var targets: [Target] = [
 
 #if os(macOS)
 dependencies.append(.package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.6.4"))
+dependencies.append(.package(url: "https://github.com/vaportown/app-foundation.git", revision: "d9da79f257d7ea59daba2ec0048411d15476e46f"))
+dependencies.append(.package(url: "https://github.com/FluidInference/FluidAudio.git", revision: "e396cf780c4abf8e395087467c0585d3b0d17f68"))
+dependencies.append(.package(url: "https://github.com/ml-explore/mlx-swift-lm", revision: "d8d2de27f4d5e8b90e28e1759af4489021f4154f"))
+dependencies.append(.package(url: "https://github.com/ml-explore/mlx-swift", .upToNextMinor(from: "0.33.0")))
+dependencies.append(.package(url: "https://github.com/huggingface/swift-transformers", exact: "1.4.0"))
+targets.append(.target(name: "BonsaiEngine", dependencies: [
+    .product(name: "MLX", package: "mlx-swift"),
+    .product(name: "MLXRandom", package: "mlx-swift"),
+    .product(name: "MLXFast", package: "mlx-swift"),
+    .product(name: "Tokenizers", package: "swift-transformers")
+], path:"Vendor/BonsaiEngine", exclude:["UPSTREAM"], resources:[.copy("LICENSE"),.copy("NOTICE")],swiftSettings:[.swiftLanguageMode(.v5)]))
+targets.append(.target(name: "ClefFlash", path: "Vendor/ClefFlash", exclude: ["UPSTREAM"], resources: [.copy("LICENSE")]))
+products.append(.library(name: "VaporML", targets: ["VaporML"]))
 products.append(.library(name: "VaporUI", targets: ["VaporUI"]))
 products.append(.executable(name: "Vapor", targets: ["VaporApp"]))
 targets.append(
     .target(
+        name: "VaporML",
+        dependencies: ["VaporMacCore", "BonsaiEngine", "ClefFlash",
+            .product(name: "MLXVLM", package: "mlx-swift-lm"),
+            .product(name: "MLX", package: "mlx-swift"),
+            .product(name: "MLXNN", package: "mlx-swift"),
+            .product(name: "MLXLMCommon", package: "mlx-swift-lm"),
+            .product(name: "Tokenizers", package: "swift-transformers"),
+            .product(name: "FluidAudio", package: "FluidAudio"), .product(name: "HranessModels", package: "app-foundation")],
+        resources:[.copy("Resources/model-catalog.json"), .copy("Resources/cerebellum-heads.json")]
+    )
+)
+targets.append(
+    .target(
         name: "VaporUI",
-        dependencies: ["VaporMacCore"]
+        dependencies: ["VaporMacCore", "VaporML"]
     )
 )
 targets.append(
@@ -29,6 +55,7 @@ targets.append(
         name: "VaporApp",
         dependencies: [
             "VaporMacCore",
+            "VaporML",
             "VaporUI",
             .product(name: "Sparkle", package: "Sparkle"),
         ],
@@ -45,6 +72,7 @@ targets.append(
         ]
     )
 )
+targets.append(.testTarget(name: "VaporMLTests", dependencies: ["VaporML", "VaporMacCore"]))
 targets.append(.testTarget(name: "VaporAppTests", dependencies: ["VaporApp"]))
 #endif
 

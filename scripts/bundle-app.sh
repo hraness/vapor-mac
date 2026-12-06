@@ -152,8 +152,14 @@ if [[ ! -d "$SPARKLE_SRC" ]]; then
   exit 1
 fi
 
-echo "Bundling $OUT_PATH (v$VERSION, build $BUILD_NUMBER)..."
-rm -rf "$OUT_PATH"
+# Assemble a sibling first so failed resource checks, signing, or notarization
+# preflight leave the previously installed bundle recoverable.
+FINAL_PATH="$OUT_PATH"
+mkdir -p "$(dirname "$FINAL_PATH")"
+STAGE="$(mktemp -d "$(dirname "$FINAL_PATH")/.vapor-package.XXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
+OUT_PATH="$STAGE/$(basename "$FINAL_PATH")"
+echo "Bundling $FINAL_PATH (v$VERSION, build $BUILD_NUMBER)..."
 mkdir -p "$OUT_PATH/Contents/MacOS" "$OUT_PATH/Contents/Frameworks" "$OUT_PATH/Contents/Resources"
 
 cp "$BINARY_PATH" "$OUT_PATH/Contents/MacOS/Vapor"
@@ -177,11 +183,27 @@ if [[ -d "$RES_SRC/Fonts" ]]; then
     fi
   done
 fi
-SWIFTPM_BUNDLE="$(dirname "$BINARY_PATH")/VaporMac_VaporApp.bundle"
-if [[ -d "$SWIFTPM_BUNDLE" ]]; then
-  ditto "$SWIFTPM_BUNDLE" "$OUT_PATH/Contents/Resources/VaporMac_VaporApp.bundle"
-fi
-
+# SwiftPM may nest resource bundles in the built tool's resources directory.
+# Admit model metadata and compiled Metal kernels before signing the application.
+PRODUCT_DIR="$(dirname "$BINARY_PATH")"
+for bundle in VaporMac_VaporApp VaporMac_VaporML VaporMac_BonsaiEngine VaporMac_ClefFlash swift-transformers_Hub swift-crypto_Crypto FluidAudio_LuxTtsG2pResources; do
+  source_bundle="$PRODUCT_DIR/$bundle.bundle"
+  [[ -d "$source_bundle" ]] || source_bundle="$PRODUCT_DIR/../Resources/$bundle.bundle"
+  [[ -d "$source_bundle" ]] || { echo "Missing SwiftPM resources: $bundle.bundle" >&2; exit 1; }
+  ditto "$source_bundle" "$OUT_PATH/Contents/Resources/$bundle.bundle"
+done
+python3 "$ROOT_DIR/scripts/build-mlx-kernels.py" "$OUT_PATH/Contents/Resources/mlx-swift_Cmlx.bundle"
+# Ship license and notice files alongside the code whose weights remain optional.
+LICENSES="$OUT_PATH/Contents/Resources/ThirdPartyLicenses"
+mkdir -p "$LICENSES"
+for checkout in "$ROOT_DIR"/.build/checkouts/*; do
+  [[ -d "$checkout" ]] || continue
+  prefix="$(basename "$checkout")"
+  for notice in "$checkout"/LICENSE* "$checkout"/NOTICE*; do
+    [[ -f "$notice" ]] || continue
+    cp "$notice" "$LICENSES/$prefix-$(basename "$notice")"
+  done
+done
 ditto "$SPARKLE_SRC" "$OUT_PATH/Contents/Frameworks/Sparkle.framework"
 
 # Bundle built-in helper apps (VaporBrowser.app & VaporClaudeReset.app) when available.
@@ -227,6 +249,8 @@ cat > "$OUT_PATH/Contents/Info.plist" <<EOF
   <string>${BUILD_NUMBER}</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Dictate a prompt using on-device speech recognition.</string>
   <key>LSUIElement</key>
   <true/>
   <key>NSHighResolutionCapable</key>
@@ -320,11 +344,25 @@ if [[ -d "$OUT_PATH/Contents/Helpers" ]]; then
 fi
 sign_sparkle_framework "$SPARKLE_FW"
 sign_item "$EXEC_BIN"
-sign_item "$OUT_PATH"
+if [[ -n "${APPLE_DEVELOPER_ID:-}" ]]; then
+  sign_item "$OUT_PATH" --entitlements "$ROOT_DIR/Resources/Vapor.entitlements"
+else
+  sign_item "$OUT_PATH"
+fi
 
 echo "Verifying code signature..."
 codesign --verify --deep --strict --verbose=2 "$OUT_PATH"
 if [[ "$PRESERVE_BROWSER_SIGNATURE" -eq 1 ]]; then
   python3 "$ROOT_DIR/scripts/verify-embedded-browser.py" "$BROWSER_APP" "$OUT_PATH/Contents/Helpers/VaporBrowser.app"
 fi
-echo "Successfully bundled $OUT_PATH"
+if [[ -e "$FINAL_PATH" ]]; then
+  mv "$FINAL_PATH" "$STAGE/previous.app"
+fi
+if ! mv "$OUT_PATH" "$FINAL_PATH"; then
+  if [[ -e "$STAGE/previous.app" ]] && ! mv "$STAGE/previous.app" "$FINAL_PATH"; then
+    trap - EXIT
+    echo "Previous bundle retained at $STAGE/previous.app" >&2
+  fi
+  exit 1
+fi
+echo "Successfully bundled $FINAL_PATH"

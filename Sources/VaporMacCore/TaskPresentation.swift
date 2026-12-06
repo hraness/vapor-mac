@@ -22,7 +22,7 @@ public enum TaskSection: String, CaseIterable, Equatable, Hashable, Sendable {
 }
 
 /// The status mark drawn at the start of a task row.
-public enum TaskMark: Equatable, Hashable, Sendable {
+public enum TaskMark: String, Codable, Equatable, Hashable, Sendable {
     case needsYou
     case launching
     case working

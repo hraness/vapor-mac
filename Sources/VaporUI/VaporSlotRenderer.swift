@@ -1,0 +1,667 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import os
+import SwiftUI
+import VaporMacCore
+import VaporML
+import WebKit
+
+// MARK: - Content-Addressed Decoded `CGImage` Icon Cache (120Hz Zero-Hitch)
+
+public struct VaporBlobSource: Sendable {
+    public let client: VaporClient
+    public let hostId: String?
+    public init(client: VaporClient, hostId: String?) { self.client = client; self.hostId = hostId }
+}
+private struct VaporBlobSourceKey: EnvironmentKey {
+    static let defaultValue: VaporBlobSource? = nil
+}
+public extension EnvironmentValues {
+    var vaporBlobSource: VaporBlobSource? {
+        get { self[VaporBlobSourceKey.self] }
+        set { self[VaporBlobSourceKey.self] = newValue }
+    }
+}
+
+private actor VaporBlobImageCache {
+    static let shared = VaporBlobImageCache()
+    private let images = NSCache<NSString, CGImage>()
+
+    init() { images.countLimit = 512 }
+
+    func image(hash: String, source: VaporBlobSource?) async -> CGImage? {
+        let digest = hash.hasPrefix("sha256:") ? String(hash.dropFirst(7)) : hash
+        guard digest.utf8.count == 64, digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        if let hit = images.object(forKey: digest as NSString) { return hit }
+        let store = ModelArtifactStore.shared
+        let bytes: Data
+        if let local = store.loadBlob(sha256: digest) {
+            bytes = local
+        } else if let source, let remote = try? await source.client.fetchBlob(sha256: digest, hostId: source.hostId),
+                  remote.count <= 1_048_576, ModelArtifactStore.sha256Hex(remote) == digest {
+            bytes = remote
+            _ = try? store.storeBlob(remote, expectedSha256: digest)
+        } else { return nil }
+        guard let image = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let result = CGImageSourceCreateThumbnailAtIndex(image, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 256,
+                kCGImageSourceShouldCacheImmediately: true
+              ] as CFDictionary) else { return nil }
+        images.setObject(result, forKey: digest as NSString)
+        return result
+    }
+}
+
+// MARK: - Shared Task Status Mark View (Cross-Platform macOS + iOS)
+
+public struct VaporTaskMarkView: View {
+    public let mark: TaskMark
+    public var scale: CGFloat = 1
+
+    public init(mark: TaskMark, scale: CGFloat = 1) {
+        self.mark = mark
+        self.scale = scale
+    }
+
+    public var body: some View {
+        switch mark {
+        case .needsYou:
+            VaporGlyphIcon(glyph: .warning, size: 13 * scale).foregroundStyle(VaporTheme.warn)
+        case .launching:
+            VaporGlyphIcon(glyph: .stateLaunching, size: 11 * scale).foregroundStyle(VaporTheme.inkMuted)
+        case .working:
+            VaporGlyphIcon(glyph: .stateWorking, size: 11 * scale).foregroundStyle(VaporTheme.rexBlue)
+        case .ready:
+            VaporGlyphIcon(glyph: .stateReady, size: 11 * scale).foregroundStyle(VaporTheme.ok)
+        case .done:
+            VaporGlyphIcon(glyph: .check, size: 12 * scale).foregroundStyle(VaporTheme.inkSubtle)
+        case .failed:
+            VaporGlyphIcon(glyph: .error, size: 12 * scale).foregroundStyle(VaporTheme.err)
+        }
+    }
+
+    public static func dotColor(for mark: TaskMark) -> Color {
+        switch mark {
+        case .needsYou: return VaporTheme.warn
+        case .launching: return VaporTheme.inkMuted
+        case .working: return VaporTheme.rexBlue
+        case .ready: return VaporTheme.ok
+        case .done: return VaporTheme.inkSubtle
+        case .failed: return VaporTheme.err
+        }
+    }
+
+    public static func spokenState(_ mark: TaskMark) -> String {
+        switch mark {
+        case .needsYou: return "Needs you"
+        case .launching: return "Launching"
+        case .working: return "Working"
+        case .ready: return "Ready"
+        case .done: return "Finished"
+        case .failed: return "Failed"
+        }
+    }
+}
+
+// MARK: - Bonsai / Procedural `IconTile` with Corner Status Dot Badge
+
+public struct VaporIconTileView: View {
+    @Environment(\.vaporBlobSource) private var source
+    @State private var image: CGImage?
+    public let sha256: String
+    public var sizePt: CGFloat = 18
+    public var cornerRadiusPt: CGFloat = 4.5
+    public var statusMark: TaskMark?
+    public var fallbackSeed: String?
+    public var providerSlot: Int = 1
+
+    public init(
+        sha256: String,
+        sizePt: CGFloat = 18,
+        cornerRadiusPt: CGFloat = 4.5,
+        statusMark: TaskMark? = nil,
+        fallbackSeed: String? = nil,
+        providerSlot: Int = 1
+    ) {
+        self.sha256 = sha256
+        self.sizePt = sizePt
+        self.cornerRadiusPt = cornerRadiusPt
+        self.statusMark = statusMark
+        self.fallbackSeed = fallbackSeed
+        self.providerSlot = providerSlot
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadiusPt, style: .continuous)
+        ZStack(alignment: .bottomTrailing) {
+            if let cgImg = image {
+                Image(decorative: cgImg, scale: 2.0)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFill()
+                    .frame(width: sizePt, height: sizePt)
+                    .clipShape(shape)
+                    .overlay(shape.strokeBorder(VaporTheme.panelRim, lineWidth: 0.5))
+            } else {
+                shape
+                    .fill(VaporTheme.fieldBg)
+                    .frame(width: sizePt, height: sizePt)
+                    .overlay(shape.strokeBorder(VaporTheme.rule, lineWidth: 0.5))
+            }
+
+            if let statusMark {
+                Circle()
+                    .fill(VaporTaskMarkView.dotColor(for: statusMark))
+                    .frame(width: max(5.5, sizePt * 0.34), height: max(5.5, sizePt * 0.34))
+                    .overlay(
+                        Circle()
+                            .strokeBorder(VaporTheme.panelBg, lineWidth: 1.25)
+                    )
+                    .offset(x: 1.5, y: 1.5)
+            }
+        }
+        .frame(width: sizePt, height: sizePt)
+        .task(id: sha256) {
+            image = nil
+            let loaded = await VaporBlobImageCache.shared.image(hash: sha256, source: source)
+            if !Task.isCancelled { image = loaded }
+        }
+    }
+}
+
+// MARK: - Declarative `VaporSlotRenderer` (120Hz Native + Tier-3 Isolated `vapor-plugin://` WKWebView)
+
+public struct VaporSlotRenderer<DefaultContent: View>: View {
+    public let node: VaporViewNode
+    public var fallbackSeed: String?
+    public var providerSlot: Int
+    public var onAction: (@MainActor (String) -> Void)?
+    @ViewBuilder public let defaultContent: () -> DefaultContent
+
+    public init(
+        node: VaporViewNode,
+        fallbackSeed: String? = nil,
+        providerSlot: Int = 1,
+        onAction: (@MainActor (String) -> Void)? = nil,
+        @ViewBuilder defaultContent: @escaping () -> DefaultContent
+    ) {
+        self.node = node
+        self.fallbackSeed = fallbackSeed
+        self.providerSlot = providerSlot
+        self.onAction = onAction
+        self.defaultContent = defaultContent
+    }
+
+    public var body: some View {
+        switch node {
+        case .defaultSlot:
+            defaultContent()
+
+        case .iconTile(let sha256, let sizePt, let cornerRadiusPt, let statusMark, _):
+            VaporIconTileView(
+                sha256: sha256,
+                sizePt: CGFloat(sizePt),
+                cornerRadiusPt: CGFloat(cornerRadiusPt),
+                statusMark: statusMark,
+                fallbackSeed: fallbackSeed,
+                providerSlot: providerSlot
+            )
+
+        case .badgePill(let text, let tone, _):
+            VaporMonoChip(text: text, tint: Self.color(for: tone))
+
+        case .stack(let axis, let spacingPt, let children):
+            switch axis {
+            case .horizontal:
+                HStack(spacing: CGFloat(spacingPt)) {
+                    ForEach(Array(children.enumerated()), id: \.offset) { _, child in
+                        VaporSlotRenderer(
+                            node: child,
+                            fallbackSeed: fallbackSeed,
+                            providerSlot: providerSlot,
+                            onAction: onAction,
+                            defaultContent: defaultContent
+                        )
+                    }
+                }
+            case .vertical:
+                VStack(alignment: .leading, spacing: CGFloat(spacingPt)) {
+                    ForEach(Array(children.enumerated()), id: \.offset) { _, child in
+                        VaporSlotRenderer(
+                            node: child,
+                            fallbackSeed: fallbackSeed,
+                            providerSlot: providerSlot,
+                            onAction: onAction,
+                            defaultContent: defaultContent
+                        )
+                    }
+                }
+            }
+
+        case .sectionList(let sections):
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(sections) { section in
+                    VStack(alignment: .leading, spacing: 6) {
+                        VaporSectionHeader(
+                            section.title,
+                            dotColor: section.dotTone.flatMap(Self.color(for:))
+                        )
+                        ForEach(Array(section.rows.enumerated()), id: \.offset) { _, row in
+                            VaporSlotRenderer(
+                                node: row,
+                                fallbackSeed: fallbackSeed,
+                                providerSlot: providerSlot,
+                                onAction: onAction,
+                                defaultContent: defaultContent
+                            )
+                        }
+                    }
+                }
+            }
+
+        case .threadView(let thread, let posts, let questions, let decisions):
+            VaporForumThreadNodeView(
+                thread: thread,
+                posts: posts,
+                questions: questions,
+                decisions: decisions,
+                onAction: onAction
+            )
+
+        case .keyValueCard(let title, let rows):
+            VStack(alignment: .leading, spacing: 6) {
+                if let title, !title.isEmpty {
+                    Text(title.uppercased())
+                        .font(VaporFont.regular(10))
+                        .tracking(0.8)
+                        .foregroundStyle(VaporTheme.inkSubtle)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows) { row in
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(row.label)
+                                .font(VaporFont.regular(11))
+                                .foregroundStyle(VaporTheme.inkSubtle)
+                                .frame(width: 84, alignment: .leading)
+                            Text(row.value)
+                                .font(VaporFont.regular(11.5))
+                                .foregroundStyle(VaporTheme.ink.opacity(0.9))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 5)
+                        if row.id != rows.last?.id {
+                            VaporHairline(subtle: true)
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(VaporTheme.fieldBg)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(VaporTheme.ruleSubtle, lineWidth: 0.5)
+                )
+            }
+
+        case .statusBanner(let tone, let title, let message, let actionLabel, let actionId):
+            let tint = Self.color(for: tone) ?? VaporTheme.inkMuted
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Circle().fill(tint).frame(width: 6, height: 6)
+                    Text(title)
+                        .font(VaporFont.bold(12))
+                        .foregroundStyle(tone == .neutral ? VaporTheme.ink : tint)
+                }
+                Text(message)
+                    .font(VaporFont.regular(11.5))
+                    .foregroundStyle(VaporTheme.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let actionLabel, let actionId {
+                    Button(actionLabel) {
+                        onAction?(actionId)
+                    }
+                    .buttonStyle(VaporActionButtonStyle(variant: tone == .warn ? .inverted : .secondary, compact: true))
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(tone == .warn ? VaporTheme.warn.opacity(0.10) : VaporTheme.calloutBg)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(tone == .warn ? VaporTheme.warn.opacity(0.32) : VaporTheme.ruleSubtle, lineWidth: 0.5)
+            )
+
+        case .actionButton(let id, let label, let variant, _):
+            let styleVariant: VaporButtonVariant = switch variant {
+            case "inverted": .inverted
+            case "accent": .accent
+            case "destructive": .destructive
+            default: .secondary
+            }
+            Button(label) {
+                onAction?(id)
+            }
+            .buttonStyle(VaporActionButtonStyle(variant: styleVariant, compact: true))
+
+        case .canvas2D(let widthPt, let heightPt, let commands):
+            VaporCanvas2DView(widthPt: CGFloat(widthPt), heightPt: CGFloat(heightPt), commands: commands)
+
+        case .isolatedWebSurface(let pluginId, let title, let html, let heightPt):
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    VaporGlyphIcon(glyph: .plug, size: 11).foregroundStyle(VaporTheme.inkSubtle)
+                    Text(title)
+                        .font(VaporFont.regular(11))
+                        .foregroundStyle(VaporTheme.inkMuted)
+                    Spacer()
+                    VaporMonoChip(text: "sandboxed")
+                }
+                VaporIsolatedPluginWebView(pluginId: pluginId, html: html)
+                    .frame(height: CGFloat(heightPt))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(VaporTheme.rule, lineWidth: 0.5)
+                    )
+            }
+        }
+    }
+
+    public static func color(for tone: VaporBadgeTone) -> Color? {
+        switch tone {
+        case .neutral: return nil
+        case .accent: return VaporTheme.accent
+        case .ok: return VaporTheme.ok
+        case .warn: return VaporTheme.warn
+        case .err: return VaporTheme.err
+        case .rexBlue: return VaporTheme.rexBlue
+        }
+    }
+}
+
+public extension VaporSlotRenderer where DefaultContent == EmptyView {
+    init(
+        node: VaporViewNode,
+        fallbackSeed: String? = nil,
+        providerSlot: Int = 1,
+        onAction: (@MainActor (String) -> Void)? = nil
+    ) {
+        self.init(
+            node: node,
+            fallbackSeed: fallbackSeed,
+            providerSlot: providerSlot,
+            onAction: onAction
+        ) {
+            EmptyView()
+        }
+    }
+}
+
+// MARK: - Declarative `Forum` Thread Card & Post View
+
+private struct VaporForumThreadNodeView: View {
+    let thread: ForumThread
+    let posts: [ForumPost]
+    let questions: [ForumQuestion]
+    let decisions: [ForumDecision]
+    let onAction: (@MainActor (String) -> Void)?
+
+    var body: some View {
+        let unansweredCount = questions.filter(\.isUnansweredOwnerQuestion).count
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+
+                Text(thread.title)
+                    .font(VaporFont.bold(12.5))
+                    .foregroundStyle(VaporTheme.ink)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                VaporMonoChip(text: thread.status)
+            }
+
+            HStack(spacing: 6) {
+                Text(thread.project)
+                    .font(VaporFont.regular(11))
+                    .foregroundStyle(VaporTheme.accent)
+                Text("· \(thread.authorLabel)")
+                    .font(VaporFont.regular(11))
+                    .foregroundStyle(VaporTheme.inkMuted)
+                if !posts.isEmpty {
+                    Text("· \(posts.count) post\(posts.count == 1 ? "" : "s")")
+                        .font(VaporFont.regular(11))
+                        .foregroundStyle(VaporTheme.inkSubtle)
+                }
+                if unansweredCount > 0 {
+                    VaporMonoChip(text: "\(unansweredCount) needs you", tint: VaporTheme.warn)
+                }
+            }
+
+            if let latest = posts.last {
+                Text(latest.bodyMd)
+                    .font(VaporFont.regular(11.5))
+                    .foregroundStyle(VaporTheme.ink.opacity(0.88))
+                    .lineSpacing(2)
+                    .lineLimit(decisions.isEmpty ? 3 : nil)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !decisions.isEmpty {
+                VaporHairline(subtle: true)
+                ForEach(decisions.prefix(3)) { dec in
+                    HStack(spacing: 6) {
+                        VaporGlyphIcon(glyph: .check, size: 11).foregroundStyle(VaporTheme.ok)
+                        Text("\(dec.title) — \(dec.rationale)")
+                            .font(VaporFont.regular(11))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                            .lineLimit(2)
+                    }
+                }
+            }
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(shape.fill(unansweredCount > 0 ? VaporTheme.warn.opacity(0.08) : VaporTheme.fieldBg))
+        .overlay(
+            shape.strokeBorder(
+                unansweredCount > 0 ? VaporTheme.warn.opacity(0.30) : VaporTheme.ruleSubtle,
+                lineWidth: 0.5
+            )
+        )
+        .contentShape(shape)
+        .onTapGesture {
+            onAction?("forum.thread.\(thread.id)")
+        }
+    }
+}
+
+// MARK: - 120Hz `SwiftUI.Canvas` 2D Renderer
+
+private struct VaporCanvas2DView: View {
+    let widthPt: CGFloat
+    let heightPt: CGFloat
+    let commands: [VaporCanvasCommand]
+
+    var body: some View {
+        Canvas { ctx, size in
+            for cmd in commands {
+                switch cmd {
+                case .clear(let hex):
+                    ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Self.parseHex(hex)))
+                case .line(let x1, let y1, let x2, let y2, let strokeHex, let lw):
+                    var p = Path()
+                    p.move(to: CGPoint(x: x1, y: y1))
+                    p.addLine(to: CGPoint(x: x2, y: y2))
+                    ctx.stroke(p, with: .color(Self.parseHex(strokeHex)), lineWidth: CGFloat(lw))
+                case .circle(let cx, let cy, let r, let fillHex, let strokeHex, let lw):
+                    let rect = CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)
+                    let p = Path(ellipseIn: rect)
+                    if let fillHex { ctx.fill(p, with: .color(Self.parseHex(fillHex))) }
+                    if let strokeHex { ctx.stroke(p, with: .color(Self.parseHex(strokeHex)), lineWidth: CGFloat(lw)) }
+                case .roundedRect(let x, let y, let w, let h, let radius, let fillHex, let strokeHex):
+                    let p = Path(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: CGFloat(radius))
+                    if let fillHex { ctx.fill(p, with: .color(Self.parseHex(fillHex))) }
+                    if let strokeHex { ctx.stroke(p, with: .color(Self.parseHex(strokeHex)), lineWidth: 1) }
+                case .cubicCurve(let x0, let y0, let cx1, let cy1, let cx2, let cy2, let x1, let y1, let strokeHex, let lw):
+                    var p = Path()
+                    p.move(to: CGPoint(x: x0, y: y0))
+                    p.addCurve(
+                        to: CGPoint(x: x1, y: y1),
+                        control1: CGPoint(x: cx1, y: cy1),
+                        control2: CGPoint(x: cx2, y: cy2)
+                    )
+                    ctx.stroke(p, with: .color(Self.parseHex(strokeHex)), lineWidth: CGFloat(lw))
+                }
+            }
+        }
+        .frame(width: widthPt, height: heightPt)
+    }
+
+    private static func parseHex(_ hex: String) -> Color {
+        let clean = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var val: UInt64 = 0
+        Scanner(string: clean).scanHexInt64(&val)
+        switch clean.count {
+        case 6:
+            return Color(
+                red: Double((val >> 16) & 0xFF) / 255.0,
+                green: Double((val >> 8) & 0xFF) / 255.0,
+                blue: Double(val & 0xFF) / 255.0
+            )
+        case 8:
+            return Color(
+                red: Double((val >> 24) & 0xFF) / 255.0,
+                green: Double((val >> 16) & 0xFF) / 255.0,
+                blue: Double((val >> 8) & 0xFF) / 255.0,
+                opacity: Double(val & 0xFF) / 255.0
+            )
+        default:
+            return VaporTheme.accent
+        }
+    }
+}
+
+// MARK: - Tier-3 Isolated `WKWebView` (`WKWebsiteDataStore.nonPersistent()` + `vapor-plugin://` + `connect-src 'none'`)
+
+public final class VaporPluginSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Sendable {
+    public static let scheme = "vapor-plugin"
+    public static let strictCSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data: vapor-plugin:; script-src 'unsafe-inline'; connect-src 'none'; frame-src 'none'"
+
+    private let lock = NSLock()
+    private var documents: [String: String] = [:]
+
+    public func setDocument(_ html: String, forPlugin pluginId: String) {
+        lock.lock()
+        documents[pluginId] = html
+        lock.unlock()
+    }
+
+    public func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
+        let host = urlSchemeTask.request.url?.host ?? "plugin"
+        lock.lock()
+        let rawBody = documents[host] ?? ""
+        lock.unlock()
+
+        let wrapped = """
+        <!doctype html>
+        <html>
+        <head>
+        <meta charset="utf-8">
+        <meta http-equiv="Content-Security-Policy" content="\(Self.strictCSP)">
+        <style>
+          :root { --panel: #141414; --field: #1c1c1c; --ink: #f2f2f0; --accent: #e85d2a; }
+          body { margin: 0; padding: 12px; background: var(--panel); color: var(--ink); font: 12px/1.45 ui-monospace, Menlo, monospace; }
+        </style>
+        </head>
+        <body>\(rawBody)</body>
+        </html>
+        """
+        let data = Data(wrapped.utf8)
+        let url = urlSchemeTask.request.url ?? URL(string: "vapor-plugin://\(host)/index.html")!
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: 200,
+            httpVersion: "HTTP/1.1",
+            headerFields: [
+                "Content-Type": "text/html; charset=utf-8",
+                "Content-Security-Policy": Self.strictCSP,
+            ]
+        )!
+        urlSchemeTask.didReceive(response)
+        urlSchemeTask.didReceive(data)
+        urlSchemeTask.didFinish()
+    }
+
+    public func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {}
+}
+
+#if os(macOS)
+private struct VaporIsolatedPluginWebView: NSViewRepresentable {
+    let pluginId: String
+    let html: String
+
+    func makeCoordinator() -> VaporPluginSchemeHandler {
+        VaporPluginSchemeHandler()
+    }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.setURLSchemeHandler(context.coordinator, forURLScheme: VaporPluginSchemeHandler.scheme)
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.setValue(false, forKey: "drawsBackground")
+        let safeHost = pluginId.replacingOccurrences(of: "[^a-zA-Z0-9.-]", with: "-", options: .regularExpression)
+        context.coordinator.setDocument(html, forPlugin: safeHost)
+        if let url = URL(string: "\(VaporPluginSchemeHandler.scheme)://\(safeHost)/index.html") {
+            webView.load(URLRequest(url: url))
+        }
+        return webView
+    }
+
+    func updateNSView(_ nsView: WKWebView, context: Context) {
+        let safeHost = pluginId.replacingOccurrences(of: "[^a-zA-Z0-9.-]", with: "-", options: .regularExpression)
+        context.coordinator.setDocument(html, forPlugin: safeHost)
+    }
+}
+#elseif os(iOS)
+private struct VaporIsolatedPluginWebView: UIViewRepresentable {
+    let pluginId: String
+    let html: String
+
+    func makeCoordinator() -> VaporPluginSchemeHandler {
+        VaporPluginSchemeHandler()
+    }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.setURLSchemeHandler(context.coordinator, forURLScheme: VaporPluginSchemeHandler.scheme)
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        let safeHost = pluginId.replacingOccurrences(of: "[^a-zA-Z0-9.-]", with: "-", options: .regularExpression)
+        context.coordinator.setDocument(html, forPlugin: safeHost)
+        if let url = URL(string: "\(VaporPluginSchemeHandler.scheme)://\(safeHost)/index.html") {
+            webView.load(URLRequest(url: url))
+        }
+        return webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        let safeHost = pluginId.replacingOccurrences(of: "[^a-zA-Z0-9.-]", with: "-", options: .regularExpression)
+        context.coordinator.setDocument(html, forPlugin: safeHost)
+    }
+}
+#endif

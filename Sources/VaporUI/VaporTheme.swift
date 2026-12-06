@@ -87,12 +87,17 @@ public enum VaporGlyph: String, Sendable {
     case file = "\u{EA7B}"         // cod-file
     case fileMedia = "\u{EAEA}"    // cod-file_media
     case paperclip = "\u{F4FB}"    // oct-paperclip: attach
-    // Main window
+    // Main window & Unified cross-platform surfaces
     case globe = "\u{EB01}"        // cod-globe: Vapor Browser
     case edit = "\u{EA73}"         // cod-edit: rename
     case pin = "\u{EBA0}"          // cod-pinned: a name a person chose
     case plug = "\u{EBE2}"         // cod-plug: extensions
     case window = "\u{EB7F}"       // cod-window: the main window
+    case mic = "\u{EC12}"          // cod-mic: hold-to-speak live dictation
+    case forum = "\u{EA6B}"        // cod-comment_discussion: Forum workspace
+    case pulse = "\u{EB30}"        // cod-pulse: Pool / quotas
+    case server = "\u{EB50}"       // cod-server: Mac hosts
+    case sparkle = "\u{EC10}"      // cod-sparkle: Bonsai / local ML
 }
 
 public struct VaporGlyphIcon: View {

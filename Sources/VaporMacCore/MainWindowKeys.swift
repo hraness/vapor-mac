@@ -6,6 +6,8 @@ public enum MainWindowKeys {
     public enum Pane: Sendable, Equatable {
         case sessions
         case newSession
+        case pool
+        case forum
         case settings
     }
 
@@ -40,6 +42,7 @@ public enum MainWindowKeys {
         case focusFilter
         case showSettings
         case showSessions
+        case showForum
         case openBrowser
         case moveSelection(Int)
         case openSelected
@@ -82,6 +85,7 @@ public enum MainWindowKeys {
             case "k", "f": return .focusFilter
             case ",": return .showSettings
             case "1": return .showSessions
+            case "4": return .showForum
             case "r":
                 return context.pane == .sessions && context.hasSelection && !context.isRenaming
                     ? .renameSelected : nil

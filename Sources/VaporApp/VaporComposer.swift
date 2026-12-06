@@ -303,6 +303,7 @@ final class VaporComposerTextView: NSTextView {
     var onNotice: ((String) -> Void)?
     var onDropTargetChange: ((Bool) -> Void)?
     var onMoveToWindow: (() -> Void)?
+    var onRightOptionHoldChange: ((Bool) -> Void)?
 
     private enum AttachmentDrag {
         case files
@@ -433,6 +434,14 @@ final class VaporComposerTextView: NSTextView {
             }
         }
         super.keyDown(with: event)
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        // Right Option (`keyCode == 61`) hold-to-speak live dictation inside floating panel & main window.
+        if event.keyCode == 61, isEditable {
+            onRightOptionHoldChange?(event.modifierFlags.contains(.option))
+        }
+        super.flagsChanged(with: event)
     }
 
     /// Tab moves keyboard focus instead of typing a tab character.
@@ -801,6 +810,7 @@ private struct VaporComposerTextArea: NSViewRepresentable {
     var onNotice: (String) -> Void
     var onWidthChange: (CGFloat) -> Void
     var onDropTargetChange: (Bool) -> Void
+    var onRightOptionHoldChange: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -824,6 +834,9 @@ private struct VaporComposerTextArea: NSViewRepresentable {
         }
         textView.onDropTargetChange = { [weak coordinator] targeted in
             coordinator?.parent.onDropTargetChange(targeted)
+        }
+        textView.onRightOptionHoldChange = { [weak coordinator] held in
+            coordinator?.parent.onRightOptionHoldChange(held)
         }
         textView.onFocusChange = { [weak coordinator] focused in
             // First responder changes can happen inside a SwiftUI update (view removal, programmatic focus).
@@ -856,6 +869,7 @@ private struct VaporComposerTextArea: NSViewRepresentable {
         textView.onAttach = nil
         textView.onNotice = nil
         textView.onDropTargetChange = nil
+        textView.onRightOptionHoldChange = nil
         textView.onFocusChange = nil
         textView.onMoveToWindow = nil
         nsView.onWidthChange = nil
@@ -1087,6 +1101,10 @@ struct VaporComposer: View {
     var onDropTargetChange: (Bool) -> Void
     /// Draws the composer's own accent outline while a file or image drag is over it.
     var showsDropHighlight: Bool
+    /// Live 300ms uncommitted partial speech transcript shown with a crisp terracotta underline.
+    var dictationPreview: String
+    var isDictating: Bool
+    var onDictationHoldChange: (Bool) -> Void
 
     @State private var textWidth: CGFloat = 0
     @State private var isTextDropTargeted = false
@@ -1102,7 +1120,10 @@ struct VaporComposer: View {
         onSubmit: @escaping () -> Void,
         onNotice: @escaping (String) -> Void,
         onDropTargetChange: @escaping (Bool) -> Void = { _ in },
-        showsDropHighlight: Bool = true
+        showsDropHighlight: Bool = true,
+        dictationPreview: String = "",
+        isDictating: Bool = false,
+        onDictationHoldChange: @escaping (Bool) -> Void = { _ in }
     ) {
         _text = text
         _attachments = attachments
@@ -1114,6 +1135,9 @@ struct VaporComposer: View {
         self.onNotice = onNotice
         self.onDropTargetChange = onDropTargetChange
         self.showsDropHighlight = showsDropHighlight
+        self.dictationPreview = dictationPreview
+        self.isDictating = isDictating
+        self.onDictationHoldChange = onDictationHoldChange
     }
 
     private var isDropTargeted: Bool {
@@ -1134,11 +1158,27 @@ struct VaporComposer: View {
                 onWidthChange: { width in
                     if textWidth != width { textWidth = width }
                 },
-                onDropTargetChange: { isTextDropTargeted = $0 }
+                onDropTargetChange: { isTextDropTargeted = $0 },
+                onRightOptionHoldChange: onDictationHoldChange
             )
             .frame(height: VaporComposerMetrics.height(for: text, width: textWidth))
             // The box follows the text in one step; an ambient animation would lag the caret.
             .transaction { $0.animation = nil }
+
+            if isDictating || !dictationPreview.isEmpty {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(VaporTheme.accent)
+                        .frame(width: 6, height: 6)
+                    Text(dictationPreview.isEmpty ? "Listening… (release Right ⌥ to commit)" : dictationPreview)
+                        .font(VaporFont.regular(11.5))
+                        .foregroundStyle(VaporTheme.ink)
+                        .underline(!dictationPreview.isEmpty, color: VaporTheme.accent)
+                        .lineLimit(2)
+                }
+                .padding(.top, 2)
+                .accessibilityIdentifier("vapor.dispatch.dictationPreview")
+            }
 
             if !attachments.isEmpty {
                 ComposerChipFlow(spacing: 4, lineSpacing: 4) {

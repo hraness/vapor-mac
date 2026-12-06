@@ -1,0 +1,3 @@
+Text decision inference from FluidInference/FluidUse at b51f7adfbade197f0a9c802e34ba8a98cd4ecbc9.
+Only the text record encoder, head assembly, tokenizer and Swift Core ML manager are included.
+Compiled models are cached outside the shared, verified weight directory.

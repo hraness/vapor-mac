@@ -82,7 +82,7 @@
       ],
       "sources": [
         "Sources/VaporApp/PoolView.swift",
-        "Sources/VaporApp/VaporCustomMenu.swift",
+        "Sources/VaporUI/VaporCustomMenu.swift",
         "Sources/VaporMacCore/ProjectCatalog.swift",
         "Sources/VaporApp/SnapshotRenderer.swift"
       ]
@@ -356,8 +356,18 @@
         },
         {
           "action": "Shrink the window to its minimum size.",
-          "expect": "Nothing is clipped: the name truncates, Open in Rex stays, and the key hints drop from the end instead of widening the window.",
+          "expect": "At 360 pt the sessions list fills the window. The bottom bar offers Sessions, Pool, Forum and Settings.",
           "image": "39-main-narrow.png"
+        },
+        {
+          "action": "Select the session in the narrow window.",
+          "expect": "Its prompt and status fill the column, with a back button returning to the sessions list.",
+          "image": "44-main-narrow-detail.png"
+        },
+        {
+          "action": "Open Forum and search for a thread that is absent.",
+          "expect": "The empty state names the query and the clear button restores the thread list.",
+          "image": "45-main-forum-recovery.png"
         },
         {
           "action": "Draw the real window with its title bar.",

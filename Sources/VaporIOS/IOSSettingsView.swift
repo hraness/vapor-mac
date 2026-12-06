@@ -21,6 +21,7 @@ struct IOSSettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section { LocalModelSettings() }
                 Section("Vapor Account") {
                     HStack {
                         Text("Email")
