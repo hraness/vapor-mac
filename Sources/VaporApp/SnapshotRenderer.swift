@@ -737,7 +737,7 @@ enum SnapshotRenderer {
                     .preferredColorScheme(.dark))
             }),
             ("49-session-history-retry.png", MainWindowMetrics.compactPreviewSize, {
-                AnyView(VaporSessionHistoryView(hosts: [], hostID: nil, requiresHost: false, load: { _, _, _ in throw URLError(.notConnectedToInternet) }, close: {})
+                AnyView(VaporSessionHistoryView(hosts: [], hostID: nil, requiresHost: false, load: { _, _, _ in throw VaporClientError.transportUnavailable }, close: {})
                     .preferredColorScheme(.dark))
             }),
             ("46-device-extension-approval.png", MainWindowMetrics.minimumSize, {
