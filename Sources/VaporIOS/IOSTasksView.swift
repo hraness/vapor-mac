@@ -229,7 +229,7 @@ private struct IOSNewTaskSheet: View {
     @State private var installingSpeech = false
     @State private var speechHold: UUID?
     @State private var sheetActive = true
-    @State private var modelAvailable = ModelArtifactStore.shared.isParakeetInstalled()
+    @State private var modelAvailable = NativeSpeechBackend.isAvailable()
     @State private var selectedHostId: String?
     @State private var selectedProject: String?
     @State private var selectedProvider: ProviderKind = .claude
@@ -389,6 +389,7 @@ private struct IOSNewTaskSheet: View {
                 return
             }
             let prefix = prompt
+            dictation = RealtimeDictationEngine(backend: NativeSpeechBackend.current())
             dictation.onTranscriptUpdate = { committed, _ in
                 if !committed.isEmpty { prompt = prefix.isEmpty ? committed : prefix + " " + committed }
             }

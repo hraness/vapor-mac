@@ -197,7 +197,7 @@ public final class RealtimeDictationEngine {
         backend: (any TranscriberBackend)? = nil,
         recoveryDirectoryURL: URL? = nil
     ) {
-        self.backend = backend ?? CoreMLParakeetBackend.shared
+        self.backend = backend ?? NativeSpeechBackend.current()
         let fm = FileManager.default
         let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
         self.recoveryDirectoryURL = recoveryDirectoryURL

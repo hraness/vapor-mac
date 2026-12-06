@@ -59,9 +59,10 @@ final class LocalSpeechTests: XCTestCase, @unchecked Sendable {
         }
     }
 
-    func testSpeechCannotSucceedWithoutWeights() async throws {
+    func testExplicitParakeetCannotSucceedWithoutItsWeights() async throws {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let server = VaporMLServer(store: ModelArtifactStore(modelsRootURL: temp))
+        let store = ModelArtifactStore(modelsRootURL: temp)
+        let server = VaporMLServer(store: store, transcriber: CoreMLParakeetBackend(store: store))
         let samples = [Float](repeating: 0.1, count: 16_000)
         let audio = samples.withUnsafeBytes { Data($0).base64EncodedString() }
         let response = await server.dispatchHTTP(method: "POST", path: "/v1/ml/transcribe",

@@ -2153,7 +2153,7 @@ final class PoolStore {
 
     func beginHoldToSpeak() {
         guard dictationPending == nil, dictationHoldID == nil, !isDictating, !installingSpeech, isConnected else { return }
-        guard ModelArtifactStore.shared.isParakeetInstalled() else {
+        guard NativeSpeechBackend.isAvailable() else {
             showNotice(VaporNotice(tone: .info, message: "Local dictation needs the Parakeet speech model (632 MB).",
                 primaryAction: VaporNoticeAction(label: "Download model") { [weak self] in
                     guard let self, !self.installingSpeech else { return }
@@ -2183,7 +2183,7 @@ final class PoolStore {
             }
             return
         }
-        let engine = dictationEngineInstance ?? RealtimeDictationEngine()
+        let engine = RealtimeDictationEngine(backend: NativeSpeechBackend.current())
         dictationEngineInstance = engine
         let hold = UUID()
         dictationHoldID = hold

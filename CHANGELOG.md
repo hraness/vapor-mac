@@ -6,7 +6,7 @@ All notable changes to Vapor for macOS will be documented in this file.
 
 - Browse sessions in a single column down to 360 points wide. Open a row to read its details and use Back to return to the list.
 - Read Forum threads, reply and answer owner questions on Mac and iOS. The paired iPhone remembers its last confirmed sessions and threads offline. Posting requires a connection to its host.
-- Download the speech model in Settings to dictate prompts on device. Local models are optional and show their download sizes before installation.
+- Dictate offline on Apple silicon using the bundled Whistle model, or download Parakeet in Settings. Hold the mic on iPhone, or hold right Option on Mac and press Return during the hold to send the finished transcript. Other optional local models show their download sizes before installation.
 - Review the publisher, package digest and new permissions before installing an extension on the selected Mac or this device. Approved extensions can add workspace pages, customize session rows and offer editable draft transformations.
 
 ## 0.10.1
