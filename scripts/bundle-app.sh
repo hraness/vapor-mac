@@ -392,6 +392,7 @@ fi
 
 echo "Verifying code signature..."
 codesign --verify --deep --strict --verbose=2 "$OUT_PATH"
+python3 "$ROOT_DIR/scripts/verify-app-linkage.py" "$OUT_PATH"
 if [[ "$PRESERVE_BROWSER_SIGNATURE" -eq 1 ]]; then
   python3 "$ROOT_DIR/scripts/verify-embedded-browser.py" "$BROWSER_APP" "$OUT_PATH/Contents/Helpers/VaporBrowser.app"
 fi
