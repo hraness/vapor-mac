@@ -169,9 +169,13 @@ final class IOSPoolStore {
     }
 
     func handleReplicaSuspension(_ notification: Notification) {
-        guard !isPreview, isSignedIn, let status = notification.userInfo?["status"] as? Int,
-              let source = notification.object as? PairedOfflineWorkspace,
+        guard !isPreview, isSignedIn, let source = notification.object as? PairedOfflineWorkspace,
               let current = try? PairedOfflineWorkspace.open(for: client.mode), source === current else { return }
+        if notification.userInfo?["accessInvalidated"] as? Bool == true {
+            endPairing(revokeRemote: false)
+            return
+        }
+        guard let status = notification.userInfo?["status"] as? Int else { return }
         switch status {
         case 401, 403: endPairing(revokeRemote: false)
         case 402: handleActionError(VaporClient.classifyHTTPError(statusCode: status, data: Data()))
