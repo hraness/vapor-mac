@@ -430,6 +430,8 @@ private struct IOSTaskDetailSheet: View {
                             .font(VaporFont.bold(12))
                             .foregroundStyle(VaporTheme.inkMuted)
                         Text(task.prompt)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
                             .font(VaporFont.regular(13))
                             .foregroundStyle(VaporTheme.ink)
                             .textSelection(.enabled)
@@ -441,6 +443,8 @@ private struct IOSTaskDetailSheet: View {
                             .foregroundStyle(VaporTheme.inkMuted)
 
                         Text(sessionSummary)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
                             .font(VaporFont.regular(13))
                             .foregroundStyle(VaporTheme.ink)
                             .textSelection(.enabled)
@@ -453,6 +457,8 @@ private struct IOSTaskDetailSheet: View {
                             .buttonStyle(VaporActionButtonStyle(variant: .secondary))
                         }
                         Text("In Rex, connect to \(hostName ?? task.hostId ?? "your Mac") and select this session.")
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
                             .font(VaporFont.regular(12))
                             .foregroundStyle(VaporTheme.inkMuted)
                     }
