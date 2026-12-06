@@ -38,6 +38,9 @@ struct VaporIOSApp: App {
                 }
             }
             .onOpenURL { store.openWorkspaceURL($0) }
+            .onReceive(NotificationCenter.default.publisher(for: .vaporPairedWorkspaceSuspended).receive(on: RunLoop.main)) {
+                store.handleReplicaSuspension($0)
+            }
             .preferredColorScheme(.dark)
             .tint(VaporTheme.accent)
             .allowsHitTesting(!store.isPreview)

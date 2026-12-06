@@ -10,7 +10,13 @@ final class SurfaceConnectionTests: XCTestCase, @unchecked Sendable {
             return feed.apply(frame, state: &state, now: 100)
         }
         _ = try apply(#"{"kind":"event","sequence":10,"body":{"type":"task_removed","task_id":"gone","host_id":"a"}}"#)
-        XCTAssertFalse(try apply(#"{"kind":"http","sequence":11,"started_sequence":9,"status":200,"resource":"tasks","body":[]}"#).confirmedTasks)
+        let older = ["gone", "keep"].map { id in
+            TaskRecord(id: id, prompt: id, title: id, provider: .codex, cwd: "/tmp", project: "local", rexSession: "fixture",
+                       state: .working, headline: "Running", createdAtSecs: 1, updatedAtSecs: 2, hostId: "a")
+        }
+        let body = String(decoding: try JSONEncoder().encode(older), as: UTF8.self)
+        XCTAssertTrue(try apply(#"{"kind":"http","sequence":11,"started_sequence":9,"status":200,"resource":"tasks","body":\#(body)}"#).confirmedTasks)
+        XCTAssertEqual(state.tasks.map(\.id), ["keep"])
         feed.requireTaskRefresh(3)
         XCTAssertFalse(try apply(#"{"kind":"http","sequence":12,"started_sequence":11,"refresh_generation":2,"status":200,"resource":"tasks","body":[]}"#).confirmedTasks)
         XCTAssertTrue(try apply(#"{"kind":"http","sequence":13,"started_sequence":12,"refresh_generation":3,"status":200,"resource":"tasks","body":[]}"#).confirmedTasks)

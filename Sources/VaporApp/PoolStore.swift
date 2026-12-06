@@ -874,6 +874,7 @@ final class PoolStore {
 
     private func receive(_ frame: SurfaceFrame) {
         let result = feed.apply(frame, state: &state, now: UInt64(Date().timeIntervalSince1970))
+        if result.needsBaseline { activeConnection?.refresh() }
         switch frame.change {
         case .connected:
             if let shown = errorMessage, shown == connectionErrorMessage { errorMessage = nil }

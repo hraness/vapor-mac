@@ -16,6 +16,7 @@ public struct SurfaceFrame: Decodable, Sendable {
     public let startedSequence: UInt64
     public let refreshGeneration: UInt64
     public let change: Change
+    fileprivate var wireBytes: Int = 0
 
     private enum Keys: String, CodingKey {
         case kind, sequence, body, status, resource, attempt
@@ -61,13 +62,43 @@ public struct SurfaceUpdate: Sendable {
     public var confirmedCatalog = false
     public var daemonVersion: String?
     public var accessError: VaporClientError?
+    public var needsBaseline = false
 }
 
 /// One cursor per live connection. A completed older HTTP read cannot undo a socket
 /// update or a just-confirmed local command. Replacing the connection resets its clocks.
 public struct SurfaceFeed: Sendable {
-    private var lastTaskEvent: UInt64 = 0
-    private var lastPoolEvent: UInt64 = 0
+    private struct EventLog: Sendable {
+        struct Entry: Sendable {
+            let sequence: UInt64, now: UInt64
+            let event: PoolEvent, host: String?, bytes: Int
+        }
+        var entries: [Entry] = []
+        var bytes = 0
+        var lostThrough: UInt64 = 0
+        mutating func append(_ entry: Entry) {
+            entries.append(entry)
+            bytes += entry.bytes
+            while entries.count > 128 || bytes > 1024 * 1024 {
+                let oldest = entries.removeFirst()
+                bytes -= oldest.bytes
+                lostThrough = oldest.sequence
+            }
+        }
+        mutating func replay(after sequence: UInt64, onto state: inout PoolState) -> Bool {
+            guard sequence >= lostThrough else { return false }
+            while let first = entries.first, first.sequence <= sequence {
+                bytes -= first.bytes
+                entries.removeFirst()
+            }
+            for entry in entries {
+                _ = PoolReducer.reduce(state: &state, event: entry.event, nowSecs: entry.now, hostId: entry.host)
+            }
+            return true
+        }
+    }
+    private var taskEvents = EventLog()
+    private var poolEvents = EventLog()
     private var minimumTaskRefresh: UInt64 = 0
     public init() {}
     public mutating func requireTaskRefresh(_ generation: UInt64) {
@@ -87,9 +118,10 @@ public struct SurfaceFeed: Sendable {
             guard !state.subscriptionRequired else { return update }
             switch frame.change {
             case .event(let event, let host):
+                let entry = EventLog.Entry(sequence: frame.sequence, now: now, event: event, host: host, bytes: frame.wireBytes)
                 switch event {
-                case .taskUpdated, .taskRemoved: lastTaskEvent = frame.sequence
-                case .snapshot, .leaseAcquired, .leaseReleased, .accountUpdated, .usageObserved, .limitHit: lastPoolEvent = frame.sequence
+                case .taskUpdated, .taskRemoved: taskEvents.append(entry)
+                case .snapshot, .leaseAcquired, .leaseReleased, .accountUpdated, .usageObserved, .limitHit: poolEvents.append(entry)
                 default: break
                 }
                 update.intents = PoolReducer.reduce(state: &state, event: event, nowSecs: now, hostId: host)
@@ -97,13 +129,23 @@ public struct SurfaceFeed: Sendable {
                 case .taskUpdated, .taskRemoved: update.confirmedTasks = true
                 default: break
                 }
-            case .snapshot(let snapshot) where frame.startedSequence >= lastPoolEvent:
-                let connection = state.connection
-                _ = PoolReducer.reduce(state: &state, event: .snapshot(snapshot), nowSecs: now)
-                if case .connected = connection {} else { state.connection = connection }
-            case .tasks(let tasks) where frame.startedSequence >= lastTaskEvent && frame.refreshGeneration >= minimumTaskRefresh:
-                PoolReducer.setTasks(state: &state, tasks: tasks)
-                update.confirmedTasks = true
+            case .snapshot(let snapshot):
+                var merged = PoolState()
+                _ = PoolReducer.reduce(state: &merged, event: .snapshot(snapshot), nowSecs: now)
+                if poolEvents.replay(after: frame.startedSequence, onto: &merged) {
+                    state.accounts = merged.accounts
+                    state.leases = merged.leases
+                    state.metadata = merged.metadata
+                    state.lastSnapshotAtSecs = merged.lastSnapshotAtSecs
+                    if case .connected = state.connection { state.connection = .connected(hasInitialSnapshot: true) }
+                } else { update.needsBaseline = true }
+            case .tasks(let tasks) where frame.refreshGeneration >= minimumTaskRefresh:
+                var merged = PoolState()
+                PoolReducer.setTasks(state: &merged, tasks: tasks)
+                if taskEvents.replay(after: frame.startedSequence, onto: &merged) {
+                    state.tasks = merged.tasks
+                    update.confirmedTasks = true
+                } else { update.needsBaseline = true }
             case .projects(let rows): PoolReducer.setProjects(state: &state, projects: rows); update.confirmedCatalog = true
             case .hosts(let rows): PoolReducer.setHosts(state: &state, hosts: rows); update.confirmedCatalog = true
             case .health(let health): update.daemonVersion = health.version
@@ -124,7 +166,9 @@ public final class SurfaceConnection: Sendable {
     }
     public func next() async throws -> SurfaceFrame? {
         guard let raw = await session.nextMessage() else { return nil }
-        return try JSONDecoder().decode(SurfaceFrame.self, from: Data(raw.utf8))
+        var frame = try JSONDecoder().decode(SurfaceFrame.self, from: Data(raw.utf8))
+        frame.wireBytes = raw.utf8.count
+        return frame
     }
     @discardableResult public func refresh() -> UInt64 { session.refresh() }
     public func stop() { session.stop() }

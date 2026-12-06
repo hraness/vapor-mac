@@ -168,6 +168,17 @@ final class IOSPoolStore {
         }
     }
 
+    func handleReplicaSuspension(_ notification: Notification) {
+        guard !isPreview, isSignedIn, let status = notification.userInfo?["status"] as? Int,
+              let source = notification.object as? PairedOfflineWorkspace,
+              let current = try? PairedOfflineWorkspace.open(for: client.mode), source === current else { return }
+        switch status {
+        case 401, 403: endPairing(revokeRemote: false)
+        case 402: handleActionError(VaporClient.classifyHTTPError(statusCode: status, data: Data()))
+        default: break
+        }
+    }
+
     private func suspendReplica() {
         replicaTask?.cancel()
         replicaTask = nil
@@ -453,6 +464,7 @@ final class IOSPoolStore {
 
     private func receive(_ frame: SurfaceFrame) {
         let update = feed.apply(frame, state: &state, now: nowSecs)
+        if update.needsBaseline { activeConnection?.refresh() }
         if case .httpError(statusCode: 403, _) = update.accessError {
             endPairing(revokeRemote: false)
             return
