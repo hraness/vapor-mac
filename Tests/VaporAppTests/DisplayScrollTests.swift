@@ -14,7 +14,19 @@ final class DisplayScrollTests: XCTestCase {
         let output = URL(fileURLWithPath: path)
         try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard lease?["lane"] as? String == "mac-ui" else { XCTFail("Use the scheduled mac-ui lane"); return }
-        _ = NSApplication.shared
+        let app = NSApplication.shared
+        let originalPolicy = app.activationPolicy()
+        _ = app.setActivationPolicy(.regular)
+        app.finishLaunching()
+        defer { _ = app.setActivationPolicy(originalPolicy) }
+        // Command-line XCTest drives a CF run loop. Deliver AppKit's window-server
+        // events just as NSApplication.run does in the shipping app.
+        func deliverAppEvents() {
+            while let event = app.nextEvent(matching: .any, until: Date(), inMode: .default, dequeue: true) {
+                app.sendEvent(event)
+            }
+            app.updateWindows()
+        }
         let display = NSScreen.screens.max { $0.maximumFramesPerSecond < $1.maximumFramesPerSecond }
         guard let display, display.maximumFramesPerSecond >= 120 else {
             let receipt: [String: Any] = ["eligible": false, "maximumDisplayHz": display?.maximumFramesPerSecond ?? 0]
@@ -37,9 +49,18 @@ final class DisplayScrollTests: XCTestCase {
         defer { window.close() }
         window.contentView = host
         window.setFrameOrigin(CGPoint(x: display.visibleFrame.midX - 195, y: display.visibleFrame.midY - 390))
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        window.level = .floating
+        app.activate()
+        window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
         host.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(400))
+        let visibilityDeadline = ContinuousClock.now + .seconds(3)
+        while !window.occlusionState.contains(.visible), ContinuousClock.now < visibilityDeadline {
+            deliverAppEvents()
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(window.occlusionState.contains(.visible), "The scheduled test window must be onscreen before measurement")
 
         func scrollViews(in view: NSView) -> [NSScrollView] {
             ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
@@ -53,6 +74,7 @@ final class DisplayScrollTests: XCTestCase {
         defer { link.invalidate() }
         let start = ContinuousClock.now
         while probe.intervals.count < 240, ContinuousClock.now - start < .seconds(8) {
+            deliverAppEvents()
             try await Task.sleep(for: .milliseconds(25))
         }
         link.invalidate()

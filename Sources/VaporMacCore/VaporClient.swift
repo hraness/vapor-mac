@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(VaporCoreBindings)
+import VaporCoreBindings
+#endif
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -7,6 +10,7 @@ import FoundationNetworking
 public enum VaporClientError: Error, Equatable, LocalizedError, Sendable {
     case invalidURL
     case invalidResponse
+    case transportUnavailable
     case unauthorized
     case subscriptionRequired(upgradeURL: URL?, message: String?)
     case conflict(activeSessions: UInt32)
@@ -16,6 +20,7 @@ public enum VaporClientError: Error, Equatable, LocalizedError, Sendable {
         switch self {
         case .invalidURL:
             return "Invalid Vapor endpoint URL."
+        case .transportUnavailable: return "The configured host could not be reached."
         case .invalidResponse:
             return "Invalid response from server."
         case .unauthorized:
@@ -35,6 +40,15 @@ public struct VaporClient: Sendable {
     public let mode: RelayConnectionMode
     public let cloudBaseURL: URL
     #if os(macOS) || os(iOS)
+    private let useNativeTransport: Bool
+    #if canImport(VaporCoreBindings)
+    private var liveConnection: SurfaceConnection?
+    public func connected(to connection: SurfaceConnection?) -> Self {
+        var client = self
+        if connection?.mode == mode { client.liveConnection = connection }
+        return client
+    }
+    #endif
     private let session: URLSession
     #endif
 
@@ -42,9 +56,11 @@ public struct VaporClient: Sendable {
     public init(
         mode: RelayConnectionMode,
         cloudBaseURL: URL = RelayConnectionMode.defaultCloudBaseURL,
-        session: URLSession? = nil
+        session: URLSession? = nil,
+        useNativeTransport: Bool? = nil
     ) {
         self.mode = mode
+        self.useNativeTransport = useNativeTransport ?? (session == nil)
         self.cloudBaseURL = cloudBaseURL
         if let session {
             self.session = session
@@ -72,11 +88,13 @@ public struct VaporClient: Sendable {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             return nil
         }
-        let basePath = components.path.hasSuffix("/")
-            ? String(components.path.dropLast())
-            : components.path
+        let basePath = components.percentEncodedPath.hasSuffix("/")
+            ? String(components.percentEncodedPath.dropLast())
+            : components.percentEncodedPath
         let normalizedPath = path.hasPrefix("/") ? path : "/\(path)"
-        components.path = basePath + normalizedPath
+        // Dynamic path segments have already been percent-escaped by encodePathSegment.
+        guard let encoded = URLComponents(string: normalizedPath), encoded.host == nil, encoded.query == nil, encoded.fragment == nil else { return nil }
+        components.percentEncodedPath = basePath + encoded.percentEncodedPath
         if !queryItems.isEmpty {
             components.queryItems = queryItems
             // Both Axum and URLSearchParams decode a literal plus in a query as a space.
@@ -93,6 +111,10 @@ public struct VaporClient: Sendable {
 
     /// Builds a REST URL targeting either the local `vapord` daemon or `vapor.town` Cloud Relay.
     public func buildURL(path: String, queryItems: [URLQueryItem] = []) -> URL? {
+        if case .local(let endpoint) = mode, endpoint.unixSocketPath != nil {
+            // The path is carried in a private scheme. Only the Rust Unix transport can send it.
+            return Self.joinURL(baseURL: URL(string: "vapor-unix://daemon")!, path: path, queryItems: queryItems)
+        }
         guard let baseURL = mode.httpBaseURL else { return nil }
         return Self.joinURL(baseURL: baseURL, path: path, queryItems: queryItems)
     }
@@ -337,35 +359,6 @@ public struct VaporClient: Sendable {
     // MARK: - Async Network Operations (macOS + iOS)
 
     #if os(macOS) || os(iOS)
-    public func makeWebSocketTask() throws -> URLSessionWebSocketTask {
-        let request = try buildWebSocketRequest()
-        return session.webSocketTask(with: request)
-    }
-
-    /// Pings `socket` every `interval` and cancels it when a pong doesn't arrive within
-    /// `timeout`, so a half-open connection (sleep, network change) surfaces as a receive
-    /// error and reconnects instead of showing stale data as connected.
-    public static func startHeartbeat(
-        on socket: URLSessionWebSocketTask,
-        interval: Duration = .seconds(30),
-        timeout: Duration = .seconds(10)
-    ) -> Task<Void, Never> {
-        Task.detached {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: interval)
-                if Task.isCancelled { return }
-                let pong = PongFlag()
-                socket.sendPing { error in if error == nil { pong.set() } }
-                try? await Task.sleep(for: timeout)
-                if Task.isCancelled { return }
-                if !pong.isSet {
-                    socket.cancel(with: .goingAway, reason: nil)
-                    return
-                }
-            }
-        }
-    }
-
     public func fetchHealth() async throws -> HealthResponse {
         try await sendDecoded(method: "GET", path: "/v1/health")
     }
@@ -384,21 +377,7 @@ public struct VaporClient: Sendable {
 
     public func fetchSessionHistory(hostId: String?, query: String, before: SessionHistoryCursor?) async throws -> SessionHistoryPage {
         let request = try buildSessionHistoryRequest(hostId: hostId, query: query, before: before)
-        let (bytes, response) = try await session.bytes(for: request)
-        defer { bytes.task.cancel() }
-        guard let http = response as? HTTPURLResponse else { throw VaporClientError.invalidResponse }
-        let success = (200...299).contains(http.statusCode)
-        let cap = success ? 512 * 1024 : 4096
-        if success && response.expectedContentLength > cap { throw VaporClientError.invalidResponse }
-        var data = Data()
-        for try await byte in bytes {
-            if data.count == cap {
-                if success { throw VaporClientError.invalidResponse }
-                break
-            }
-            data.append(byte)
-        }
-        guard success else { throw Self.classifyHTTPError(statusCode: http.statusCode, data: data) }
+        let data = try await executeRaw(request, responseLimit: 512 * 1024)
         let page = try JSONDecoder().decode(SessionHistoryPage.self, from: data)
         let ids = Set(page.tasks.map(\.id))
         guard page.tasks.count <= 25, ids.count == page.tasks.count, Set(page.previewIds).isSubset(of: ids),
@@ -677,15 +656,67 @@ public struct VaporClient: Sendable {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    private func executeRaw(_ request: URLRequest) async throws -> Data {
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw VaporClientError.invalidResponse
+    private func executeRaw(_ request: URLRequest, responseLimit: Int? = nil) async throws -> Data {
+        #if canImport(VaporCoreBindings)
+        if useNativeTransport, let path = nativePath(for: request) {
+            let options = SurfaceRequestOptions(responseLimit: UInt32(responseLimit ?? 24 * 1024 * 1024),
+                timeoutMs: UInt32(min(180, max(1, request.timeoutInterval)) * 1000),
+                contentType: request.value(forHTTPHeaderField: "Content-Type"))
+            let method = request.httpMethod ?? "GET", body = request.httpBody ?? Data()
+            let result: SurfaceHttpReply
+            do {
+                if let liveConnection {
+                    result = try await liveConnection.session.requestWithOptions(method: method, path: path, body: body, options: options)
+                } else {
+                    result = try await surfaceRequestWithOptions(endpoint: mode.surfaceEndpoint(), relay: mode.isCloudRelay,
+                        bearer: mode.bearerToken, method: method, path: path, body: body, options: options)
+                }
+            } catch SurfaceError.Unavailable {
+                throw VaporClientError.transportUnavailable
+            }
+            guard (200..<300).contains(result.status) else {
+                throw Self.classifyHTTPError(statusCode: Int(result.status), data: result.body)
+            }
+            return result.body
         }
-        guard (200...299).contains(http.statusCode) else {
-            throw Self.classifyHTTPError(statusCode: http.statusCode, data: data)
+        #endif
+        guard request.url?.scheme != "vapor-unix" else { throw VaporClientError.invalidURL }
+        guard let responseLimit else {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw VaporClientError.invalidResponse }
+            guard (200..<300).contains(http.statusCode) else { throw Self.classifyHTTPError(statusCode: http.statusCode, data: data) }
+            return data
         }
+        let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
+        guard let http = response as? HTTPURLResponse else { throw VaporClientError.invalidResponse }
+        let success = (200...299).contains(http.statusCode)
+        let cap = success ? responseLimit : 4096
+        if success && response.expectedContentLength > cap { throw VaporClientError.invalidResponse }
+        var data = Data()
+        for try await byte in bytes {
+            if data.count == cap {
+                if success { throw VaporClientError.invalidResponse }
+                break
+            }
+            data.append(byte)
+        }
+        guard success else { throw Self.classifyHTTPError(statusCode: http.statusCode, data: data) }
         return data
+    }
+
+    /// Only a daemon request built against this mode may acquire its bearer or Unix socket.
+    /// Cloud account, billing, and replica identity requests retain their own explicit credentials.
+    func nativePath(for request: URLRequest) -> String? {
+        guard let url = request.url, let target = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let baseURL = buildURL(path: "/"), let base = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
+              target.scheme == base.scheme, target.host == base.host, target.port == base.port,
+              target.user == nil, target.password == nil, target.fragment == nil,
+              request.value(forHTTPHeaderField: "Authorization") == mode.bearerToken.map({ "Bearer " + $0 }),
+              target.percentEncodedPath.hasPrefix(base.percentEncodedPath) else { return nil }
+        let path = "/" + target.percentEncodedPath.dropFirst(base.percentEncodedPath.count)
+        guard path.hasPrefix("/v1/"), !path.hasPrefix("/v1/sync/") else { return nil }
+        return path + (target.percentEncodedQuery.map { "?" + $0 } ?? "")
     }
 
     private func executeDecoded<T: Decodable>(_ request: URLRequest) async throws -> T {
@@ -694,12 +725,3 @@ public struct VaporClient: Sendable {
     }
     #endif
 }
-
-#if os(macOS) || os(iOS)
-private final class PongFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = false
-    func set() { lock.withLock { value = true } }
-    var isSet: Bool { lock.withLock { value } }
-}
-#endif

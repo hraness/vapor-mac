@@ -42,6 +42,13 @@ public struct SessionHistoryPage: Codable, Equatable, Sendable {
     public let tasks: [SessionHistoryRow]
     public let nextCursor: SessionHistoryCursor?
     public let previewIds: [String]
+    /// An on-device presentation flag. Wire data cannot mark its own source as trusted.
+    public private(set) var fromDevice = false
+    public func markedDeviceCopy() -> Self {
+        var page = self
+        page.fromDevice = true
+        return page
+    }
     enum CodingKeys: String, CodingKey { case tasks, nextCursor = "next_cursor", previewIds = "preview_ids" }
 
     public init(from decoder: Decoder) throws {

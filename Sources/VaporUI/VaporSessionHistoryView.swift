@@ -20,7 +20,23 @@ public struct VaporSessionHistoryView: View {
 
     public init(client: VaporClient, hosts: [HostSummary], hostID: String?, close: @escaping () -> Void) {
         self.init(hosts: hosts, hostID: hostID, requiresHost: client.mode.isCloudRelay, load: { hostID, query, before in
-            try await client.fetchSessionHistory(hostId: hostID, query: query, before: before)
+            do {
+                return try await client.fetchSessionHistory(hostId: hostID, query: query, before: before)
+            } catch {
+                #if os(iOS)
+                let temporary: Bool
+                switch error {
+                case VaporClientError.transportUnavailable: temporary = true
+                case VaporClientError.httpError(let status, _) where status == 503 || status == 504: temporary = true
+                default: temporary = false
+                }
+                guard temporary, let hostID, hosts.contains(where: { $0.hostId == hostID }) else { throw error }
+                let replica = try PairedOfflineWorkspace.open(for: client.mode)
+                return try await replica.history(host: hostID, query: query, cursor: before, limit: 25).markedDeviceCopy()
+                #else
+                throw error
+                #endif
+            }
         }, close: close)
     }
 
@@ -71,6 +87,9 @@ public struct VaporSessionHistoryView: View {
                     Text(error).foregroundStyle(VaporTheme.warn)
                     Button("Retry") { browser.reload() }.buttonStyle(VaporActionButtonStyle(variant: .secondary))
                 } else if let page = browser.page {
+                    if page.fromDevice {
+                        Text("Showing history saved on this iPhone.").font(VaporFont.regular(11)).foregroundStyle(VaporTheme.inkMuted)
+                    }
                     if page.tasks.isEmpty {
                         Text(page.nextCursor == nil ? "No sessions matched." : "No matches on this page. Continue to search older sessions.")
                     }

@@ -487,6 +487,54 @@ fileprivate final class UniffiHandleMap<T>: @unchecked Sendable {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt16: FfiConverterPrimitive {
+    typealias FfiType = UInt16
+    typealias SwiftType = UInt16
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt16 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
+    typealias FfiType = UInt32
+    typealias SwiftType = UInt32
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt32 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
+    typealias FfiType = UInt64
+    typealias SwiftType = UInt64
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt64 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterFloat: FfiConverterPrimitive {
     typealias FfiType = Float
     typealias SwiftType = Float
@@ -497,6 +545,30 @@ fileprivate struct FfiConverterFloat: FfiConverterPrimitive {
 
     public static func write(_ value: Float, into buf: inout [UInt8]) {
         writeFloat(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterBool : FfiConverter {
+    typealias FfiType = Int8
+    typealias SwiftType = Bool
+
+    public static func lift(_ value: Int8) throws -> Bool {
+        return value != 0
+    }
+
+    public static func lower(_ value: Bool) -> Int8 {
+        return value ? 1 : 0
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Bool {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Bool, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
     }
 }
 
@@ -826,12 +898,683 @@ public func FfiConverterTypeSurfaceCore_lift(_ handle: UInt64) throws -> Surface
 
 
 
+
+
+public protocol SurfaceReplicaProtocol: AnyObject, Sendable {
+    
+    func answer(id: String, text: String, keep: Bool) throws 
+    
+    func facet(kind: String, id: String, namespace: String) throws  -> String?
+    
+    func forum(project: String) throws  -> String
+    
+    /**
+     * Only explicitly host-stamped replicated rows are eligible on a paired client.
+     */
+    func history(host: String, query: String, beforeTime: String?, beforeId: String?, limit: UInt32) throws  -> String
+    
+    func icon(sha256: String) throws  -> Data?
+    
+    func post(project: String, thread: String?, title: String, body: String) throws  -> String
+    
+    func status() throws  -> ReplicaStatus
+    
+    func suspendAccess() throws 
+    
+    /**
+     * One bounded push and pull. A returning caller can continue while the server has more pages.
+     */
+    func synchronize(endpoint: String, bearer: String) async throws  -> ReplicaSyncResult
+    
+}
+open class SurfaceReplica: SurfaceReplicaProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_vapor_app_core_fn_clone_surfacereplica(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_vapor_app_core_fn_free_surfacereplica(handle, $0) }
+    }
+
+    
+    /**
+     * Use a path scoped to the paired credential, separate from device-local plugin approvals.
+     */
+public static func `open`(deviceId: String, path: String)throws  -> SurfaceReplica  {
+    return try  FfiConverterTypeSurfaceReplica_lift(try rustCallWithError(FfiConverterTypeSurfaceError_lift) {
+        uniffiCallStatus in
+    uniffi_vapor_app_core_fn_constructor_surfacereplica_open(
+        FfiConverterString.lower(deviceId),
+        FfiConverterString.lower(path),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+open func answer(id: String, text: String, keep: Bool)throws   {try rustCallWithError(FfiConverterTypeSurfaceError_lift) {
+        uniffiCallStatus in
+    uniffi_vapor_app_core_fn_method_surfacereplica_answer(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(id),
+        FfiConverterString.lower(text),
+        FfiConverterBool.lower(keep),uniffiCallStatus
+    )
+}
+}
+    
+open func facet(kind: String, id: String, namespace: String)throws  -> String?  {
+    return try  FfiConverterOptionString.lift(try rustCallWithError(FfiConverterTypeSurfaceError_lift) {
+        uniffiCallStatus in
+    uniffi_vapor_app_core_fn_method_surfacereplica_facet(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(kind),
+        FfiConverterString.lower(id),
+        FfiConverterString.lower(namespace),uniffiCallStatus
+    )
+})
+}
+    
+open func forum(project: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeSurfaceError_lift) {
+        uniffiCallStatus in
+    uniffi_vapor_app_core_fn_method_surfacereplica_forum(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(project),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Only explicitly host-stamped replicated rows are eligible on a paired client.
+     */
+open func history(host: String, query: String, beforeTime: String?, beforeId: String?, limit: UInt32)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeSurfaceError_lift) {
+        uniffiCallStatus in
+    uniffi_vapor_app_core_fn_method_surfacereplica_history(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(host),
+        FfiConverterString.lower(query),
+        FfiConverterOptionString.lower(beforeTime),
+        FfiConverterOptionString.lower(beforeId),
+        FfiConverterUInt32.lower(limit),uniffiCallStatus
+    )
+})
+}
+    
+open func icon(sha256: String)throws  -> Data?  {
+    return try  FfiConverterOptionData.lift(try rustCallWithError(FfiConverterTypeSurfaceError_lift) {
+        uniffiCallStatus in
+    uniffi_vapor_app_core_fn_method_surfacereplica_icon(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(sha256),uniffiCallStatus
+    )
+})
+}
+    
+open func post(project: String, thread: String?, title: String, body: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeSurfaceError_lift) {
+        uniffiCallStatus in
+    uniffi_vapor_app_core_fn_method_surfacereplica_post(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(project),
+        FfiConverterOptionString.lower(thread),
+        FfiConverterString.lower(title),
+        FfiConverterString.lower(body),uniffiCallStatus
+    )
+})
+}
+    
+open func status()throws  -> ReplicaStatus  {
+    return try  FfiConverterTypeReplicaStatus_lift(try rustCallWithError(FfiConverterTypeSurfaceError_lift) {
+        uniffiCallStatus in
+    uniffi_vapor_app_core_fn_method_surfacereplica_status(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func suspendAccess()throws   {try rustCallWithError(FfiConverterTypeSurfaceError_lift) {
+        uniffiCallStatus in
+    uniffi_vapor_app_core_fn_method_surfacereplica_suspend_access(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * One bounded push and pull. A returning caller can continue while the server has more pages.
+     */
+open func synchronize(endpoint: String, bearer: String)async throws  -> ReplicaSyncResult  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_vapor_app_core_fn_method_surfacereplica_synchronize(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(endpoint),FfiConverterString.lower(bearer)
+                )
+            },
+            pollFunc: ffi_vapor_app_core_rust_future_poll_rust_buffer,
+            completeFunc: ffi_vapor_app_core_rust_future_complete_rust_buffer,
+            freeFunc: ffi_vapor_app_core_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeReplicaSyncResult_lift,
+            errorHandler: FfiConverterTypeSurfaceError_lift
+        )
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSurfaceReplica: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = SurfaceReplica
+
+    public static func lift(_ handle: UInt64) throws -> SurfaceReplica {
+        return SurfaceReplica(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: SurfaceReplica) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SurfaceReplica {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: SurfaceReplica, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSurfaceReplica_lift(_ handle: UInt64) throws -> SurfaceReplica {
+    return try FfiConverterTypeSurfaceReplica.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSurfaceReplica_lower(_ value: SurfaceReplica) -> UInt64 {
+    return FfiConverterTypeSurfaceReplica.lower(value)
+}
+
+
+
+
+
+
+public protocol SurfaceSessionProtocol: AnyObject, Sendable {
+    
+    func nextMessage() async  -> String?
+    
+    func refresh()  -> UInt64
+    
+    func request(method: String, path: String, body: Data, responseLimit: UInt32) async throws  -> SurfaceHttpReply
+    
+    func requestWithOptions(method: String, path: String, body: Data, options: SurfaceRequestOptions) async throws  -> SurfaceHttpReply
+    
+    func stop() 
+    
+}
+open class SurfaceSession: SurfaceSessionProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_vapor_app_core_fn_clone_surfacesession(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_vapor_app_core_fn_free_surfacesession(handle, $0) }
+    }
+
+    
+public static func `open`(endpoint: String, relay: Bool, bearer: String?)throws  -> SurfaceSession  {
+    return try  FfiConverterTypeSurfaceSession_lift(try rustCallWithError(FfiConverterTypeSurfaceError_lift) {
+        uniffiCallStatus in
+    uniffi_vapor_app_core_fn_constructor_surfacesession_open(
+        FfiConverterString.lower(endpoint),
+        FfiConverterBool.lower(relay),
+        FfiConverterOptionString.lower(bearer),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+open func nextMessage()async  -> String?  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_vapor_app_core_fn_method_surfacesession_next_message(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_vapor_app_core_rust_future_poll_rust_buffer,
+            completeFunc: ffi_vapor_app_core_rust_future_complete_rust_buffer,
+            freeFunc: ffi_vapor_app_core_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionString.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+open func refresh() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_vapor_app_core_fn_method_surfacesession_refresh(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func request(method: String, path: String, body: Data, responseLimit: UInt32)async throws  -> SurfaceHttpReply  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_vapor_app_core_fn_method_surfacesession_request(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(method),FfiConverterString.lower(path),FfiConverterData.lower(body),FfiConverterUInt32.lower(responseLimit)
+                )
+            },
+            pollFunc: ffi_vapor_app_core_rust_future_poll_rust_buffer,
+            completeFunc: ffi_vapor_app_core_rust_future_complete_rust_buffer,
+            freeFunc: ffi_vapor_app_core_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeSurfaceHttpReply_lift,
+            errorHandler: FfiConverterTypeSurfaceError_lift
+        )
+}
+    
+open func requestWithOptions(method: String, path: String, body: Data, options: SurfaceRequestOptions)async throws  -> SurfaceHttpReply  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_vapor_app_core_fn_method_surfacesession_request_with_options(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(method),FfiConverterString.lower(path),FfiConverterData.lower(body),FfiConverterTypeSurfaceRequestOptions_lower(options)
+                )
+            },
+            pollFunc: ffi_vapor_app_core_rust_future_poll_rust_buffer,
+            completeFunc: ffi_vapor_app_core_rust_future_complete_rust_buffer,
+            freeFunc: ffi_vapor_app_core_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeSurfaceHttpReply_lift,
+            errorHandler: FfiConverterTypeSurfaceError_lift
+        )
+}
+    
+open func stop()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_vapor_app_core_fn_method_surfacesession_stop(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSurfaceSession: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = SurfaceSession
+
+    public static func lift(_ handle: UInt64) throws -> SurfaceSession {
+        return SurfaceSession(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: SurfaceSession) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SurfaceSession {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: SurfaceSession, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSurfaceSession_lift(_ handle: UInt64) throws -> SurfaceSession {
+    return try FfiConverterTypeSurfaceSession.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSurfaceSession_lower(_ value: SurfaceSession) -> UInt64 {
+    return FfiConverterTypeSurfaceSession.lower(value)
+}
+
+
+
+
+public struct ReplicaStatus: Equatable, Hashable {
+    public var lastSyncSecs: UInt64
+    public var pending: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(lastSyncSecs: UInt64, pending: UInt64) {
+        self.lastSyncSecs = lastSyncSecs
+        self.pending = pending
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ReplicaStatus: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReplicaStatus: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReplicaStatus {
+        return
+            try ReplicaStatus(
+                lastSyncSecs: FfiConverterUInt64.read(from: &buf), 
+                pending: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ReplicaStatus, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.lastSyncSecs, into: &buf)
+        FfiConverterUInt64.write(value.pending, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReplicaStatus_lift(_ buf: RustBuffer) throws -> ReplicaStatus {
+    return try FfiConverterTypeReplicaStatus.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeReplicaStatus_lower(_ value: ReplicaStatus) -> RustBuffer {
+    return FfiConverterTypeReplicaStatus.lower(value)
+}
+
+
+public struct ReplicaSyncResult: Equatable, Hashable {
+    public var status: UInt16
+    public var more: Bool
+    public var writeError: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(status: UInt16, more: Bool, writeError: String?) {
+        self.status = status
+        self.more = more
+        self.writeError = writeError
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ReplicaSyncResult: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReplicaSyncResult: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReplicaSyncResult {
+        return
+            try ReplicaSyncResult(
+                status: FfiConverterUInt16.read(from: &buf), 
+                more: FfiConverterBool.read(from: &buf), 
+                writeError: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ReplicaSyncResult, into buf: inout [UInt8]) {
+        FfiConverterUInt16.write(value.status, into: &buf)
+        FfiConverterBool.write(value.more, into: &buf)
+        FfiConverterOptionString.write(value.writeError, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReplicaSyncResult_lift(_ buf: RustBuffer) throws -> ReplicaSyncResult {
+    return try FfiConverterTypeReplicaSyncResult.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeReplicaSyncResult_lower(_ value: ReplicaSyncResult) -> RustBuffer {
+    return FfiConverterTypeReplicaSyncResult.lower(value)
+}
+
+
+public struct SurfaceHttpReply: Equatable, Hashable {
+    public var status: UInt16
+    public var body: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(status: UInt16, body: Data) {
+        self.status = status
+        self.body = body
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SurfaceHttpReply: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSurfaceHttpReply: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SurfaceHttpReply {
+        return
+            try SurfaceHttpReply(
+                status: FfiConverterUInt16.read(from: &buf), 
+                body: FfiConverterData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SurfaceHttpReply, into buf: inout [UInt8]) {
+        FfiConverterUInt16.write(value.status, into: &buf)
+        FfiConverterData.write(value.body, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSurfaceHttpReply_lift(_ buf: RustBuffer) throws -> SurfaceHttpReply {
+    return try FfiConverterTypeSurfaceHttpReply.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSurfaceHttpReply_lower(_ value: SurfaceHttpReply) -> RustBuffer {
+    return FfiConverterTypeSurfaceHttpReply.lower(value)
+}
+
+
+public struct SurfaceRequestOptions: Equatable, Hashable {
+    public var responseLimit: UInt32
+    public var timeoutMs: UInt32
+    public var contentType: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(responseLimit: UInt32, timeoutMs: UInt32, contentType: String?) {
+        self.responseLimit = responseLimit
+        self.timeoutMs = timeoutMs
+        self.contentType = contentType
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SurfaceRequestOptions: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSurfaceRequestOptions: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SurfaceRequestOptions {
+        return
+            try SurfaceRequestOptions(
+                responseLimit: FfiConverterUInt32.read(from: &buf), 
+                timeoutMs: FfiConverterUInt32.read(from: &buf), 
+                contentType: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SurfaceRequestOptions, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.responseLimit, into: &buf)
+        FfiConverterUInt32.write(value.timeoutMs, into: &buf)
+        FfiConverterOptionString.write(value.contentType, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSurfaceRequestOptions_lift(_ buf: RustBuffer) throws -> SurfaceRequestOptions {
+    return try FfiConverterTypeSurfaceRequestOptions.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSurfaceRequestOptions_lower(_ value: SurfaceRequestOptions) -> RustBuffer {
+    return FfiConverterTypeSurfaceRequestOptions.lower(value)
+}
+
+
 public 
 enum SurfaceError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
     
     
     case Invalid(message: String
+    )
+    case Unavailable(message: String
     )
 
     
@@ -865,6 +1608,9 @@ public struct FfiConverterTypeSurfaceError: FfiConverterRustBuffer {
         case 1: return .Invalid(
             message: try FfiConverterString.read(from: &buf)
             )
+        case 2: return .Unavailable(
+            message: try FfiConverterString.read(from: &buf)
+            )
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -879,6 +1625,11 @@ public struct FfiConverterTypeSurfaceError: FfiConverterRustBuffer {
         
         case let .Invalid(message):
             writeInt(&buf, Int32(1))
+            FfiConverterString.write(message, into: &buf)
+            
+        
+        case let .Unavailable(message):
+            writeInt(&buf, Int32(2))
             FfiConverterString.write(message, into: &buf)
             
         }
@@ -923,6 +1674,78 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         }
     }
 }
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
+    typealias SwiftType = Data?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterData.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterData.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
+private let UNIFFI_RUST_FUTURE_POLL_WAKE: Int8 = 1
+
+fileprivate let uniffiContinuationHandleMap = UniffiHandleMap<UnsafeContinuation<Int8, Never>>()
+
+fileprivate func uniffiRustCallAsync<F, T>(
+    rustFutureFunc: () -> UInt64,
+    pollFunc: (UInt64, @escaping UniffiRustFutureContinuationCallback, UInt64) -> (),
+    completeFunc: (UInt64, UnsafeMutablePointer<RustCallStatus>) -> F,
+    freeFunc: (UInt64) -> (),
+    liftFunc: (F) throws -> T,
+    errorHandler: ((RustBuffer) throws -> Swift.Error)?
+) async throws -> T {
+    // Make sure to call the ensure init function since future creation doesn't have a
+    // RustCallStatus param, so doesn't use makeRustCall()
+    uniffiEnsureVaporAppCoreInitialized()
+    let rustFuture = rustFutureFunc()
+    defer {
+        freeFunc(rustFuture)
+    }
+    var pollResult: Int8;
+    repeat {
+        pollResult = await withUnsafeContinuation {
+            pollFunc(
+                rustFuture,
+                { handle, pollResult in
+                    uniffiFutureContinuationCallback(handle: handle, pollResult: pollResult)
+                },
+                uniffiContinuationHandleMap.insert(obj: $0)
+            )
+        }
+    } while pollResult != UNIFFI_RUST_FUTURE_POLL_READY
+
+    return try liftFunc(makeRustCall(
+        { completeFunc(rustFuture, $0) },
+        errorHandler: errorHandler
+    ))
+}
+
+// Callback handlers for an async calls.  These are invoked by Rust when the future is ready.  They
+// lift the return value or error and resume the suspended function.
+fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: Int8) {
+    if let continuation = try? uniffiContinuationHandleMap.remove(handle: handle) {
+        continuation.resume(returning: pollResult)
+    } else {
+        print("uniffiFutureContinuationCallback invalid handle")
+    }
+}
 /**
  * Fold the paired host's projects using the same repository/worktree grouping as Rust clients.
  */
@@ -931,6 +1754,18 @@ public func foldProjectsJson(projectsJson: String)throws  -> String  {
         uniffiCallStatus in
     uniffi_vapor_app_core_fn_func_fold_projects_json(
         FfiConverterString.lower(projectsJson),uniffiCallStatus
+    )
+})
+}
+/**
+ * Batched project palette ranking, preserving native grapheme boundaries.
+ */
+public func projectFuzzyScoresJson(query: String, candidatesJson: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeSurfaceError_lift) {
+        uniffiCallStatus in
+    uniffi_vapor_app_core_fn_func_project_fuzzy_scores_json(
+        FfiConverterString.lower(query),
+        FfiConverterString.lower(candidatesJson),uniffiCallStatus
     )
 })
 }
@@ -946,6 +1781,34 @@ public func reducePoolEventJson(snapshotJson: String, eventJson: String, hostId:
         FfiConverterOptionString.lower(hostId),uniffiCallStatus
     )
 })
+}
+public func surfaceRequest(endpoint: String, relay: Bool, bearer: String?, method: String, path: String, body: Data, responseLimit: UInt32)async throws  -> SurfaceHttpReply  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_vapor_app_core_fn_func_surface_request(FfiConverterString.lower(endpoint),FfiConverterBool.lower(relay),FfiConverterOptionString.lower(bearer),FfiConverterString.lower(method),FfiConverterString.lower(path),FfiConverterData.lower(body),FfiConverterUInt32.lower(responseLimit)
+                )
+            },
+            pollFunc: ffi_vapor_app_core_rust_future_poll_rust_buffer,
+            completeFunc: ffi_vapor_app_core_rust_future_complete_rust_buffer,
+            freeFunc: ffi_vapor_app_core_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeSurfaceHttpReply_lift,
+            errorHandler: FfiConverterTypeSurfaceError_lift
+        )
+}
+public func surfaceRequestWithOptions(endpoint: String, relay: Bool, bearer: String?, method: String, path: String, body: Data, options: SurfaceRequestOptions)async throws  -> SurfaceHttpReply  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_vapor_app_core_fn_func_surface_request_with_options(FfiConverterString.lower(endpoint),FfiConverterBool.lower(relay),FfiConverterOptionString.lower(bearer),FfiConverterString.lower(method),FfiConverterString.lower(path),FfiConverterData.lower(body),FfiConverterTypeSurfaceRequestOptions_lower(options)
+                )
+            },
+            pollFunc: ffi_vapor_app_core_rust_future_poll_rust_buffer,
+            completeFunc: ffi_vapor_app_core_rust_future_complete_rust_buffer,
+            freeFunc: ffi_vapor_app_core_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeSurfaceHttpReply_lift,
+            errorHandler: FfiConverterTypeSurfaceError_lift
+        )
 }
 
 private enum InitializationResult {
@@ -966,7 +1829,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vapor_app_core_checksum_func_fold_projects_json() != 12058) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vapor_app_core_checksum_func_project_fuzzy_scores_json() != 8809) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vapor_app_core_checksum_func_reduce_pool_event_json() != 46584) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_func_surface_request() != 20953) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_func_surface_request_with_options() != 31529) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vapor_app_core_checksum_method_surfacecore_apply_event() != 61643) {
@@ -1005,7 +1877,55 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vapor_app_core_checksum_method_surfacecore_workspace_pages() != 50811) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vapor_app_core_checksum_method_surfacereplica_answer() != 20790) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_method_surfacereplica_facet() != 14203) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_method_surfacereplica_forum() != 45581) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_method_surfacereplica_history() != 7967) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_method_surfacereplica_icon() != 38483) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_method_surfacereplica_post() != 37111) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_method_surfacereplica_status() != 41370) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_method_surfacereplica_suspend_access() != 59861) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_method_surfacereplica_synchronize() != 32456) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_method_surfacesession_next_message() != 8707) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_method_surfacesession_refresh() != 8651) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_method_surfacesession_request() != 11368) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_method_surfacesession_request_with_options() != 23115) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_method_surfacesession_stop() != 63335) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vapor_app_core_checksum_constructor_surfacecore_open() != 22106) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_constructor_surfacereplica_open() != 19699) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vapor_app_core_checksum_constructor_surfacesession_open() != 35544) {
         return InitializationResult.apiChecksumMismatch
     }
 
