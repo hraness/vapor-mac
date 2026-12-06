@@ -92,6 +92,14 @@ xcrun simctl status_bar "$TASK_DEVICE" override --time '9:41' --batteryState cha
 xcrun simctl install "$TASK_DEVICE" "$APP_PATH"
 APP_DATA="$(xcrun simctl get_app_container "$TASK_DEVICE" "$BUNDLE_ID" data)"
 CHECKPOINT="$APP_DATA/Documents/preview-checkpoint.json"
+# Start the offline journey from a synthetic account whose initial pull already succeeded.
+# The app creates the remaining SQLite schema, writes both outbox rows and reopens the file.
+python3 - "$APP_DATA/Documents/journey-forum.sqlite" <<'PYSEED'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute('CREATE TABLE _vapor_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+    db.execute("INSERT INTO _vapor_meta VALUES ('paired_last_sync', '1765000600')")
+PYSEED
 
 for pair in \
     'onboarding:01-ios-onboarding' \
@@ -99,6 +107,8 @@ for pair in \
     'session-detail:07-ios-session-detail' \
     'voice-composer:08-ios-voice-composer' \
     'composer-keyboard:09-ios-composer-keyboard' \
+    'offline-forum-edit:10-ios-offline-forum-edit' \
+    'offline-forum-reopened:11-ios-offline-forum-reopened' \
     'pool:03-ios-selected-host-pool' \
     'subscription-expired:04-ios-subscription-recovery' \
     'auth-expired:05-ios-sign-in-recovery' \

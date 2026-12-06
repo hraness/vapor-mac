@@ -29,6 +29,16 @@ public actor PairedOfflineWorkspace {
         self.origin = origin
         self.bearer = bearer
     }
+    #if DEBUG && os(iOS)
+    /// Only the simulator journey supplies a previously confirmed, synthetic SQLite file.
+    public static func openJourneyFixture() throws -> PairedOfflineWorkspace {
+        let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+        let path = documents.appendingPathComponent("journey-forum.sqlite").path
+        guard FileManager.default.fileExists(atPath: path) else { throw CocoaError(.fileNoSuchFile) }
+        let core = try SurfaceReplica.open(deviceId: "journey-phone", path: path)
+        return PairedOfflineWorkspace(native: core, origin: URL(fileURLWithPath: "/"), bearer: "")
+    }
+    #endif
     #endif
 
     public func status() throws -> PairedWorkspaceStatus {
@@ -113,7 +123,15 @@ public actor PairedOfflineWorkspace {
         defer { running = false }
         for _ in 0..<4 {
             try Task.checkCancellation()
-            let result = try await native.synchronize(endpoint: origin.absoluteString, bearer: bearer)
+            let hadAccess = try native.status().lastSyncSecs > 0
+            let result: ReplicaSyncResult
+            do { result = try await native.synchronize(endpoint: origin.absoluteString, bearer: bearer) }
+            catch {
+                if hadAccess, (try? native.status().lastSyncSecs) == 0 {
+                    NotificationCenter.default.post(name: .vaporPairedWorkspaceSuspended, object: self)
+                }
+                throw error
+            }
             if (401...403).contains(result.status) {
                 NotificationCenter.default.post(name: .vaporPairedWorkspaceSuspended, object: self,
                     userInfo: ["status": Int(result.status)])

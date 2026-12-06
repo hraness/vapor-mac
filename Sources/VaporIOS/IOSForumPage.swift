@@ -10,6 +10,7 @@ struct IOSForumPage: View {
     @State private var filter = ""
     @State private var failure: String?
     @State private var cachedAt: Date?
+    @State private var suspended = false
     @State private var pending: UInt64 = 0
     @State private var showingNewThread = false
     @State private var title = ""
@@ -19,7 +20,7 @@ struct IOSForumPage: View {
     private func cacheName(_ host: String?) -> String { host.map { "forum:host:" + $0 } ?? "forum:all" }
     private var scope: ForumConnection { .init(mode: store.client.mode, hostId: store.state.selectedHostId) }
     private func current(_ target: ForumConnection) -> Bool {
-        !Task.isCancelled && !store.isPreview && !store.state.subscriptionRequired && target == scope
+        !Task.isCancelled && !suspended && !store.isPreview && !store.state.subscriptionRequired && target == scope
     }
 
     var body: some View {
@@ -72,7 +73,16 @@ struct IOSForumPage: View {
                 .id(scope)
         }
         .task(id: scope) {
+            suspended = false
             clear()
+            #if DEBUG
+            if store.isPreview {
+                if let scenario = IOSPreviewScenario.current, [.offlineForumEdit, .offlineForumReopened].contains(scenario) {
+                    await replayOfflineForum(scenario)
+                }
+                return
+            }
+            #endif
             let target = scope
             if let cache = store.confirmedCache, let saved = await cache.load(SavedForum.self, name: cacheName(target.hostId)), current(target) {
                 snapshot = saved.snapshot
@@ -83,18 +93,48 @@ struct IOSForumPage: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .vaporPairedWorkspaceSuspended).receive(on: RunLoop.main)) { note in
             guard fromCurrentReplica(note) else { return }
+            suspended = true
             store.confirmedCache?.clear()
             clear()
         }
         .onReceive(NotificationCenter.default.publisher(for: .vaporPairedWorkspaceChanged).receive(on: RunLoop.main)) { note in
             guard fromCurrentReplica(note) else { return }
             let target = scope
-            Task { _ = await readReplica(target) }
+            guard let sender = note.object as? PairedOfflineWorkspace else { return }
+            Task {
+                guard let status = try? await sender.status(), status.confirmedAt != nil, scope == target else { return }
+                suspended = false
+                _ = await readReplica(target)
+            }
         }
         .onChange(of: store.state.subscriptionRequired) { _, required in
             if required { clear() } else { Task { await refresh(scope) } }
         }
     }
+
+    #if DEBUG
+    private func replayOfflineForum(_ scenario: IOSPreviewScenario) async {
+        let title = "Release checklist"
+        let text = "The signed build is ready for the next device."
+        do {
+            let fixture = try PairedOfflineWorkspace.openJourneyFixture()
+            if scenario == .offlineForumEdit {
+                let initial = try await fixture.forum()
+                guard initial.posts.isEmpty else { throw VaporClientError.invalidResponse }
+                _ = try await fixture.post(project: "vapor", thread: nil, title: title, body: text)
+            }
+            let status = try await fixture.status()
+            snapshot = try await fixture.forum()
+            cachedAt = status.confirmedAt
+            pending = status.pending
+            if scenario == .offlineForumReopened { selection = snapshot.threads.first?.id }
+            let valid = snapshot.posts.count == 1 && snapshot.threads.count == 1 && pending == 2
+                && snapshot.posts.first?.bodyMd == text && snapshot.threads.first?.title == title && cachedAt != nil
+            try await Task.sleep(for: .milliseconds(200))
+            IOSPreview.writeCheckpoint(store, forumReady: valid)
+        } catch { IOSPreview.writeCheckpoint(store, forumReady: false) }
+    }
+    #endif
 
     private func fromCurrentReplica(_ notification: Notification) -> Bool {
         guard let sender = notification.object as? PairedOfflineWorkspace,

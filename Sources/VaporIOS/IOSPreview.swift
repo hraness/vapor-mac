@@ -10,6 +10,8 @@ enum IOSPreviewScenario: String, CaseIterable {
     case voiceComposer = "voice-composer"
     case composerKeyboard = "composer-keyboard"
     case pool
+    case offlineForumEdit = "offline-forum-edit"
+    case offlineForumReopened = "offline-forum-reopened"
     case subscriptionExpired = "subscription-expired"
     case authExpired = "auth-expired"
     case deviceApproval = "device-approval"
@@ -71,6 +73,9 @@ enum IOSPreview {
         switch scenario {
         case .sessionDetail:
             store.pushTaskId = "studio-review"
+        case .offlineForumEdit, .offlineForumReopened:
+            store.state.selectedHostId = nil
+            store.selectedTab = .forum
         case .pool:
             store.selectedTab = .pool
         case .subscriptionExpired:
@@ -84,10 +89,13 @@ enum IOSPreview {
         }
     }
 
-    static func writeCheckpoint(_ store: IOSPoolStore, voiceComposerReady: Bool? = nil) {
+    static func writeCheckpoint(_ store: IOSPoolStore, voiceComposerReady: Bool? = nil, forumReady: Bool? = nil) {
         guard let scenario = IOSPreviewScenario.current else { return }
         let valid: Bool
         switch scenario {
+        case .offlineForumEdit, .offlineForumReopened:
+            guard let forumReady else { return }
+            valid = forumReady && store.selectedTab == .forum && store.isSignedIn
         case .composerKeyboard:
             guard let voiceComposerReady else { return }
             valid = voiceComposerReady && keyboardVisible && store.isSignedIn

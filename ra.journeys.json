@@ -442,6 +442,16 @@
           "image": "09-ios-composer-keyboard.png"
         },
         {
+          "action": "Save a new Forum thread while the paired iPhone is offline.",
+          "expect": "The new thread is visible, and the pending change indicator says the edit was saved on this device.",
+          "image": "10-ios-offline-forum-edit.png"
+        },
+        {
+          "action": "Terminate the app, reopen it offline and open the saved thread.",
+          "expect": "The original post opens from local SQLite with both changes still queued. The network remains idle.",
+          "image": "11-ios-offline-forum-reopened.png"
+        },
+        {
           "action": "Open Pool for Mac Studio when both hosts share a profile name.",
           "expect": "Only the selected host account and its quota windows appear.",
           "image": "03-ios-selected-host-pool.png"
@@ -474,7 +484,9 @@
         "Sources/VaporIOS/IOSTasksView.swift",
         "Sources/VaporIOS/IOSPoolView.swift",
         "scripts/replay-ios.sh",
-        "Sources/VaporIOS/IOSPromptEditor.swift"
+        "Sources/VaporIOS/IOSPromptEditor.swift",
+        "Sources/VaporIOS/IOSForumPage.swift",
+        "Sources/VaporMacCore/PairedOfflineWorkspace.swift"
       ]
     }
   }
