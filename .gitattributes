@@ -1,1 +1,2 @@
 Sources/VaporCoreBindings/vapor_app_core.swift linguist-generated=true -whitespace
+Vendor/WhistleRuntime/generated/** linguist-generated=true

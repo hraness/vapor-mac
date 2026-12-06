@@ -204,29 +204,39 @@ https://huggingface.co/Cactus-Compute/whistle/tree/88cb00eeb8928ddbcd410b491584f
    See the License for the specific language governing permissions and
    limitations under the License.
 
+Cactus runtime 4.2.2. Cactus Compute. Apache License 2.0 (above).
+https://huggingface.co/Cactus-Compute/cactus/tree/d5ad8824d2f5305114f9b2eceb1e7c682b4edfc1/releases/4.2.2
 
-Swift Whistle model, vocabulary, feature extraction and search.
-https://github.com/sawfwair/mere-run/tree/b1d573b9bb3136abb0cb7600a0f97dd8fe771136
-Local adaptations use the CPU projection path and the Vapor speech interface.
+WABT wasm2c runtime. Copyright 2018 WebAssembly Community Group participants.
+Apache License 2.0 (above). Local allocation-failure paths return errors to Vapor.
+https://github.com/WebAssembly/wabt/tree/1.0.42
 
-MIT License
+SIMDe. Portable SIMD intrinsics.
+https://github.com/simd-everywhere/simde/tree/71fd833d9666141edcd1d3c109a80e228303d8d7
 
-Copyright (c) 2026 Sawfwair Inc. and mere.run contributors
+Copyright (c) 2017 Evan Nemerson <evan@nemerson.com>
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Additional SIMD header authors include Michael R. Crusoe, Yi-Yen Chung
+(copyright owned by Andes Technology), and Ju-Hung Li (copyright owned by
+NTHU pllab). See the retained copyright notices in the vendored headers.
+Hedley, Debug Trap, and Check are distributed under CC0-1.0.
+https://creativecommons.org/publicdomain/zero/1.0/

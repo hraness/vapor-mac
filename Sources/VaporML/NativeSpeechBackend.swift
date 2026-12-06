@@ -16,8 +16,12 @@ private struct WhistleBackend: TranscriberBackend {
     let modelId = "Cactus-Compute/whistle"
     let attribution: String? = "Whistle by Cactus Compute (Apache-2.0)"
 
+    func preview(samples16kHz: [Float]) async throws -> (text: String, isFinalQuality: Bool) {
+        (try await transcribe(samples16kHz: samples16kHz, isPartial: false), true)
+    }
+
     func transcribe(samples16kHz: [Float], isPartial: Bool) async throws -> String {
         guard SpeechEvidenceGuard.analyze(samples16kHz: samples16kHz).hasSpeechEvidence else { return "" }
-        return try await BundledWhistle.shared.transcribe(samples16kHz, preview: isPartial)
+        return try await BundledWhistle.shared.transcribe(samples16kHz)
     }
 }

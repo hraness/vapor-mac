@@ -45,8 +45,14 @@ targets.append(.target(name: "ClefFlash", path: "Vendor/ClefFlash", exclude: ["U
 products.append(.library(name: "VaporML", targets: ["VaporML"]))
 products.append(.library(name: "VaporUI", targets: ["VaporUI"]))
 products.append(.executable(name: "Vapor", targets: ["VaporApp"]))
-targets.append(.target(name: "WhistleEngine",
-    dependencies: [.product(name: "MLX", package: "mlx-swift"), .product(name: "MLXFast", package: "mlx-swift")],
+targets.append(.target(name: "WhistleRuntime", path: "Vendor/WhistleRuntime", cSettings: [
+    .headerSearchPath("generated"),
+    .define("WASM_RT_USE_MMAP", to: "0"),
+    .define("WASM_RT_USE_SEGUE", to: "0"),
+    .define("WASM_RT_MEMCHECK_BOUNDS_CHECK", to: "1"),
+    .define("WASM_RT_STACK_DEPTH_COUNT", to: "1"),
+]))
+targets.append(.target(name: "WhistleEngine", dependencies: ["WhistleRuntime"],
     path: "Vendor/WhistleEngine", resources: [.process("Resources")]))
 targets.append(
     .target(

@@ -15,6 +15,16 @@ whistle = root / "Vendor/WhistleEngine/Resources/whistle.cact"
 if not whistle.is_file() or hashlib.sha256(whistle.read_bytes()).hexdigest() != "b6e02f048568ac5d01a2042556c658061e699acbc0aa2a1439f52f3d461dffeb":
     errors.append("bundled Whistle does not match the pinned Cactus Compute model")
 
+# Verify the checked-in compiler output and its runtime headers on every platform.
+# Reproduce from pinned releases on Apple silicon with scripts/vendor-whistle-runtime.py --check.
+generated = root / "Vendor/WhistleRuntime/generated"
+runtime_digest = hashlib.sha256()
+for file in sorted(generated.rglob("*")):
+    if file.is_file():
+        runtime_digest.update(str(file.relative_to(generated)).encode() + b"\0" + hashlib.sha256(file.read_bytes()).digest())
+if runtime_digest.hexdigest() != "ca5d39c77ca3fcc0721c43a6c103b84c7eafdbd2f71cbc03ae6d1abaa19d2367":
+    errors.append("vendored Whistle runtime differs from its pinned generated tree")
+
 # 1. All GitHub Actions workflows must declare permissions and SHA-pin all external uses:
 for wf in sorted(root.glob(".github/workflows/*.y*ml")):
     text = wf.read_text(encoding="utf-8")
