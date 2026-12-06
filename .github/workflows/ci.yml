@@ -79,6 +79,8 @@ jobs:
             macos-26-spm-
 
       - name: Verify Rust SDK release source and notice parity
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 scripts/check-app-core-sdk.py --release
 
       - name: Build Vapor (warnings-as-errors) and run native tests

@@ -3,8 +3,10 @@
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import re
+import subprocess
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -13,6 +15,16 @@ FILES = {
     "VaporSurfaceTokens.swift": "Sources/VaporMacCore/VaporSurfaceTokens.swift",
     "VaporAppCore-NOTICES.txt": "Resources/Builtins/VaporAppCore-NOTICES.txt",
 }
+
+
+def github_metadata(endpoint):
+    # GitHub-hosted runners share an anonymous API quota. The workflow supplies
+    # its read-only token to gh for metadata; public asset downloads use no token.
+    if os.environ.get("GH_TOKEN"):
+        data = subprocess.check_output(["gh", "api", "--hostname", "github.com", endpoint])
+        return json.loads(data)
+    with urllib.request.urlopen("https://api.github.com/" + endpoint, timeout=45) as response:
+        return json.load(response)
 
 
 def main():
@@ -25,14 +37,12 @@ def main():
     if not re.fullmatch(r"[0-9a-f]{40}", pin["source_commit"]):
         raise SystemExit("Invalid Rust SDK source commit")
     if options.release:
-        api = "https://api.github.com/repos/vaportown/vapor"
-        with urllib.request.urlopen(api + "/releases/tags/" + pin["tag"], timeout=45) as response:
-            metadata = json.load(response)
+        repo = "repos/vaportown/vapor"
+        metadata = github_metadata(repo + "/releases/tags/" + pin["tag"])
         if not metadata.get("immutable") or metadata["draft"] or metadata["prerelease"]:
             raise SystemExit("Rust SDK requires an immutable stable release")
-        with urllib.request.urlopen(api + "/commits/" + pin["tag"], timeout=45) as response:
-            if json.load(response)["sha"] != pin["source_commit"]:
-                raise SystemExit("Rust SDK tag source differs from pin")
+        if github_metadata(repo + "/commits/" + pin["tag"])["sha"] != pin["source_commit"]:
+            raise SystemExit("Rust SDK tag source differs from pin")
         by_name = {asset["name"]: asset["digest"] for asset in metadata["assets"]}
         for name, digest in {"VaporAppCore.xcframework.zip": pin["archive_sha256"], **pin["sources"]}.items():
             if by_name.get(name) != "sha256:" + digest:
