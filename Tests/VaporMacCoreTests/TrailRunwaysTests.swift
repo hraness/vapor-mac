@@ -3,9 +3,9 @@ import XCTest
 @testable import VaporMacCore
 
 final class TrailRunwaysTests: XCTestCase {
-    private func account(_ id: String, profile: String = "/fixture/account", meterAt: UInt64 = 2000) -> AccountRecord {
+    private func account(_ id: String, profile: String = "/fixture/account", meterAt: UInt64 = 2000, used: UInt16 = 100, reset: UInt64 = 99_000) -> AccountRecord {
         AccountRecord(id: id, label: id, provider: .codex, configDir: profile, readiness: .ready,
-                      usage: UsageSnapshot(observedAtSecs: meterAt))
+                      usage: UsageSnapshot(observedAtSecs: meterAt, weekly: QuotaWindow(used: used, resetsAtSecs: reset, windowSecs: 604800)))
     }
 
     func testMixedFacetsPreserveAccountsAndProtectEnrollmentBoundaries() throws {
@@ -27,6 +27,14 @@ final class TrailRunwaysTests: XCTestCase {
         XCTAssertNil(runways.description(for: account("fixture-4", profile: "/fixture/other"), at: 2001))
         XCTAssertNil(runways.description(for: account("fixture-4", meterAt: 2001), at: 2001))
         XCTAssertNil(runways.description(for: account("fixture-4"), at: 3000))
+    }
+
+    func testRunwayMustAgreeWithTheVisibleMeter() {
+        let estimate = TrailRunway(bucket: .weekly, hours: [1, 2], observedAt: 1990, resetsAt: 99_000, resetFirst: false)
+        for record in [account("exhausted", used: 10_000), account("other-reset", reset: 100_000)] {
+            let runways = TrailRunways([(record, estimate)])
+            XCTAssertNil(runways.description(for: record, at: 2001))
+        }
     }
 
     func testResetFirstAndInvalidOrExpiredRanges() {

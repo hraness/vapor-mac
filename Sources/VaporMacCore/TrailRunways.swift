@@ -9,6 +9,8 @@ public struct TrailRunways: Decodable, Sendable {
         let pin: String?
         let profile: String?
         let meterAt: UInt64?
+        let primary: QuotaWindow?
+        let weekly: QuotaWindow?
 
         init(_ account: AccountRecord) {
             id = account.id
@@ -17,6 +19,8 @@ public struct TrailRunways: Decodable, Sendable {
             pin = account.pinnedHost
             profile = account.configDir
             meterAt = account.usage?.observedAtSecs
+            primary = account.usage?.fiveHour
+            weekly = account.usage?.weekly
         }
     }
 
@@ -58,13 +62,18 @@ public struct TrailRunways: Decodable, Sendable {
     }
 
     public func hasEstimate(for meter: Meter, at now: UInt64) -> Bool {
-        guard let at = meter.meterAt, at <= now, now - at <= 900 else { return false }
-        return values[meter]?.description(at: now) != nil
+        description(for: meter, at: now) != nil
     }
 
     public func description(for account: AccountRecord, at now: UInt64) -> String? {
-        guard let stamp = account.usage?.observedAtSecs, stamp <= now, now - stamp <= 900,
-              let runway = values[Meter(account)] else { return nil }
+        description(for: Meter(account), at: now)
+    }
+
+    private func description(for meter: Meter, at now: UInt64) -> String? {
+        guard let stamp = meter.meterAt, stamp <= now, now - stamp <= 900,
+              let runway = values[meter], let window = runway.bucket == .weekly ? meter.weekly : meter.primary,
+              window.resetsAtSecs == runway.resetsAt,
+              window.used < 10_000 || runway.hours == [0, 0] else { return nil }
         return runway.description(at: now)
     }
 }

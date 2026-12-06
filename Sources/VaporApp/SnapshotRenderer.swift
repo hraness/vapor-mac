@@ -659,10 +659,10 @@ enum SnapshotRenderer {
                 let s = store(mainWindowTasks(nowSecs: baseNow))
                 let accounts = s.state.accounts
                 s.trailRunways = TrailRunways([
-                    (accounts[0], TrailRunway(bucket: .weekly, hours: [2.1, 4.8], observedAt: baseNow - 15,
-                                              resetsAt: baseNow + 291_600, resetFirst: false)),
-                    (accounts[1], TrailRunway(bucket: .primary, hours: [1, 1.5], observedAt: baseNow - 42,
-                                              resetsAt: baseNow + 2_640, resetFirst: true))
+                    (accounts[0], TrailRunway(bucket: .primary, hours: [4.1, 5.8], observedAt: baseNow - 15,
+                                              resetsAt: baseNow + 9_420, resetFirst: true)),
+                    (accounts[1], TrailRunway(bucket: .weekly, hours: [2.1, 4.8], observedAt: baseNow - 42,
+                                              resetsAt: baseNow + 180_000, resetFirst: false))
                 ])
                 return makeMainWindow(store: s) { model, _ in
                     model.showSettings(.accounts)
