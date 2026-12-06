@@ -144,7 +144,7 @@ struct AddAccountView: View {
                                 .buttonStyle(VaporActionButtonStyle(variant: .inverted))
                                 .disabled(isLabelEmpty)
                             } else {
-                                let inlineCmd = "mkdir -p \(ProfileLoginPlan.shellSingleQuote(plan.profileDir)) && \(plan.envVarName)=\(ProfileLoginPlan.shellSingleQuote(plan.profileDir)) \(plan.loginCommand)"
+                                let inlineCmd = plan.terminalCommand
 
                                 HStack(spacing: 8) {
                                     Button("Open Terminal to Sign In") {
@@ -231,10 +231,8 @@ struct AddAccountView: View {
             return
         }
         let fm = FileManager.default
-        let dirExists = fm.fileExists(atPath: plan.profileDir)
-        let contents = (try? fm.contentsOfDirectory(atPath: plan.profileDir)) ?? []
-        if !dirExists || contents.isEmpty {
-            statusMessage = "Profile directory is empty. Finish signing in via Terminal first."
+        guard fm.fileExists(atPath: plan.completionMarkerPath) else {
+            statusMessage = "Finish signing in with the Terminal command, then verify the account."
             return
         }
 

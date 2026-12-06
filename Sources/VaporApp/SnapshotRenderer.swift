@@ -210,7 +210,7 @@ enum SnapshotRenderer {
                     minWidth: 132,
                     maxWidth: 170,
                     alignment: .leading,
-                    items: [ProviderKind.claude, .codex].map { provider in
+                    items: DispatchBar.providers.map { provider in
                         VaporMenuItem(
                             id: "provider.\(provider.rawValue)",
                             title: provider.displayName,
@@ -667,6 +667,26 @@ enum SnapshotRenderer {
                 return makeMainWindow(store: s) { model, _ in
                     model.showSettings(.accounts)
                 }
+            }),
+            ("51-account-discovery-and-recovery.png", size, {
+                let s = store([])
+                let agy = AccountRecord(id: "antigravity:local", label: "Antigravity (local)", provider: .antigravity,
+                    readiness: .ready, usage: UsageSnapshot(observedAtSecs: baseNow, groups: [
+                        QuotaGroup(name: "Gemini", models: [], fiveHour: nil, weekly: nil)
+                    ]))
+                let managed = AccountRecord(id: "codex:managed:" + String(repeating: "b", count: 64),
+                    label: "Workspace seat", provider: .codex, readiness: .limited(resetsAtSecs: nil, reason: "Managed profile: qualification_expired"))
+                s.daemonVersion = "0.6.5"
+                s.state.accounts = [agy, managed]
+                // Use the production direct-snapshot decoder, including a generic WS label.
+                let raw = try! JSONEncoder().encode(agy)
+                var projected = try! JSONSerialization.jsonObject(with: raw) as! [String: Any]
+                projected["facets"] = ["vapor-native-login": ["email": "fixture@example.test", "plan": "Google AI Ultra"]]
+                let snapshot = try! JSONSerialization.data(withJSONObject: ["accounts": [projected]])
+                s.trailRunways = try! JSONDecoder().decode(TrailRunways.self, from: snapshot)
+                let data = Data(#"{"imported":[],"skipped":[],"inventory":[{"provider":"antigravity","source":"local","status":"existing"},{"provider":"codex","source":"managed","status":"unavailable","reason":"qualification_expired"}]}"#.utf8)
+                s.accountInventory = try! JSONDecoder().decode(ImportAccountsResponse.self, from: data)
+                return makeMainWindow(store: s) { model, _ in model.showSettings(.accounts) }
             }),
             ("36-main-settings-extensions.png", size, {
                 let s = store(mainWindowTasks(nowSecs: baseNow))

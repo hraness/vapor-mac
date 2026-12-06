@@ -1,0 +1,89 @@
+import Foundation
+
+/// An import receipt carries source and eligibility even when a login cannot be routed.
+public struct AccountInventoryEntry: Codable, Equatable, Hashable, Sendable {
+    public let provider: ProviderKind
+    public let accountId: String?
+    public let source: String
+    public let status: String
+    public let reason: String?
+
+    enum CodingKeys: String, CodingKey {
+        case provider, source, status, reason
+        case accountId = "account_id"
+    }
+}
+
+public extension ImportAccountsResponse {
+    func replacingReceipt(for id: String, with receipt: ImportAccountsResponse) -> ImportAccountsResponse {
+        let rows = (inventory ?? []).filter { $0.accountId != id } + (receipt.inventory ?? []).filter { $0.accountId == id }
+        let added = imported.filter { $0.id != id } + receipt.imported.filter { $0.id == id }
+        return ImportAccountsResponse(imported: added, skipped: skipped, inventory: rows)
+    }
+
+    var summary: String {
+        guard let inventory, !inventory.isEmpty else {
+            if imported.isEmpty && skipped.isEmpty { return "No local logins found." }
+            return "\(imported.count) added · \(skipped.count) already known"
+        }
+        var parts: [String] = []
+        for (status, title) in [("imported", "added"), ("existing", "already synced"), ("unavailable", "unavailable"), ("alias", "duplicate")] {
+            let count = inventory.filter { $0.status == status }.count
+            if count > 0 { parts.append("\(count) \(title)") }
+        }
+        return parts.isEmpty ? "Account discovery completed." : parts.joined(separator: " · ")
+    }
+
+    var recoveryNotes: [String] {
+        let notes = (inventory ?? []).filter { $0.status == "unavailable" }.map { row in
+            "\(row.provider.displayName) · \(AccountAvailability.guidance(for: row.reason))"
+        }
+        return Array(Set(notes)).sorted()
+    }
+}
+
+public enum AccountAvailability {
+    public static func guidance(for reason: String?) -> String {
+        switch reason {
+        case "other_machine": return "Use the assigned Mac or change the assignment in the account manager."
+        case "busy": return "Wait for the active session to finish."
+        case "qualification_expired": return "Qualify this seat in the account manager, then sync accounts."
+        case "needs_reconciliation": return "Reconcile this seat in the account manager, then sync accounts."
+        case "quota_limited": return "Wait for the provider quota to reset."
+        case "authority_offline": return "Start the account manager, then sync accounts."
+        case "signed_out": return "Sign in with the provider, then sync accounts."
+        default: return "Check the login on its owning Mac, then sync accounts."
+        }
+    }
+
+    public static func ordinaryQuotaExhausted(_ account: AccountRecord, now: UInt64) -> Bool {
+        guard account.provider == .codex || account.provider == .claude,
+              let usage = account.usage, usage.observedAtSecs <= now, now - usage.observedAtSecs <= 900 else { return false }
+        return [usage.fiveHour, usage.weekly].compactMap { $0 }.contains {
+            $0.used >= 10_000 && ($0.resetsAtSecs ?? 0) > now
+        }
+    }
+
+    public static func managedReason(for account: AccountRecord) -> String? {
+        let prefix = "Managed profile: "
+        guard account.id.hasPrefix("codex:managed:"), account.provider == .codex,
+              case .limited(_, let reason) = account.readiness, reason.hasPrefix(prefix) else { return nil }
+        return String(reason.dropFirst(prefix.count))
+    }
+
+    public static func recovery(for account: AccountRecord, now: UInt64) -> String? {
+        if let reason = managedReason(for: account) { return guidance(for: reason) }
+        switch account.readiness {
+        case .signedOut: return guidance(for: "signed_out")
+        case .held(let reason), .limited(_, let reason):
+            if ["other_machine", "busy", "qualification_expired", "needs_reconciliation", "quota_limited", "authority_offline", "unavailable"].contains(reason) {
+                return guidance(for: reason)
+            }
+            if account.readiness.isHeld { return "Resume routing in the account menu when this login can take work." }
+            return "Wait for the provider quota to reset or choose another provider."
+        case .unknown: return "Sync accounts to check whether this login can take work."
+        case .ready:
+            return ordinaryQuotaExhausted(account, now: now) ? guidance(for: "quota_limited") : nil
+        }
+    }
+}

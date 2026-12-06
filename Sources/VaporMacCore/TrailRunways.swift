@@ -1,6 +1,6 @@
 import Foundation
 
-/// Decodes only the local presentation facet. Account mutations and relay events use AccountRecord unchanged.
+/// Presentation data from a direct daemon snapshot. Mutations and relay events use AccountRecord.
 public struct TrailRunways: Decodable, Sendable {
     public struct Meter: Hashable, Sendable {
         let id: String
@@ -27,18 +27,32 @@ public struct TrailRunways: Decodable, Sendable {
     private struct Row: Decodable {
         let account: AccountRecord
         let runway: TrailRunway?
+        let login: NativeLogin?
 
         enum Keys: String, CodingKey { case facets }
-        enum Facet: String, CodingKey { case runway = "vapor-trail-runway" }
+        enum Facet: String, CodingKey {
+            case runway = "vapor-trail-runway", login = "vapor-native-login"
+        }
 
         init(from decoder: Decoder) throws {
             account = try AccountRecord(from: decoder)
             let container = try decoder.container(keyedBy: Keys.self)
             let facets = try? container.nestedContainer(keyedBy: Facet.self, forKey: .facets)
             runway = try? facets?.decode(TrailRunway.self, forKey: .runway)
+            login = try? facets?.decode(NativeLogin.self, forKey: .login)
         }
     }
 
+    public struct NativeLogin: Decodable, Sendable {
+        public let email: String
+        public let plan: String?
+        let observedAt: UInt64?
+        enum CodingKeys: String, CodingKey {
+            case email, plan
+            case observedAt = "observed_at_secs"
+        }
+    }
+    private var logins: [Meter: NativeLogin] = [:]
     private var values: [Meter: TrailRunway] = [:]
 
     public init(_ entries: [(AccountRecord, TrailRunway)] = []) {
@@ -53,12 +67,24 @@ public struct TrailRunways: Decodable, Sendable {
         var seen = Set<Meter>()
         for row in rows {
             let scope = Meter(row.account)
-            values[scope] = seen.insert(scope).inserted ? row.runway : nil
+            let unique = seen.insert(scope).inserted
+            values[scope] = unique ? row.runway : nil
+            if (row.account.id == "antigravity:local" && row.account.provider == .antigravity)
+                || (row.account.provider == .codex && !row.account.id.hasPrefix("codex:managed:")) {
+                logins[scope] = unique ? row.login : nil
+            }
         }
     }
 
     public static func meters(in accounts: [AccountRecord]) -> Set<Meter> {
-        Set(accounts.filter { $0.usage?.fiveHour != nil || $0.usage?.weekly != nil }.map(Meter.init))
+        Set(accounts.filter { $0.usage?.fiveHour != nil || $0.usage?.weekly != nil || ($0.provider == .antigravity && $0.usage != nil) }.map(Meter.init))
+    }
+
+    public func nativeLogin(for account: AccountRecord, at now: UInt64) -> NativeLogin? {
+        let scope = Meter(account)
+        guard let stamp = scope.meterAt, stamp <= now, now - stamp <= 900,
+              let login = logins[scope], !login.email.isEmpty, login.observedAt == nil || login.observedAt == stamp else { return nil }
+        return login
     }
 
     public func hasEstimate(for meter: Meter, at now: UInt64) -> Bool {

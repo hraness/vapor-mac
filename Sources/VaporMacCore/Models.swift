@@ -2,8 +2,8 @@ import Foundation
 
 /// Build and distribution metadata for Vapor for macOS.
 public enum VaporMacVersion {
-    public static let current = "0.11.0"
-    public static let buildNumber = "27"
+    public static let current = "0.11.2"
+    public static let buildNumber = "29"
     public static let sparklePublicKey = "q3Sn8WkrC5wZWxnaTYiCt/EMw2ioJXjHJ+vm21jgf2Q="
 }
 
@@ -567,10 +567,12 @@ public struct ClaimResetResponse: Codable, Equatable, Hashable, Sendable {
 public struct ImportAccountsResponse: Codable, Equatable, Hashable, Sendable {
     public let imported: [AccountRecord]
     public let skipped: [String]
+    public let inventory: [AccountInventoryEntry]?
 
-    public init(imported: [AccountRecord], skipped: [String]) {
+    public init(imported: [AccountRecord], skipped: [String], inventory: [AccountInventoryEntry]? = nil) {
         self.imported = imported
         self.skipped = skipped
+        self.inventory = inventory
     }
 }
 

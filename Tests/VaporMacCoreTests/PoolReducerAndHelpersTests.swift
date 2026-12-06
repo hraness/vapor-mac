@@ -265,7 +265,7 @@ final class PoolReducerAndHelpersTests: XCTestCase {
         XCTAssertTrue(claudePlan.scriptContents.hasPrefix("#!/bin/zsh -l\n"))
         XCTAssertTrue(claudePlan.scriptContents.contains("trap 'rm -f \"$0\"' EXIT"))
         XCTAssertTrue(claudePlan.scriptContents.contains("export CLAUDE_CONFIG_DIR='/Users/dev/.config/vapor/profiles/claude/work-example-com-2'"))
-        XCTAssertTrue(claudePlan.scriptContents.contains("claude login"))
+        XCTAssertTrue(claudePlan.scriptContents.contains("claude auth login"))
 
         let codexPlan = try ProfileLoginPlan.build(
             provider: .codex,

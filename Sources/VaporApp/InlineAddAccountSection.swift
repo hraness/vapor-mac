@@ -3,9 +3,7 @@ import SwiftUI
 import VaporMacCore
 import VaporUI
 
-/// Delightfully simple inline account onboarding right at the bottom of the Accounts list.
-/// Step 1: Pick Claude or Codex (+ optional nickname) and click Sign In.
-/// Step 2: Watches the isolated profile and automatically adds + probes the account the moment Terminal sign-in finishes.
+/// Guided provider sign-in and discovery on the connected Mac.
 struct InlineAddAccountSection: View {
     let store: PoolStore
     @Binding var isExpanded: Bool
@@ -14,6 +12,7 @@ struct InlineAddAccountSection: View {
     @State private var labelDraft = ""
     @State private var activePlan: ProfileLoginPlan?
     @State private var localError: String?
+    @State private var finalizing = false
     @State private var copiedRemoteCmd = false
     @State private var isRowHovered = false
     @State private var isSyncHovered = false
@@ -65,7 +64,7 @@ struct InlineAddAccountSection: View {
                 Button {
                     Task { await store.importLocalAccounts() }
                 } label: {
-                    Text("Sync local")
+                    Text(store.accountSyncOperation == nil ? "Sync accounts" : "Syncing…")
                         .font(VaporFont.regular(11))
                         .foregroundStyle(isSyncHovered ? VaporTheme.ink : VaporTheme.inkSubtle)
                         .padding(.horizontal, 7)
@@ -77,7 +76,7 @@ struct InlineAddAccountSection: View {
                         .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .disabled(store.isBusy)
+                .disabled(store.accountSyncOperation != nil || store.verifyingAccount != nil)
                 .onHover { isSyncHovered = $0 }
                 .help("Import existing Claude, Codex, or Antigravity logins from this Mac")
                 .accessibilityIdentifier("vapor.accounts.syncLocal")
@@ -118,7 +117,7 @@ struct InlineAddAccountSection: View {
     private var configureStepView: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
-                Text("New isolated account")
+                Text("Add account")
                     .font(VaporFont.regular(12))
                     .foregroundStyle(VaporTheme.ink)
 
@@ -129,6 +128,7 @@ struct InlineAddAccountSection: View {
                     options: [
                         VaporMiniSegmentedOption(id: .claude, label: "Claude", provider: .claude),
                         VaporMiniSegmentedOption(id: .codex, label: "Codex", provider: .codex),
+                        VaporMiniSegmentedOption(id: .antigravity, label: "AGY", provider: .antigravity),
                     ]
                 )
 
@@ -141,7 +141,29 @@ struct InlineAddAccountSection: View {
                 .help("Cancel")
             }
 
-            if store.connectionMode.isLocalLoopback {
+            if provider == .antigravity {
+                Text(store.connectionMode.isLocalLoopback
+                     ? "Antigravity uses this Mac’s active login. Sign in with agy, then sync accounts."
+                     : "Sign in with agy on the Mac that runs your sessions, then sync accounts there.")
+                    .font(VaporFont.regular(11))
+                    .foregroundStyle(VaporTheme.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                if store.connectionMode.isLocalLoopback {
+                    HStack(spacing: 8) {
+                        Button("Sync accounts") {
+                            Task { await store.importLocalAccounts(); closeInlineCard() }
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
+                        .disabled(store.accountSyncOperation != nil || store.verifyingAccount != nil)
+                        Button("Open agy") {
+                            do {
+                                try TerminalLauncher.launchScript("#!/bin/zsh -l\ntrap 'rm -f \"$0\"' EXIT\nagy\n", prefix: "vapor-agy-login")
+                            } catch { localError = error.localizedDescription }
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                    }
+                }
+            } else if store.connectionMode.isLocalLoopback {
                 HStack(spacing: 7) {
                     TextField("Nickname (optional, e.g. work)", text: $labelDraft)
                         .textFieldStyle(.plain)
@@ -227,7 +249,7 @@ struct InlineAddAccountSection: View {
 
             HStack(spacing: 7) {
                 Button("Complete Setup") {
-                    Task { await finalizePlan(plan, requireMarker: false) }
+                    Task { await finalizePlan(plan) }
                 }
                 .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
                 .disabled(store.isBusy)
@@ -303,28 +325,25 @@ struct InlineAddAccountSection: View {
             try? await Task.sleep(for: .milliseconds(800))
             if Task.isCancelled || !store.connectionMode.isLocalLoopback { return }
             if fm.fileExists(atPath: plan.completionMarkerPath) {
-                try? fm.removeItem(atPath: plan.completionMarkerPath)
-                await finalizePlan(plan, requireMarker: true)
+                await finalizePlan(plan)
                 return
             }
         }
     }
 
-    private func finalizePlan(_ plan: ProfileLoginPlan, requireMarker: Bool) async {
+    private func finalizePlan(_ plan: ProfileLoginPlan) async {
         guard store.connectionMode.isLocalLoopback else {
             localError = "Complete account setup on the Mac that owns it."
             return
         }
         let fm = FileManager.default
-        if !requireMarker {
-            var isDir: ObjCBool = false
-            let exists = fm.fileExists(atPath: plan.profileDir, isDirectory: &isDir)
-            let items = (try? fm.contentsOfDirectory(atPath: plan.profileDir))?.filter { !$0.hasPrefix(".vapor-") } ?? []
-            if !exists || !isDir.boolValue || items.isEmpty {
-                localError = "No credentials found yet — finish signing in inside Terminal first."
-                return
-            }
+        guard fm.fileExists(atPath: plan.completionMarkerPath) else {
+            localError = "Finish signing in with the provider in Terminal, then complete setup."
+            return
         }
+        guard !finalizing else { return }
+        finalizing = true
+        defer { finalizing = false }
 
         let typed = labelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let discovered = ProfileLoginPlan.extractDiscoveredIdentity(
@@ -349,7 +368,7 @@ struct InlineAddAccountSection: View {
                     message: "Added \(finalLabel) to your pool."
                 )
             )
-            await store.probeNow()
+            try? fm.removeItem(atPath: plan.completionMarkerPath)
         } else {
             localError = store.errorMessage ?? "Could not register account with vapord."
         }

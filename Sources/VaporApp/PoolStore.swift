@@ -91,7 +91,13 @@ final class PoolStore {
         }
     }
     var notice: VaporNotice?
-    var lastImportedCount: Int?
+    var accountInventory: ImportAccountsResponse?
+    var accountSyncOperation: UUID?
+    var verifyingAccount: String?
+    private var verificationOperation: UUID?
+    private var autoDiscoveryAttempted = false
+    private let discoveryDefaultsKey = "vapor.localAccountDiscovery.v1"
+    private var previousPoolMode: RelayConnectionMode?
     var localDaemonPath: String?
     var localBrowserPath: String?
     var localClaudeResetPath: String?
@@ -462,6 +468,7 @@ final class PoolStore {
     func start() {
         guard allowConnections else { return }
         guard wsLoopTask == nil else { return }
+        previousPoolMode = connectionMode
         if connectionMode.isLocalLoopback {
             ensureBuiltInPluginsConfigured(restartDaemonIfInstalled: true)
         }
@@ -524,6 +531,15 @@ final class PoolStore {
         usageSyncOperation = nil
         trailRead = nil
         trailRunways = TrailRunways()
+        accountInventory = nil
+        accountSyncOperation = nil
+        verifyingAccount = nil
+        verificationOperation = nil
+        if let previousPoolMode, previousPoolMode != connectionMode {
+            state.accounts = []
+            state.leases = []
+            daemonVersion = nil
+        }
         isSyncingUsage = false
         taskMutationGeneration &+= 1
         state.tasks = []
@@ -904,6 +920,19 @@ final class PoolStore {
             }
         }
         if let version = result.daemonVersion { daemonVersion = version }
+        if case .connected(hasInitialSnapshot: true) = state.connection, connectionMode.isLocalLoopback,
+           !autoDiscoveryAttempted, !hasDaemonURLEnvOverride, !UserDefaults.standard.bool(forKey: discoveryDefaultsKey) {
+            autoDiscoveryAttempted = true
+            if state.accounts.isEmpty {
+                let mode = connectionMode
+                Task { [weak self] in
+                    guard let self, self.connectionMode == mode else { return }
+                    await self.importLocalAccounts()
+                }
+            } else {
+                UserDefaults.standard.set(true, forKey: discoveryDefaultsKey)
+            }
+        }
         if notificationsEnabled { for intent in result.intents { NotificationManager.shared.post(intent) } }
         notifyBadgeIfNeeded()
     }
@@ -1572,19 +1601,76 @@ final class PoolStore {
             errorMessage = "Sync accounts on the Mac that owns them."
             return
         }
+        guard accountSyncOperation == nil, verificationOperation == nil else { return }
         let targetClient = client
+        let operation = UUID()
+        accountSyncOperation = operation
         let start = Date()
-        await performBusyAction(eventName: "import_local_accounts") {
-            let resp = try await targetClient.importLocalAccounts()
-            guard self.connectionMode == targetClient.mode else { return }
-            self.lastImportedCount = resp.imported.count
-            let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
-            self.recorder.record(
-                level: .info,
-                event: "import_local_accounts",
-                detail: "imported=\(resp.imported.count) skipped=\(resp.skipped.count)",
-                ms: elapsedMs
-            )
+        defer { if accountSyncOperation == operation { accountSyncOperation = nil } }
+        do {
+            let response = try await targetClient.importLocalAccounts()
+            guard accountSyncOperation == operation, connectionMode == targetClient.mode else { return }
+            accountInventory = response
+            if !hasDaemonURLEnvOverride { UserDefaults.standard.set(true, forKey: discoveryDefaultsKey) }
+            activeConnection?.refresh()
+            recorder.record(level: .info, event: "import_local_accounts",
+                            detail: "imported=\(response.imported.count) skipped=\(response.skipped.count)",
+                            ms: Int(Date().timeIntervalSince(start) * 1000))
+            await syncUsage()
+        } catch {
+            guard accountSyncOperation == operation, connectionMode == targetClient.mode else { return }
+            showNotice(VaporNotice(tone: .error, message: "Account discovery failed. \(error.localizedDescription)",
+                                  primaryAction: VaporNoticeAction(label: "Retry sync") { [weak self] in
+                guard let self, self.connectionMode == targetClient.mode else { return }
+                Task { await self.importLocalAccounts() }
+            }))
+        }
+    }
+
+    func canQualifyAccount(_ account: AccountRecord) -> Bool {
+        guard LocalDaemonDiscovery.supportsAccountDiscovery(daemonVersion) == true,
+              canManageLocalAccount(hostId: account.hostId ?? account.pinnedHost), account.provider == .codex,
+              account.id.hasPrefix("codex:managed:") else { return false }
+        if let reason = AccountAvailability.managedReason(for: account) { return reason == "qualification_expired" }
+        guard case .limited = account.readiness else { return false }
+        return accountInventory?.inventory?.contains {
+            $0.accountId == account.id && $0.status == "unavailable" && $0.reason == "qualification_expired"
+        } == true
+    }
+
+    func qualifyAccount(_ account: AccountRecord) async {
+        guard canQualifyAccount(account), verificationOperation == nil, accountSyncOperation == nil else { return }
+        let targetClient = client
+        let operation = UUID()
+        verificationOperation = operation
+        verifyingAccount = account.id
+        defer {
+            if verificationOperation == operation {
+                verifyingAccount = nil
+                verificationOperation = nil
+            }
+        }
+        do {
+            let receipt = try await targetClient.qualifyLocalAccount(id: account.id)
+            guard verificationOperation == operation, connectionMode == targetClient.mode else { return }
+            accountInventory = accountInventory?.replacingReceipt(for: account.id, with: receipt) ?? receipt
+            activeConnection?.refresh()
+            await syncUsage()
+        } catch {
+            guard verificationOperation == operation, connectionMode == targetClient.mode else { return }
+            let message: String
+            switch error {
+            case is CancellationError, is URLError:
+                message = "Verification status is unknown. Sync accounts to read the latest result."
+            case VaporClientError.conflict, VaporClientError.httpError(statusCode: 409, message: _):
+                message = "The account manager blocked verification. Check its assignment and active sessions, then sync accounts."
+            default:
+                message = "Account verification failed. Check the account manager, then sync accounts."
+            }
+            showNotice(VaporNotice(tone: .warning, message: message, primaryAction: VaporNoticeAction(label: "Sync accounts") { [weak self] in
+                guard let self, self.connectionMode == targetClient.mode else { return }
+                Task { await self.importLocalAccounts() }
+            }))
         }
     }
 

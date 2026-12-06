@@ -542,21 +542,26 @@ struct NewSessionView: View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         return HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Add an account first")
+                Text("No accounts on this host")
                     .font(VaporFont.regular(12.5))
                     .foregroundStyle(VaporTheme.ink)
-                Text("Sessions run on your Claude or Codex logins. Vapor has none yet.")
+                Text(store.connectionMode.isLocalLoopback
+                     ? "Find your Claude Code, Codex, and Antigravity logins on this Mac."
+                     : "Sync accounts in Vapor on the Mac that runs your sessions.")
                     .font(VaporFont.regular(11.5))
                     .foregroundStyle(VaporTheme.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            Button("Add Account") {
-                store.isInlineAddExpanded = true
+            Button(store.connectionMode.isLocalLoopback ? "Sync accounts" : "View accounts") {
                 model.showSettings(.accounts)
+                if store.connectionMode.isLocalLoopback {
+                    Task { await store.importLocalAccounts() }
+                }
             }
             .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
-            .accessibilityIdentifier("vapor.main.new.addAccount")
+            .disabled(store.accountSyncOperation != nil || store.verifyingAccount != nil)
+            .accessibilityIdentifier("vapor.main.new.syncAccounts")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
