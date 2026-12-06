@@ -567,7 +567,7 @@ enum SnapshotRenderer {
 
     private typealias WindowSpec = (filename: String, size: CGSize, makeView: () -> AnyView)
 
-    private static func makeMainWindow(
+    static func makeMainWindow(
         store: PoolStore,
         configure: (MainWindowModel, VaporOverlayCoordinator) -> Void = { _, _ in }
     ) -> AnyView {
@@ -886,7 +886,7 @@ enum SnapshotRenderer {
         return store
     }
 
-    private static func makeStore(
+    static func makeStore(
         nowSecs: UInt64,
         page: PopoverPage,
         tab: MainTab,
