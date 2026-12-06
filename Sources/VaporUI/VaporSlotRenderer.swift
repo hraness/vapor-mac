@@ -33,8 +33,8 @@ private actor VaporBlobImageCache {
 
     private func replicatedIcon(_ digest: String, source: VaporBlobSource) async -> Data? {
         #if os(iOS)
-        guard let workspace = try? PairedOfflineWorkspace.open(for: source.client.mode),
-              let bytes = try? await workspace.icon(sha256: digest),
+        guard source.hostId == nil, let workspace = try? PairedOfflineWorkspace.open(for: source.client.mode),
+              let bytes = try? await workspace.icon(sha256: digest, hostId: source.hostId),
               bytes.count <= 128 * 1024, ModelArtifactStore.sha256Hex(bytes) == digest else { return nil }
         return bytes
         #else

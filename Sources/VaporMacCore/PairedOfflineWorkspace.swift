@@ -29,16 +29,21 @@ public actor PairedOfflineWorkspace {
         self.origin = origin
         self.bearer = bearer
     }
+    #endif
+
     #if DEBUG && os(iOS)
     /// Only the simulator journey supplies a previously confirmed, synthetic SQLite file.
     public static func openJourneyFixture() throws -> PairedOfflineWorkspace {
+        #if canImport(VaporCoreBindings)
         let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
         let path = documents.appendingPathComponent("journey-forum.sqlite").path
         guard FileManager.default.fileExists(atPath: path) else { throw CocoaError(.fileNoSuchFile) }
         let core = try SurfaceReplica.open(deviceId: "journey-phone", path: path)
         return PairedOfflineWorkspace(native: core, origin: URL(fileURLWithPath: "/"), bearer: "")
+        #else
+        throw DevicePluginRuntimeError.unavailable
+        #endif
     }
-    #endif
     #endif
 
     public func status() throws -> PairedWorkspaceStatus {
@@ -88,7 +93,9 @@ public actor PairedOfflineWorkspace {
         #endif
     }
 
-    public func icon(sha256: String) throws -> Data? {
+    // A digest from a selected host must be resolved by that host's authenticated route.
+    public func icon(sha256: String, hostId: String?) throws -> Data? {
+        guard hostId == nil else { return nil }
         #if canImport(VaporCoreBindings)
         return try native.icon(sha256: sha256)
         #else
@@ -118,7 +125,7 @@ public actor PairedOfflineWorkspace {
     /// Syncs a bounded batch. Unconfirmed writes survive errors and background cancellation.
     public func synchronize() async throws {
         #if canImport(VaporCoreBindings)
-        guard !running else { return }
+        guard !running else { hasMore = true; return }
         running = true
         defer { running = false }
         for _ in 0..<4 {
@@ -162,8 +169,7 @@ public actor PairedOfflineWorkspace {
             do {
                 try await synchronize()
                 retry = 2
-                let pending = try status().pending
-                interval = pending > 0 || hasMore ? 2 : 300
+                interval = hasMore ? 2 : 300
             } catch is CancellationError { return }
             catch VaporClientError.unauthorized { return }
             catch VaporClientError.subscriptionRequired { return }
