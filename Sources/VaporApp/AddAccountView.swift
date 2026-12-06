@@ -9,6 +9,7 @@ struct AddAccountView: View {
     @State private var label: String
     @State private var statusMessage: String?
     @State private var copied = false
+    @State private var loginOperation = UUID()
     @FocusState private var isLabelFocused: Bool
 
     init(store: PoolStore, initialProvider: ProviderKind = .claude, initialLabel: String = "") {
@@ -30,7 +31,7 @@ struct AddAccountView: View {
             provider: provider,
             label: label.isEmpty ? "account" : label,
             homeDirectory: NSHomeDirectory(),
-            existingIds: existingIds
+            existingIds: existingIds, operation: loginOperation
         )
     }
 
@@ -230,22 +231,15 @@ struct AddAccountView: View {
             statusMessage = "Complete account setup on the Mac that owns it."
             return
         }
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: plan.completionMarkerPath) else {
+        guard plan.hasCompletedLogin else {
             statusMessage = "Finish signing in with the Terminal command, then verify the account."
             return
         }
 
-        let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        let record = AccountRecord(
-            id: plan.accountId,
-            label: trimmedLabel.isEmpty ? plan.slug : trimmedLabel,
-            provider: plan.provider,
-            configDir: plan.profileDir,
-            readiness: .ready
-        )
-        if await store.addAccount(record: record) {
+        if await store.finishLocalSignIn(plan) != nil {
             store.page = .pool
+        } else {
+            statusMessage = store.errorMessage ?? "Check the account sync result, then retry."
         }
     }
 

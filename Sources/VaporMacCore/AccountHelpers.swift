@@ -104,7 +104,7 @@ public struct ProfileLoginPlan: Equatable, Hashable, Sendable {
         self.slug = slug
         self.accountId = accountId
         self.profileDir = profileDir
-        self.completionMarkerPath = completionMarkerPath ?? "\(profileDir)/.vapor-login-complete"
+        self.completionMarkerPath = completionMarkerPath ?? "\(profileDir)/.vapor-login-complete-\(UUID().uuidString.lowercased())"
         self.envVarName = envVarName
         self.loginCommand = loginCommand
         self.scriptContents = scriptContents
@@ -116,7 +116,8 @@ public struct ProfileLoginPlan: Equatable, Hashable, Sendable {
         provider: ProviderKind,
         label: String,
         homeDirectory: String,
-        existingIds: Set<String> = []
+        existingIds: Set<String> = [],
+        operation: UUID = UUID()
     ) throws -> ProfileLoginPlan {
         let envVarName: String
         let loginCommand: String
@@ -147,7 +148,7 @@ public struct ProfileLoginPlan: Equatable, Hashable, Sendable {
             ? String(homeDirectory.dropLast())
             : homeDirectory
         let profileDir = "\(normalizedHome)/.config/vapor/profiles/\(provider.rawValue)/\(slug)"
-        let markerPath = "\(profileDir)/.vapor-login-complete"
+        let markerPath = "\(profileDir)/.vapor-login-complete-\(operation.uuidString.lowercased())"
         let setup = verifiedLoginCommand(profileDir: profileDir, marker: markerPath, env: envVarName,
                                          login: loginCommand, provider: provider)
         let script = """
@@ -176,10 +177,61 @@ public struct ProfileLoginPlan: Equatable, Hashable, Sendable {
 
     private static func verifiedLoginCommand(profileDir: String, marker: String, env: String, login: String,
                                              provider: ProviderKind) -> String {
-        let dir = shellSingleQuote(profileDir)
-        let receipt = shellSingleQuote(marker)
+        let directory = URL(fileURLWithPath: profileDir)
+        let markerName = URL(fileURLWithPath: marker).lastPathComponent
+        let ownerName = markerName.replacingOccurrences(of: "-complete-", with: "-owner-")
+        let home = directory.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
         let status = provider == .codex ? "codex login status" : "claude auth status"
-        return "(umask 077 && mkdir -p \(dir) && rm -f \(receipt) && export \(env)=\(dir) && \(login) && \(status) >/dev/null 2>&1 && touch \(receipt))"
+        // Descend from the physical home. Relative creation stays anchored to the
+        // checked working directory even if a parent path is renamed concurrently.
+        return """
+        (
+          set -u
+          umask 077
+          cd -P \(shellSingleQuote(home.path)) || exit 1
+          descend() {
+            expected="$(pwd -P)/$1"
+            [ ! -L "$1" ] && cd -P "./$1" && [ "$(pwd -P)" = "$expected" ]
+          }
+          for part in .config vapor profiles \(shellSingleQuote(provider.rawValue)); do
+            [ ! -L "$part" ] || exit 1
+            if [ ! -d "$part" ]; then mkdir -m 700 "$part" || [ -d "$part" ] || exit 1; fi
+            descend "$part" || exit 1
+          done
+          slug=\(shellSingleQuote(directory.lastPathComponent))
+          owner=\(shellSingleQuote(ownerName))
+          receipt=\(shellSingleQuote(markerName))
+          if mkdir -m 700 "$slug" 2>/dev/null; then
+            descend "$slug" || exit 1
+            (set -C; : > "$owner") || exit 1
+          else
+            descend "$slug" && [ ! -L "$owner" ] && [ -f "$owner" ] || {
+              echo "That profile already exists. Return to Vapor and choose a new nickname." >&2
+              exit 1
+            }
+          fi
+          export \(env)="$(pwd -P)"
+          \(login) && \(status) >/dev/null 2>&1 || exit 1
+          [ ! -L "$receipt" ] && { [ -f "$receipt" ] || (set -C; : > "$receipt"); }
+        )
+        """
+    }
+
+    public var hasCompletedLogin: Bool {
+        let directory = URL(fileURLWithPath: profileDir)
+        let physicalHome = directory.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().resolvingSymlinksInPath()
+        let trusted = physicalHome.appendingPathComponent(".config/vapor/profiles")
+            .appendingPathComponent(provider.rawValue).appendingPathComponent(slug)
+        let fm = FileManager.default
+        func regular(_ name: String) -> Bool {
+            let path = trusted.appendingPathComponent(name)
+            return path.resolvingSymlinksInPath().path == path.path
+                && (try? fm.attributesOfItem(atPath: path.path)[.type] as? FileAttributeType) == .typeRegular
+        }
+        let receipt = URL(fileURLWithPath: completionMarkerPath).lastPathComponent
+        return regular(receipt) && regular(receipt.replacingOccurrences(of: "-complete-", with: "-owner-"))
     }
 
     /// Reads an optional human-friendly email or username written by `claude auth login` or `codex login`

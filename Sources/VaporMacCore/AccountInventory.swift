@@ -76,6 +76,10 @@ public enum AccountAvailability {
         switch account.readiness {
         case .signedOut: return guidance(for: "signed_out")
         case .held(let reason), .limited(_, let reason):
+            if reason == "Local login unavailable" { return guidance(for: "signed_out") }
+            if reason.localizedCaseInsensitiveContains("managed alias") || reason.localizedCaseInsensitiveContains("managed profile alias") {
+                return "Use the managed Codex seat for this login."
+            }
             if ["other_machine", "busy", "qualification_expired", "needs_reconciliation", "quota_limited", "authority_offline", "unavailable"].contains(reason) {
                 return guidance(for: reason)
             }

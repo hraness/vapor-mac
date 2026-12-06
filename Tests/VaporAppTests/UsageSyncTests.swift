@@ -181,7 +181,7 @@ final class UsageSyncTests: XCTestCase {
         await store.importLocalAccounts()
         XCTAssertEqual(UsageSyncProtocol.fixture.recorded().count, 1)
         UsageSyncProtocol.fixture.release()
-        await work.value
+        _ = await work.value
         XCTAssertEqual(UsageSyncProtocol.fixture.recorded().map { $0.url?.path }, ["/v1/accounts/import", "/v1/probe"])
         XCTAssertNotNil(store.accountInventory)
         XCTAssertNil(store.accountSyncOperation)

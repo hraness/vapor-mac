@@ -21,7 +21,7 @@ struct AccountsSection: View {
 
     var body: some View {
         let accounts = store.state.filteredAccounts
-        let read: RunwayRead? = if (detailed || accounts.contains(where: { $0.provider == .antigravity })), case .local(let endpoint) = store.connectionMode, endpoint.isLocalLoopback {
+        let read: RunwayRead? = if (detailed || accounts.contains(where: { $0.provider == .antigravity || $0.provider == .codex })), case .local(let endpoint) = store.connectionMode, endpoint.isLocalLoopback {
             RunwayRead(endpoint: endpoint, meters: TrailRunways.meters(in: accounts), refresh: refresh)
         } else { nil }
         let readyCount = accounts.filter { $0.readiness.isReady && !AccountAvailability.ordinaryQuotaExhausted($0, now: store.nowSecs) }.count

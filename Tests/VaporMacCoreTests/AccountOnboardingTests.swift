@@ -16,7 +16,7 @@ final class AccountOnboardingTests: XCTestCase {
     }
 
     func testOnlyCanonicalFreshAntigravityMeterGetsItsLocalNativeIdentity() throws {
-        let raw = #"{"accounts":[{"id":"antigravity:local","provider":"antigravity","label":"Antigravity (local)","readiness":"ready","supports_images":false,"active_sessions":0,"active_frontier_sessions":0,"usage":{"observed_at_secs":100,"groups":[],"earned_reset_available":false},"facets":{"vapor-native-login":{"email":"fixture@example.test","plan":"Google AI Ultra"}}}]}"#
+        let raw = #"{"accounts":[{"id":"antigravity:local","provider":"antigravity","label":"Antigravity (local)","readiness":"ready","supports_images":false,"active_sessions":0,"active_frontier_sessions":0,"usage":{"observed_at_secs":100,"groups":[],"earned_reset_available":false},"facets":{"vapor-native-login":{"email":"fixture@example.test","plan":"Google AI Ultra","observed_at_secs":96}}}]}"#
         let projection = try JSONDecoder().decode(TrailRunways.self, from: Data(raw.utf8))
         let meter = UsageSnapshot(observedAtSecs: 100)
         let account = AccountRecord(id: "antigravity:local", label: "Antigravity (local)", provider: .antigravity,
@@ -29,7 +29,10 @@ final class AccountOnboardingTests: XCTestCase {
         XCTAssertNil(projection.nativeLogin(for: other, at: 101))
         other = account
         other.usage = UsageSnapshot(observedAtSecs: 105)
-        XCTAssertNil(projection.nativeLogin(for: other, at: 106))
+        XCTAssertEqual(projection.nativeLogin(for: other, at: 106)?.email, "fixture@example.test")
+        other.usage = nil
+        XCTAssertEqual(projection.nativeLogin(for: other, at: 106)?.email, "fixture@example.test")
+        XCTAssertEqual(TrailRunways.meters(in: [other]).count, 1)
     }
 
     func testExhaustionUsesCurrentOrdinaryProviderMetersAndInstallerNeverRestartsActiveService() {
@@ -46,4 +49,50 @@ final class AccountOnboardingTests: XCTestCase {
         XCTAssertTrue(script.contains("launchctl print"))
         XCTAssertFalse(script.contains("daemon restart"))
     }
+    func testLoginRejectsExistingAndSymlinkedHomesAndRequiresItsOwnVerifiedReceipt() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        let bin = root.appendingPathComponent("bin")
+        let external = root.appendingPathComponent("external")
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        try fm.createDirectory(at: external, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let native = bin.appendingPathComponent("claude")
+        try Data("#!/bin/sh\n[ \"$1\" = auth ] && [ \"$2\" = login -o \"$2\" = status ] || exit 9\n[ -z \"$DENY_LOGIN\" ]\n".utf8).write(to: native)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: native.path)
+        func run(_ plan: ProfileLoginPlan, deny: Bool = false) throws -> Int32 {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", plan.terminalCommand]
+            process.environment = ["PATH": bin.path + ":/usr/bin:/bin", "DENY_LOGIN": deny ? "1" : ""]
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus
+        }
+        func plan(_ home: URL) throws -> ProfileLoginPlan {
+            try ProfileLoginPlan.build(provider: .claude, label: "work", homeDirectory: home.path)
+        }
+        let home = root.appendingPathComponent("home")
+        let parent = home.appendingPathComponent(".config/vapor/profiles/claude")
+        try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+        let first = try plan(home)
+        XCTAssertNotEqual(try run(first, deny: true), 0)
+        XCTAssertFalse(first.hasCompletedLogin)
+        XCTAssertEqual(try run(first), 0)
+        XCTAssertTrue(first.hasCompletedLogin)
+        let another = try plan(home)
+        XCTAssertFalse(another.hasCompletedLogin)
+        XCTAssertNotEqual(try run(another), 0)
+        try fm.removeItem(atPath: first.profileDir)
+        try fm.createSymbolicLink(atPath: first.profileDir, withDestinationPath: external.path)
+        XCTAssertNotEqual(try run(first), 0)
+        XCTAssertFalse(first.hasCompletedLogin)
+        let secondHome = root.appendingPathComponent("second-home")
+        try fm.createDirectory(at: secondHome, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: secondHome.appendingPathComponent(".config"), withDestinationURL: external)
+        XCTAssertNotEqual(try run(plan(secondHome)), 0)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: external.path), [])
+    }
+
 }

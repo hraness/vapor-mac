@@ -311,7 +311,6 @@ struct InlineAddAccountSection: View {
         let trimmed = labelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             let plan = try buildPlan(seedLabel: trimmed)
-            try? FileManager.default.removeItem(atPath: plan.completionMarkerPath)
             try TerminalLauncher.launch(plan: plan)
             activePlan = plan
         } catch {
@@ -320,11 +319,10 @@ struct InlineAddAccountSection: View {
     }
 
     private func watchForCompletion(plan: ProfileLoginPlan) async {
-        let fm = FileManager.default
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(800))
             if Task.isCancelled || !store.connectionMode.isLocalLoopback { return }
-            if fm.fileExists(atPath: plan.completionMarkerPath) {
+            if plan.hasCompletedLogin {
                 await finalizePlan(plan)
                 return
             }
@@ -336,8 +334,7 @@ struct InlineAddAccountSection: View {
             localError = "Complete account setup on the Mac that owns it."
             return
         }
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: plan.completionMarkerPath) else {
+        guard plan.hasCompletedLogin else {
             localError = "Finish signing in with the provider in Terminal, then complete setup."
             return
         }
@@ -345,22 +342,7 @@ struct InlineAddAccountSection: View {
         finalizing = true
         defer { finalizing = false }
 
-        let typed = labelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let discovered = ProfileLoginPlan.extractDiscoveredIdentity(
-            profileDir: plan.profileDir,
-            provider: plan.provider
-        )
-        let finalLabel = !typed.isEmpty ? typed : (discovered ?? plan.slug)
-
-        let record = AccountRecord(
-            id: plan.accountId,
-            label: finalLabel,
-            provider: plan.provider,
-            configDir: plan.profileDir,
-            readiness: .ready
-        )
-        let ok = await store.addAccount(record: record)
-        if ok {
+        if let finalLabel = await store.finishLocalSignIn(plan) {
             closeInlineCard()
             store.showNotice(
                 VaporNotice(
@@ -368,7 +350,6 @@ struct InlineAddAccountSection: View {
                     message: "Added \(finalLabel) to your pool."
                 )
             )
-            try? fm.removeItem(atPath: plan.completionMarkerPath)
         } else {
             localError = store.errorMessage ?? "Could not register account with vapord."
         }

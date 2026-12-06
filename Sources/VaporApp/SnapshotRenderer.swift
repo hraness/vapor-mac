@@ -681,7 +681,7 @@ enum SnapshotRenderer {
                 // Use the production direct-snapshot decoder, including a generic WS label.
                 let raw = try! JSONEncoder().encode(agy)
                 var projected = try! JSONSerialization.jsonObject(with: raw) as! [String: Any]
-                projected["facets"] = ["vapor-native-login": ["email": "fixture@example.test", "plan": "Google AI Ultra"]]
+                projected["facets"] = ["vapor-native-login": ["email": "fixture@example.test", "plan": "Google AI Ultra", "observed_at_secs": baseNow]]
                 let snapshot = try! JSONSerialization.data(withJSONObject: ["accounts": [projected]])
                 s.trailRunways = try! JSONDecoder().decode(TrailRunways.self, from: snapshot)
                 let data = Data(#"{"imported":[],"skipped":[],"inventory":[{"provider":"antigravity","source":"local","status":"existing"},{"provider":"codex","source":"managed","status":"unavailable","reason":"qualification_expired"}]}"#.utf8)

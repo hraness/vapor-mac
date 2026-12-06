@@ -1596,12 +1596,13 @@ final class PoolStore {
         }
     }
 
-    func importLocalAccounts() async {
+    @discardableResult
+    func importLocalAccounts() async -> ImportAccountsResponse? {
         guard connectionMode.isLocalLoopback else {
             errorMessage = "Sync accounts on the Mac that owns them."
-            return
+            return nil
         }
-        guard accountSyncOperation == nil, verificationOperation == nil else { return }
+        guard accountSyncOperation == nil, verificationOperation == nil else { return nil }
         let targetClient = client
         let operation = UUID()
         accountSyncOperation = operation
@@ -1609,22 +1610,44 @@ final class PoolStore {
         defer { if accountSyncOperation == operation { accountSyncOperation = nil } }
         do {
             let response = try await targetClient.importLocalAccounts()
-            guard accountSyncOperation == operation, connectionMode == targetClient.mode else { return }
+            guard accountSyncOperation == operation, connectionMode == targetClient.mode else { return nil }
             accountInventory = response
             if !hasDaemonURLEnvOverride { UserDefaults.standard.set(true, forKey: discoveryDefaultsKey) }
             activeConnection?.refresh()
             recorder.record(level: .info, event: "import_local_accounts",
                             detail: "imported=\(response.imported.count) skipped=\(response.skipped.count)",
                             ms: Int(Date().timeIntervalSince(start) * 1000))
-            await syncUsage()
+            if LocalDaemonDiscovery.supportsAccountDiscovery(daemonVersion) != true { await syncUsage() }
+            return response
         } catch {
-            guard accountSyncOperation == operation, connectionMode == targetClient.mode else { return }
+            guard accountSyncOperation == operation, connectionMode == targetClient.mode else { return nil }
             showNotice(VaporNotice(tone: .error, message: "Account discovery failed. \(error.localizedDescription)",
                                   primaryAction: VaporNoticeAction(label: "Retry sync") { [weak self] in
                 guard let self, self.connectionMode == targetClient.mode else { return }
                 Task { await self.importLocalAccounts() }
             }))
+            return nil
         }
+    }
+
+    func finishLocalSignIn(_ plan: ProfileLoginPlan) async -> String? {
+        guard connectionMode.isLocalLoopback, plan.hasCompletedLogin else { return nil }
+        let targetClient = client
+        guard let receipt = await importLocalAccounts(), targetClient.mode == connectionMode else { return nil }
+        func match(_ rows: [AccountRecord]) -> String? {
+            rows.first { $0.id == plan.accountId && $0.provider == plan.provider && $0.configDir == plan.profileDir }?.label
+        }
+        if let label = match(receipt.imported) { return label }
+        do {
+            let snapshot = try await targetClient.fetchSnapshot()
+            guard targetClient.mode == connectionMode, plan.hasCompletedLogin else { return nil }
+            if let label = match(snapshot.accounts) { return label }
+            errorMessage = "The signed-in profile was not enrolled. Sync accounts to check its reported status."
+        } catch {
+            guard targetClient.mode == connectionMode else { return nil }
+            errorMessage = "Could not confirm the enrolled profile. Sync accounts to check its status."
+        }
+        return nil
     }
 
     func canQualifyAccount(_ account: AccountRecord) -> Bool {
@@ -1655,7 +1678,6 @@ final class PoolStore {
             guard verificationOperation == operation, connectionMode == targetClient.mode else { return }
             accountInventory = accountInventory?.replacingReceipt(for: account.id, with: receipt) ?? receipt
             activeConnection?.refresh()
-            await syncUsage()
         } catch {
             guard verificationOperation == operation, connectionMode == targetClient.mode else { return }
             let message: String

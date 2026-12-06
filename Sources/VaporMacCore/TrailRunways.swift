@@ -24,6 +24,27 @@ public struct TrailRunways: Decodable, Sendable {
         }
     }
 
+    private struct Enrollment: Hashable {
+        let id: String
+        let provider: ProviderKind
+        let host: String?
+        let pin: String?
+        let profile: String?
+
+        init(_ account: AccountRecord) {
+            id = account.id
+            provider = account.provider
+            host = account.hostId
+            pin = account.pinnedHost
+            profile = account.configDir
+        }
+    }
+
+    private static func supportsNativeLogin(_ account: AccountRecord) -> Bool {
+        (account.provider == .antigravity && account.id == "antigravity:local")
+            || (account.provider == .codex && !account.id.hasPrefix("codex:managed:"))
+    }
+
     private struct Row: Decodable {
         let account: AccountRecord
         let runway: TrailRunway?
@@ -46,13 +67,13 @@ public struct TrailRunways: Decodable, Sendable {
     public struct NativeLogin: Decodable, Sendable {
         public let email: String
         public let plan: String?
-        let observedAt: UInt64?
+        let observedAt: UInt64
         enum CodingKeys: String, CodingKey {
             case email, plan
             case observedAt = "observed_at_secs"
         }
     }
-    private var logins: [Meter: NativeLogin] = [:]
+    private var logins: [Enrollment: NativeLogin] = [:]
     private var values: [Meter: TrailRunway] = [:]
 
     public init(_ entries: [(AccountRecord, TrailRunway)] = []) {
@@ -65,25 +86,25 @@ public struct TrailRunways: Decodable, Sendable {
         let container = try decoder.container(keyedBy: Keys.self)
         let rows = try container.decode([Row].self, forKey: .accounts)
         var seen = Set<Meter>()
+        var seenEnrollments = Set<Enrollment>()
         for row in rows {
             let scope = Meter(row.account)
             let unique = seen.insert(scope).inserted
             values[scope] = unique ? row.runway : nil
-            if (row.account.id == "antigravity:local" && row.account.provider == .antigravity)
-                || (row.account.provider == .codex && !row.account.id.hasPrefix("codex:managed:")) {
-                logins[scope] = unique ? row.login : nil
+            if Self.supportsNativeLogin(row.account) {
+                let enrollment = Enrollment(row.account)
+                logins[enrollment] = seenEnrollments.insert(enrollment).inserted ? row.login : nil
             }
         }
     }
 
     public static func meters(in accounts: [AccountRecord]) -> Set<Meter> {
-        Set(accounts.filter { $0.usage?.fiveHour != nil || $0.usage?.weekly != nil || ($0.provider == .antigravity && $0.usage != nil) }.map(Meter.init))
+        Set(accounts.filter { $0.usage?.fiveHour != nil || $0.usage?.weekly != nil || supportsNativeLogin($0) }.map(Meter.init))
     }
 
     public func nativeLogin(for account: AccountRecord, at now: UInt64) -> NativeLogin? {
-        let scope = Meter(account)
-        guard let stamp = scope.meterAt, stamp <= now, now - stamp <= 900,
-              let login = logins[scope], !login.email.isEmpty, login.observedAt == nil || login.observedAt == stamp else { return nil }
+        guard let login = logins[Enrollment(account)], !login.email.isEmpty,
+              login.observedAt <= now, now - login.observedAt <= 900 else { return nil }
         return login
     }
 
