@@ -13,7 +13,6 @@ struct InlineAddAccountSection: View {
     @State private var activePlan: ProfileLoginPlan?
     @State private var localError: String?
     @State private var finalizing = false
-    @State private var copiedRemoteCmd = false
     @State private var isRowHovered = false
     @State private var isSyncHovered = false
     @FocusState private var isNicknameFocused: Bool
@@ -123,14 +122,16 @@ struct InlineAddAccountSection: View {
 
                 Spacer(minLength: 4)
 
-                VaporMiniSegmented(
-                    selection: $provider,
-                    options: [
-                        VaporMiniSegmentedOption(id: .claude, label: "Claude", provider: .claude),
-                        VaporMiniSegmentedOption(id: .codex, label: "Codex", provider: .codex),
-                        VaporMiniSegmentedOption(id: .antigravity, label: "AGY", provider: .antigravity),
-                    ]
-                )
+                if store.connectionMode.isLocalLoopback {
+                    VaporMiniSegmented(
+                        selection: $provider,
+                        options: [
+                            VaporMiniSegmentedOption(id: .claude, label: "Claude", provider: .claude),
+                            VaporMiniSegmentedOption(id: .codex, label: "Codex", provider: .codex),
+                            VaporMiniSegmentedOption(id: .antigravity, label: "AGY", provider: .antigravity),
+                        ]
+                    )
+                }
 
                 Button {
                     closeInlineCard()
@@ -141,29 +142,27 @@ struct InlineAddAccountSection: View {
                 .help("Cancel")
             }
 
-            if provider == .antigravity {
-                Text(store.connectionMode.isLocalLoopback
-                     ? "Antigravity uses this Mac’s active login. Sign in with agy, then sync accounts."
-                     : "Sign in with agy on the Mac that runs your sessions, then sync accounts there.")
+            if !store.connectionMode.isLocalLoopback {
+                RemoteAccountImportView()
+            } else if provider == .antigravity {
+                Text("Antigravity uses this Mac’s active login. Sign in with agy, then sync accounts.")
                     .font(VaporFont.regular(11))
                     .foregroundStyle(VaporTheme.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)
-                if store.connectionMode.isLocalLoopback {
-                    HStack(spacing: 8) {
-                        Button("Sync accounts") {
-                            Task { await store.importLocalAccounts(); closeInlineCard() }
-                        }
-                        .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
-                        .disabled(store.accountSyncOperation != nil || store.verifyingAccount != nil)
-                        Button("Open agy") {
-                            do {
-                                try TerminalLauncher.launchScript("#!/bin/zsh -l\ntrap 'rm -f \"$0\"' EXIT\nagy\n", prefix: "vapor-agy-login")
-                            } catch { localError = error.localizedDescription }
-                        }
-                        .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                HStack(spacing: 8) {
+                    Button("Sync accounts") {
+                        Task { await store.importLocalAccounts(); closeInlineCard() }
                     }
+                    .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
+                    .disabled(store.accountSyncOperation != nil || store.verifyingAccount != nil)
+                    Button("Open agy") {
+                        do {
+                            try TerminalLauncher.launchScript("#!/bin/zsh -l\ntrap 'rm -f \"$0\"' EXIT\nagy\n", prefix: "vapor-agy-login")
+                        } catch { localError = error.localizedDescription }
+                    }
+                    .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
                 }
-            } else if store.connectionMode.isLocalLoopback {
+            } else {
                 HStack(spacing: 7) {
                     TextField("Nickname (optional, e.g. work)", text: $labelDraft)
                         .textFieldStyle(.plain)
@@ -198,23 +197,6 @@ struct InlineAddAccountSection: View {
                     }
                     .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
                     .accessibilityIdentifier("vapor.inlineAdd.signIn")
-                }
-            } else {
-                let fallbackSeed = labelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                if let remotePlan = try? buildPlan(seedLabel: fallbackSeed) {
-                    let cmd = "vapor pool add --provider \(remotePlan.provider.rawValue) --id \(ProfileLoginPlan.shellSingleQuote(remotePlan.accountId)) --label \(ProfileLoginPlan.shellSingleQuote(fallbackSeed.isEmpty ? remotePlan.slug : fallbackSeed))"
-                    HStack(spacing: 8) {
-                        Text("Remote daemon — add on host:")
-                            .font(VaporFont.regular(11))
-                            .foregroundStyle(VaporTheme.inkMuted)
-                        Spacer()
-                        Button(copiedRemoteCmd ? "Copied" : "Copy CLI Command") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(cmd, forType: .string)
-                            copiedRemoteCmd = true
-                        }
-                        .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
-                    }
                 }
             }
         }
@@ -275,7 +257,6 @@ struct InlineAddAccountSection: View {
     private func openInlineCard() {
         localError = nil
         activePlan = nil
-        copiedRemoteCmd = false
         isExpanded = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
             isNicknameFocused = true

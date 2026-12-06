@@ -96,7 +96,7 @@ public enum AccountAvailability {
         case .held(let reason), .limited(_, let reason):
             if reason == "Local login unavailable" { return guidance(for: "signed_out") }
             if reason == "Duplicate provider seat" || reason == "Managed profile: duplicate" {
-                return "Use the managed Codex seat for this login."
+                return guidance(for: "duplicate")
             }
             if ["other_machine", "busy", "qualification_expired", "needs_reconciliation", "quota_limited", "authority_offline", "unavailable"].contains(reason) {
                 return guidance(for: reason)
