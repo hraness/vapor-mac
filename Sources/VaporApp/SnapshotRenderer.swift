@@ -1086,8 +1086,8 @@ enum SnapshotRenderer {
             BrowserTab(
                 tabId: "tab-1",
                 profile: "work",
-                url: "https://github.com/hraness/vapor-mac/pulls",
-                title: "Pull requests · hraness/vapor-mac",
+                url: "https://github.com/vaportown/vapor-mac/pulls",
+                title: "Pull requests · vaportown/vapor-mac",
                 epoch: 4
             ),
             BrowserTab(

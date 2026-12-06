@@ -18,7 +18,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-REPOSITORY = "hraness/vapor-browser"
+REPOSITORY = "vaportown/vapor-browser"
 API = "https://api.github.com/repos/" + REPOSITORY
 MAX_ARCHIVE = 100 * 1024 * 1024
 

@@ -783,8 +783,8 @@ final class WireContractTests: XCTestCase {
             {
               "tabId": "tab-1",
               "profile": "default",
-              "url": "https://www.github.com/hraness/vapor-mac",
-              "title": "hraness/vapor-mac",
+              "url": "https://www.github.com/vaportown/vapor-mac",
+              "title": "vaportown/vapor-mac",
               "epoch": 3
             },
             {

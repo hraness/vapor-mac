@@ -12,7 +12,7 @@
 ## Releases
 
 - A release is a version bump on `main`: `Sources/VaporMacCore/Models.swift` (`appVersion`, `buildNumber`), `ios/project.yml` (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`) and a `## X.Y.Z` entry in `CHANGELOG.md`. `scripts/verify-repo.sh` fails if the iOS and Mac versions differ.
-- Push the `vX.Y.Z` tag on the merged commit. `.github/workflows/release.yml` calls the shared `hraness/.github` workflow at a pinned SHA; it signs, notarizes, publishes an immutable GitHub release and the Sparkle appcast. Bump that SHA through a reviewed PR, never back to `@main`.
+- Push the `vX.Y.Z` tag on the merged commit. `.github/workflows/release.yml` calls the shared `vaportown/.github` workflow at a pinned SHA; it signs, notarizes, publishes an immutable GitHub release and the Sparkle appcast. Bump that SHA through a reviewed PR, never back to `@main`.
 - The bundled browser comes only from `Resources/Builtins/browser-release.json`. To move it, update the pin (version, source commit, asset digest) and `LocalBrowserDiscovery.pinnedVersion` together; `scripts/stage-browser-release.py` admits the release and `scripts/verify-embedded-browser.py` checks the shipped bytes.
 - After the release run passes, install the zip to `/Applications`, relaunch, and check codesign, Gatekeeper and `vapor doctor`.
 
@@ -25,7 +25,7 @@
   ```
 - Run `ci-cost-lint` before opening a PR on public repositories:
   ```bash
-  gh api repos/hraness/.github/contents/scripts/ci-cost-lint.py --jq .content | base64 -d > "$TMPDIR/ci-cost-lint.py"
+  gh api repos/vaportown/.github/contents/scripts/ci-cost-lint.py --jq .content | base64 -d > "$TMPDIR/ci-cost-lint.py"
   uv run --offline --with pyyaml python3 "$TMPDIR/ci-cost-lint.py" . --visibility public
   ```
 
@@ -55,7 +55,7 @@ python3 scripts/scenario-server.py --self-test
 ## README and site screenshots
 
 - `docs/images/*.png` are rendered by the app's own SwiftUI views with synthetic state (`Sources/VaporApp/MarketingRenderer.swift`, `Vapor --render-marketing <dir>`). No window opens and no daemon is contacted.
-- After a change to the menu's look or layout, regenerate them with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer host-run --lane=mac-native --mode=heavy --label=vapor-mac-screens -- bash scripts/render-marketing.sh`, look at each image, and commit them with the change. vapor.town serves copies from `apps/web/public/product/app-*.webp` in hraness/vaportown; update those too.
+- After a change to the menu's look or layout, regenerate them with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer host-run --lane=mac-native --mode=heavy --label=vapor-mac-screens -- bash scripts/render-marketing.sh`, look at each image, and commit them with the change. vapor.town serves copies from `apps/web/public/product/app-*.webp` in vaportown/vaportown; update those too.
 - Keep the sample data plausible and free of real names, accounts and paths. Keep README claims to what ships: sending tasks needs Rex, Antigravity sessions do not switch at a limit, and a Claude reset needs the separate helper.
 
 ## Home View Journeys
@@ -69,19 +69,19 @@ Cloud fixtures use an injected cloud connection mode with a fixture token while 
 Start with the pinned journey map:
 
 ```bash
-bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra map
+bunx --package https://github.com/vaportown/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra map
 ```
 
 Replay the real SwiftUI Home views with synthetic state and inspect every checkpoint:
 
 ```bash
-host-run --lane=mac-ui --mode=heavy --label=vapor-home-journey --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk home-accounts-and-tasks
-host-run --lane=mac-ui --mode=heavy --label=vapor-home-recovery --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk home-daemon-recovery
-host-run --lane=mac-ui --mode=heavy --label=vapor-browser-journey --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk browser-open-and-recovery
-host-run --lane=mac-ui --mode=heavy --label=vapor-project-picker --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk project-picker
-host-run --lane=mac-ui --mode=heavy --label=vapor-needs-you --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk needs-you-badge
-host-run --lane=mac-ui --mode=heavy --label=vapor-compose --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk compose-a-prompt
-host-run --lane=mac-ui --mode=heavy --label=vapor-main-window --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk main-window-sessions
+host-run --lane=mac-ui --mode=heavy --label=vapor-home-journey --artifacts=.ra/walks -- bunx --package https://github.com/vaportown/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk home-accounts-and-tasks
+host-run --lane=mac-ui --mode=heavy --label=vapor-home-recovery --artifacts=.ra/walks -- bunx --package https://github.com/vaportown/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk home-daemon-recovery
+host-run --lane=mac-ui --mode=heavy --label=vapor-browser-journey --artifacts=.ra/walks -- bunx --package https://github.com/vaportown/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk browser-open-and-recovery
+host-run --lane=mac-ui --mode=heavy --label=vapor-project-picker --artifacts=.ra/walks -- bunx --package https://github.com/vaportown/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk project-picker
+host-run --lane=mac-ui --mode=heavy --label=vapor-needs-you --artifacts=.ra/walks -- bunx --package https://github.com/vaportown/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk needs-you-badge
+host-run --lane=mac-ui --mode=heavy --label=vapor-compose --artifacts=.ra/walks -- bunx --package https://github.com/vaportown/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk compose-a-prompt
+host-run --lane=mac-ui --mode=heavy --label=vapor-main-window --artifacts=.ra/walks -- bunx --package https://github.com/vaportown/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk main-window-sessions
 ```
 
 The `main-window-sessions` journey draws the main window (`Sources/VaporApp/MainWindow/`) at its default and minimum sizes with synthetic sessions, and once as the real `NSWindow` with its title bar. `42-main-window-chrome.txt` beside that image records the measured title bar height and which view a click in the title strip reaches: the app's controls must be `content:` and the empty strip `content:DragView`. `SessionBrowserTests` (filter, selection, facts) and `MainWindowKeysTests` (which key means what, and when a text field keeps it) run on Linux. To open the window in the scenario harness, launch with `VAPOR_MAC_MAIN_WINDOW=1`.
@@ -103,7 +103,7 @@ The browser journey uses the real Home view with synthetic existing tabs, an emp
 Replay the real companion screens with Debug-only synthetic state through the required UI lane:
 
 ```bash
-host-run --lane=mac-ui --mode=heavy --label=vapor-ios-journey --artifacts=.ra/walks -- bunx --package https://github.com/hraness/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk ios-cloud-state-recovery
+host-run --lane=mac-ui --mode=heavy --label=vapor-ios-journey --artifacts=.ra/walks -- bunx --package https://github.com/vaportown/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk ios-cloud-state-recovery
 ```
 
 The dedicated runner needs Xcode, XcodeGen and an available iOS simulator runtime. The script creates a fresh owned simulator, verifies app-exported projection assertions before each screenshot, then terminates the app and shuts down/deletes only that simulator. It fails outside a `mac-ui` lease. Preview initialization skips Keychain and lifecycle networking, blocks accidental HTTP, disables interaction and never requests APNs permissions. The checkpoints cover onboarding, selected-host tasks/quotas and subscription/login recovery; they are layout/state evidence, not a real auth interaction or live APNs qualification. Inspect every PNG and `runner.json` cleanup evidence. Never add `--local` to bypass placement.

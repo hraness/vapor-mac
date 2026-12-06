@@ -1,5 +1,5 @@
 {
-  "description": "Code-enforced test-time and reducer hot-path latency budgets for hraness/vapor-mac.",
+  "description": "Code-enforced test-time and reducer hot-path latency budgets for vaportown/vapor-mac.",
   "ratchetHeadroomRatio": 0.2,
   "budgets": {
     "core_test_ms": {

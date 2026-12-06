@@ -37,14 +37,14 @@ Free, signed, notarized, and it updates itself. Apple silicon, macOS 14 or later
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/hraness/vapor-mac/main/scripts/install.sh | sh -s -- --with-vapor
+curl -fsSL https://raw.githubusercontent.com/vaportown/vapor-mac/main/scripts/install.sh | sh -s -- --with-vapor
 ```
 
-That installs `Vapor.app` and the [`vapor`](https://github.com/hraness/vapor) command with its local service. Leave off `-s -- --with-vapor` to install only the app. You can also take the `.dmg` or `.zip` from [Releases](https://github.com/hraness/vapor-mac/releases/latest) and drag `Vapor.app` into Applications.
+That installs `Vapor.app` and the [`vapor`](https://github.com/vaportown/vapor) command with its local service. Leave off `-s -- --with-vapor` to install only the app. You can also take the `.dmg` or `.zip` from [Releases](https://github.com/vaportown/vapor-mac/releases/latest) and drag `Vapor.app` into Applications.
 
 Then open Vapor. The first time, the menu says the local service is offline: press **Start Daemon** (it then starts at login). Choose **Sync Local Logins**, and press `⌘⇧V` from anywhere.
 
-[Vapor Browser](https://github.com/hraness/vapor-browser) comes inside the app; the globe button at the foot of the menu and of the window (`⌘⇧B`) starts it. The [Claude reset helper](https://github.com/hraness/vapor-plugin-claude-reset) is a separate, optional install.
+[Vapor Browser](https://github.com/vaportown/vapor-browser) comes inside the app; the globe button at the foot of the menu and of the window (`⌘⇧B`) starts it. The [Claude reset helper](https://github.com/vaportown/vapor-plugin-claude-reset) is a separate, optional install.
 
 ## What the menu does
 
@@ -67,7 +67,7 @@ Then open Vapor. The first time, the menu says the local service is offline: pre
   <tr>
     <td><strong>Add an account.</strong> <em>Sync local</em> finds the accounts you are signed in to. <em>Add account</em> makes a separate sign-in for a second or third Claude or Codex subscription and opens the vendor's own sign-in. Credentials stay where the vendor's CLI keeps them.</td>
     <td><strong>Claim a reset, pause an account.</strong> When a Codex account has a reset banked, or a Claude account looks eligible for one, its row shows <em>Claim Reset</em>. Codex resets are also claimed on their own at a limit. <em>Pause Routing</em> keeps new work off an account.</td>
-    <td><strong>Keep an eye on the browser.</strong> If <a href="https://github.com/hraness/vapor-browser">Vapor Browser</a> is running, the menu lists the tabs your agents have open and lets you close them. The globe button (<code>⌘⇧B</code>) starts it and brings its window forward.</td>
+    <td><strong>Keep an eye on the browser.</strong> If <a href="https://github.com/vaportown/vapor-browser">Vapor Browser</a> is running, the menu lists the tabs your agents have open and lets you close them. The globe button (<code>⌘⇧B</code>) starts it and brings its window forward.</td>
   </tr>
 </table>
 
@@ -98,10 +98,10 @@ Also in the menu:
 | --- | --- |
 | **An Apple silicon Mac, macOS 14 or later** | The app is dark; there is no light theme yet. |
 | **Claude Code, Codex or Antigravity** | At least one, signed in the way you already use it. |
-| **[`vapor`](https://github.com/hraness/vapor)** | The local service the menu talks to. The install command above includes it. |
+| **[`vapor`](https://github.com/vaportown/vapor)** | The local service the menu talks to. The install command above includes it. |
 | **[Rex](https://www.superlogical.com/rex), to send tasks** | Rex is a terminal that other programs can drive, so the menu can open a pane for each task. Without Rex the menu still shows your accounts, usage and activity, and `vapor claude` works in any terminal. |
 
-Claiming a Claude reset from the menu also needs the small [Claude reset helper](https://github.com/hraness/vapor-plugin-claude-reset). Codex resets need nothing extra.
+Claiming a Claude reset from the menu also needs the small [Claude reset helper](https://github.com/vaportown/vapor-plugin-claude-reset). Codex resets need nothing extra.
 
 ## What happens at a limit
 
@@ -142,9 +142,9 @@ bash scripts/render-marketing.sh     # regenerate docs/images from the app's own
 ## The rest of Vapor
 
 - **[vapor.town](https://vapor.town)**: what Vapor is, with docs
-- **[vapor](https://github.com/hraness/vapor)**: the CLI and local service; `vapor claude` works in any terminal, without this app
-- **[vapor-browser](https://github.com/hraness/vapor-browser)**: a browser your agents share, kept apart from your own
-- **[vapor-plugin-claude-reset](https://github.com/hraness/vapor-plugin-claude-reset)**: claims Claude's free resets
+- **[vapor](https://github.com/vaportown/vapor)**: the CLI and local service; `vapor claude` works in any terminal, without this app
+- **[vapor-browser](https://github.com/vaportown/vapor-browser)**: a browser your agents share, kept apart from your own
+- **[vapor-plugin-claude-reset](https://github.com/vaportown/vapor-plugin-claude-reset)**: claims Claude's free resets
 
 ## License
 

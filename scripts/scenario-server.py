@@ -242,8 +242,8 @@ class ScenarioState:
             {
                 "tabId": "tab-1",
                 "profile": "default",
-                "url": "https://github.com/hraness/vapor-mac",
-                "title": "hraness/vapor-mac",
+                "url": "https://github.com/vaportown/vapor-mac",
+                "title": "vaportown/vapor-mac",
                 "epoch": 2,
             },
             {

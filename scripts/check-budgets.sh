@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Code-enforced test-time and reducer hot-path budget gate for hraness/vapor-mac.
+# Code-enforced test-time and reducer hot-path budget gate for vaportown/vapor-mac.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
