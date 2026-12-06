@@ -2,6 +2,10 @@
 
 All notable changes to Vapor for macOS will be documented in this file.
 
+## 0.10.1
+
+- **Bundle Vapor Browser `v0.4.4`** — Replaces `v0.4.3` with the hardened `v0.4.4` browser helper (admitted by source commit, SHA-256, Developer ID signature and notarization). Web pages can no longer send a tab to `file:` or `data:` URLs, minimized and handoff windows are protected from idle/memory cleanup, ⌘Q hides browser windows instead of stopping the daemon, failed `open` calls close their tab instead of leaving a blank entry, screenshots are written only on the client side, and the embedded copy keeps Sparkle disabled so the parent app's code signature stays intact. Run `vapor-browser service install` once (or log out and back in) if an older daemon is still running.
+
 ## 0.10.0
 
 - **A main window.** Vapor is now also an app with a window: every session down the left in Needs you, Working, Ready and Recent order, and the selected one on the right with its request, its whole prompt, where it runs and one button into its pane in Rex. Open it with **Open Vapor** in the panel footer, Command-O in the panel, an Option-click on the menu bar icon, or by opening Vapor again from Finder, Spotlight or the Dock. While the window is open Vapor has a Dock icon and a menu bar; close it and Vapor is a menu bar app again.

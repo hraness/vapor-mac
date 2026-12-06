@@ -20,8 +20,10 @@ for wf in sorted(root.glob(".github/workflows/*.y*ml")):
         m = re.match(r"^\s*-?\s*uses:\s*([^\s#]+)", line)
         if m:
             ref = m.group(1)
-            if ref.startswith("./") or ref.startswith("vaportown/.github/"):
+            if ref.startswith("./"):
                 continue
+            if ref.startswith("hraness/"):
+                errors.append(f"{wf}:{idx}: action `{ref}` uses pre-transfer `hraness/` owner; use `vaportown/`")
             if not re.search(r"@[0-9a-f]{40}$", ref):
                 errors.append(f"{wf}:{idx}: action `{ref}` is not pinned to a 40-char commit SHA")
 

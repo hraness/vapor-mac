@@ -183,7 +183,7 @@ enum MarketingRenderer {
         )
         let tabs = browserTabs ?? Array(Self.browserTabs().prefix(1))
         store.browserStatus = .running(
-            version: "0.4.3",
+            version: "0.4.4",
             tabs: tabs,
             profiles: [
                 BrowserProfileSummary(profile: "work", storeId: "store-1", openTabs: 2, persisted: true),
