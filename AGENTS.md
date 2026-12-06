@@ -112,6 +112,8 @@ host-run --lane=mac-ui --mode=heavy --label=vapor-ios-journey --artifacts=.ra/wa
 
 The dedicated runner needs Xcode, XcodeGen and an available iOS simulator runtime. The script creates a fresh owned simulator, verifies app-exported projection assertions before each screenshot, then terminates the app and shuts down/deletes only that simulator. It fails outside a `mac-ui` lease. Preview initialization skips Keychain and lifecycle networking, blocks accidental HTTP, disables interaction and never requests APNs permissions. The checkpoints cover onboarding, selected-host tasks, compact session detail, quotas and subscription/login recovery; they are layout/state evidence, not a real auth interaction or live APNs qualification. Inspect every PNG and `runner.json` cleanup evidence. Never add `--local` to bypass placement.
 
+The offline Forum checkpoints use a fixture SQLite database in the fresh simulator. The real application queues a post, terminates, then reopens the thread with its original body and both pending operations.
+
 The New Task checkpoints open the real composer on a clean simulator, check that dictation is ready with the microphone idle, then focus the UIKit editor and verify the visible keyboard strip. The empty prompt cannot dispatch.
 
 
