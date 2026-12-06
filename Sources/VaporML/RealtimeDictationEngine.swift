@@ -228,6 +228,11 @@ public final class RealtimeDictationEngine {
 
     public var onTranscriptUpdate: (@MainActor (_ committed: String, _ preview: String) -> Void)?
 
+    public var onFinalizationProgress: (@MainActor (_ processedFrames: Int, _ totalFrames: Int) -> Void)?
+    private var processedFrames = 0
+    private var interrupted = false
+    public var framesAwaitingRecognition: Int { max(0, totalIngestedSamples - processedFrames) }
+
     private let backend: any TranscriberBackend
     private let recoveryDirectoryURL: URL
     private var uncommittedSamples: [Float] = []
@@ -307,6 +312,8 @@ public final class RealtimeDictationEngine {
         uncommittedSamples.removeAll(keepingCapacity: true)
         lastPreviewElapsedMs = 0
         totalIngestedSamples = 0
+        processedFrames = 0
+        interrupted = false
         try openRecoveryFile()
         isRecording = true
     }
@@ -369,11 +376,17 @@ public final class RealtimeDictationEngine {
         finalTask = Task {
             defer { queuedSegments = nil; finalTask = nil }
             var next: [Float]? = samples
-            while let segment = next {
+            while let segment = next, !Task.isCancelled {
                 do {
                     let raw = try await backend.transcribe(samples16kHz: segment, isPartial: false)
+                    guard !Task.isCancelled else { return }
                     appendCommitted(SpeechEvidenceGuard.filter(transcript: raw, samples16kHz: segment))
-                } catch { lastError = error.localizedDescription }
+                    processedFrames += segment.count
+                    if isFinishing { onFinalizationProgress?(processedFrames, totalIngestedSamples) }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    lastError = error.localizedDescription
+                }
                 do {
                     next = try queuedSegments?.pop(maxFrames: Int(Self.maxRollingTailSeconds * Double(Self.sampleRate)))
                 } catch {
@@ -423,12 +436,21 @@ public final class RealtimeDictationEngine {
         await finalTask?.value
         finalTask = nil
         uncommittedPreview = ""
-        if let finishedPreview { appendCommitted(finishedPreview) }
+        if let finishedPreview, !interrupted { appendCommitted(finishedPreview) }
+        if lastError == nil { onFinalizationProgress?(totalIngestedSamples, totalIngestedSamples) }
         recoveryAudioFile = nil
         if lastError == nil { closeAndRemoveRecoveryFile() }
         onTranscriptUpdate?(committedText, "")
         isFinishing = false
         return committedText
+    }
+
+    /// Stops pending recognition when the OS expires the task, retaining the private recovery recording.
+    public func interruptFinalization() {
+        guard isFinishing, !interrupted else { return }
+        interrupted = true
+        lastError = "Dictation was interrupted. The recording is saved on this device."
+        finalTask?.cancel()
     }
 
     // MARK: - Live Microphone Hold-to-Speak (`AVAudioEngine`)

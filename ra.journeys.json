@@ -437,6 +437,11 @@
           "image": "08-ios-voice-composer.png"
         },
         {
+          "action": "Focus the empty prompt on an iPhone.",
+          "expect": "The live keyboard accessory offers Esc, vertical caret movement, Voice and Dispatch. Dispatch remains disabled until text is entered.",
+          "image": "09-ios-composer-keyboard.png"
+        },
+        {
           "action": "Open Pool for Mac Studio when both hosts share a profile name.",
           "expect": "Only the selected host account and its quota windows appear.",
           "image": "03-ios-selected-host-pool.png"
@@ -468,7 +473,8 @@
         "Sources/VaporIOS/OnboardingSignInView.swift",
         "Sources/VaporIOS/IOSTasksView.swift",
         "Sources/VaporIOS/IOSPoolView.swift",
-        "scripts/replay-ios.sh"
+        "scripts/replay-ios.sh",
+        "Sources/VaporIOS/IOSPromptEditor.swift"
       ]
     }
   }

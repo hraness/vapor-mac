@@ -98,6 +98,7 @@ for pair in \
     'tasks:02-ios-multi-host-tasks' \
     'session-detail:07-ios-session-detail' \
     'voice-composer:08-ios-voice-composer' \
+    'composer-keyboard:09-ios-composer-keyboard' \
     'pool:03-ios-selected-host-pool' \
     'subscription-expired:04-ios-subscription-recovery' \
     'auth-expired:05-ios-sign-in-recovery' \

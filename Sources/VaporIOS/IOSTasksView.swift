@@ -61,7 +61,9 @@ struct IOSTasksView: View {
         .onAppear {
             openPushedTaskIfReady()
             #if DEBUG
-            if store.isPreview, IOSPreviewScenario.current == .voiceComposer { showNewTaskSheet = true }
+            if store.isPreview, let scenario = IOSPreviewScenario.current, [.voiceComposer, .composerKeyboard].contains(scenario) {
+                showNewTaskSheet = true
+            }
             #endif
         }
     }
@@ -321,9 +323,9 @@ private struct IOSNewTaskSheet: View {
                         if let transform = ComposerTextTransform(rawValue: action) { prompt = transform.apply(to: prompt) }
                     })
                     VaporFormGroup("Prompt") {
-                        TextEditor(text: $prompt)
-                            .font(VaporFont.regular(14))
-                            .frame(minHeight: 110)
+                        IOSPromptEditor(text: $prompt, canDispatch: canDispatch, voiceAvailable: modelAvailable,
+                                        onVoice: holdMicrophone, onDispatch: dispatch)
+                            .frame(height: 110)
                         if !dictation.uncommittedPreview.isEmpty { Text(dictation.uncommittedPreview).foregroundStyle(VaporTheme.inkMuted) }
                         if modelAvailable {
                             HStack {
@@ -376,18 +378,9 @@ private struct IOSNewTaskSheet: View {
                     Button("Cancel") { onClose() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Dispatch") {
-                        Task {
-                            let ok = await store.dispatchTask(
-                                prompt: prompt,
-                                project: selectedProject,
-                                hostId: selectedHostId,
-                                provider: selectedProvider
-                            )
-                            if ok { onClose() }
-                        }
-                    }
-                    .disabled(speechHold != nil || dictation.isFinishing || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.isBusy)
+                    Button("Dispatch", action: dispatch)
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .disabled(!canDispatch)
                 }
             }
             .overlay { VaporMenuOverlayHost(coordinator: menus) }
@@ -408,7 +401,13 @@ private struct IOSNewTaskSheet: View {
             }
             #if DEBUG
             .task {
-                if store.isPreview, IOSPreviewScenario.current == .voiceComposer {
+                if store.isPreview, IOSPreviewScenario.current == .composerKeyboard {
+                    for _ in 0..<30 {
+                        if IOSPreview.keyboardVisible { break }
+                        try? await Task.sleep(for: .milliseconds(100))
+                    }
+                    IOSPreview.writeCheckpoint(store, voiceComposerReady: modelAvailable && !canDispatch)
+                } else if store.isPreview, IOSPreviewScenario.current == .voiceComposer {
                     let ready = modelAvailable && prompt.isEmpty && speechHold == nil && !dictation.isRecording
                     IOSPreview.writeCheckpoint(store, voiceComposerReady: ready)
                 }
@@ -450,13 +449,31 @@ private struct IOSNewTaskSheet: View {
         } catch { speechStatus = error.localizedDescription }
     }
 
+    private var canDispatch: Bool {
+        speechHold == nil && !dictation.isRecording && !dictation.isFinishing
+            && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !store.isBusy
+    }
+
+    private func dispatch() {
+        guard canDispatch else { return }
+        let draft = prompt
+        let host = selectedHostId
+        let project = selectedProject
+        let provider = selectedProvider
+        Task {
+            if await store.dispatchTask(prompt: draft, project: project, hostId: host, provider: provider) { onClose() }
+        }
+    }
+
     private func holdMicrophone(_ pressed: Bool) {
         guard pressed else {
+            guard speechHold != nil else { return }
             speechHold = nil
             if dictation.isRecording {
+                let finishing = dictation
                 Task {
-                    _ = await dictation.finishRecording()
-                    speechStatus = dictation.lastError ?? ""
+                    await IOSSpeechFinalization.run(finishing)
+                    if sheetActive, dictation === finishing { speechStatus = finishing.lastError ?? "" }
                 }
             }
             return

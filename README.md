@@ -140,7 +140,7 @@ Linux runs the cross-platform core tests, Rust wire fixtures and 500-seed simula
 
 ## Development
 
-The iOS 17+ companion lives in `Sources/VaporIOS` and shares `VaporMacCore` and `VaporUI`. Generate and compile it with `bash scripts/check-ios.sh` (Xcode and XcodeGen required). Its APNs entitlement selects the matching development or production environment. A signed archive, App Store Connect app record and physical-device push verification are required for distribution; a simulator compile alone does not qualify live APNs delivery.
+The iOS 17+ companion lives in `Sources/VaporIOS` and shares `VaporMacCore` and `VaporUI`. Generate and compile it with `bash scripts/check-ios.sh` (Xcode and XcodeGen required). Its iPhone keyboard includes line navigation, dictation and dispatch. On iOS 26+, releasing a long recording with queued speech requests continued background processing. If iOS interrupts recognition, the local recovery recording is retained. Its APNs entitlement selects the matching development or production environment. A signed archive, App Store Connect app record and physical-device push verification are required for distribution; a simulator compile alone does not qualify live APNs delivery.
 
 ```sh
 swift build

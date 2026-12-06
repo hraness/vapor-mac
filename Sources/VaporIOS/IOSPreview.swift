@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import UIKit
 import VaporMacCore
 
 enum IOSPreviewScenario: String, CaseIterable {
@@ -7,6 +8,7 @@ enum IOSPreviewScenario: String, CaseIterable {
     case tasks
     case sessionDetail = "session-detail"
     case voiceComposer = "voice-composer"
+    case composerKeyboard = "composer-keyboard"
     case pool
     case subscriptionExpired = "subscription-expired"
     case authExpired = "auth-expired"
@@ -20,6 +22,15 @@ enum IOSPreviewScenario: String, CaseIterable {
 /// Real-view visual fixtures. Release builds do not contain this launcher or its fixture data.
 @MainActor
 enum IOSPreview {
+    static weak var focusedEditor: UITextView?
+    static var keyboardVisible: Bool {
+        guard let editor = focusedEditor, editor.isFirstResponder,
+              let row = editor.inputAccessoryView as? UIStackView, row.window != nil else { return false }
+        let tools = row.arrangedSubviews.compactMap { $0 as? UIButton }
+        return tools.compactMap(\.currentTitle) == ["Esc", "↑", "↓", "Voice", "⌘↩"]
+            && tools[3].isEnabled && !tools[4].isEnabled
+    }
+
     static let now: UInt64 = 1_765_000_600
 
     static func configure(_ store: IOSPoolStore, scenario: IOSPreviewScenario) {
@@ -77,6 +88,9 @@ enum IOSPreview {
         guard let scenario = IOSPreviewScenario.current else { return }
         let valid: Bool
         switch scenario {
+        case .composerKeyboard:
+            guard let voiceComposerReady else { return }
+            valid = voiceComposerReady && keyboardVisible && store.isSignedIn
         case .voiceComposer:
             guard let voiceComposerReady else { return }
             valid = voiceComposerReady && store.isSignedIn && store.state.selectedHostId == "studio"

@@ -160,6 +160,40 @@ final class LocalSpeechTests: XCTestCase, @unchecked Sendable {
     }
 
     @MainActor
+    func testExpiredSpeechFinalizationKeepsAudioAndDropsLateAndQueuedTranscripts() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let consumer = DelayedSpeechConsumer()
+        let engine = RealtimeDictationEngine(backend: consumer, recoveryDirectoryURL: dir)
+        try engine.beginSyntheticSession()
+        let audio = Array(repeating: Float(0.25), count: 2 * 6 * 16_000)
+        await engine.ingestSamples(audio)
+        let recovery = try XCTUnwrap(engine.activeRecoveryFileURL)
+        let finishing = Task { await engine.finishRecording() }
+        while !engine.isFinishing { await Task.yield() }
+        engine.interruptFinalization()
+        await consumer.resume()
+        let result = await finishing.value
+        XCTAssertEqual(result, "")
+        XCTAssertNotNil(engine.lastError)
+        XCTAssertEqual(engine.framesAwaitingRecognition, audio.count)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recovery.path))
+
+        try engine.beginSyntheticSession()
+        await engine.ingestSamples(Array(audio.prefix(1_600)))
+        var processed = 0
+        engine.onFinalizationProgress = { done, total in
+            XCTAssertLessThanOrEqual(done, total)
+            processed = done
+        }
+        let retry = await engine.finishRecording()
+        XCTAssertEqual(retry, "segment4")
+        XCTAssertNil(engine.lastError)
+        XCTAssertEqual(processed, 1600)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recovery.path))
+    }
+
+    @MainActor
     func testWaveformMeasuresPCMAndRetainsOnlyTheLatestTwentyFourBars() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

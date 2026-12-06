@@ -1,0 +1,109 @@
+@preconcurrency import BackgroundTasks
+import UIKit
+import VaporML
+
+/// Extends only recognition of already-captured audio following a user gesture.
+@MainActor
+final class IOSSpeechFinalization {
+    private static let prefix = "town.vapor.ios.dictation."
+    private static var pending: [String: IOSSpeechFinalization] = [:]
+    private static var registered = false
+
+    private let identifier = prefix + UUID().uuidString
+    private let engine: RealtimeDictationEngine
+    private var activity: UIBackgroundTaskIdentifier = .invalid
+    private var continuedTask: BGTask?
+    private var progress: Progress?
+    private var submitted = false
+    private var expired = false
+
+    private init(_ engine: RealtimeDictationEngine) { self.engine = engine }
+
+    /// Called once at launch. An unclaimed identifier never starts work on an old recording.
+    static func register() {
+        guard #available(iOS 26, *), !registered else { return }
+        registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: prefix + "*", using: .main) { task in
+            MainActor.assumeIsolated {
+                guard let job = pending[task.identifier], let continued = task as? BGContinuedProcessingTask,
+                      !job.expired else {
+                    task.setTaskCompleted(success: false)
+                    return
+                }
+                job.continuedTask = continued
+                job.progress = continued.progress
+                continued.progress.totalUnitCount = Int64(max(1, job.engine.framesAwaitingRecognition))
+                continued.expirationHandler = { [weak job] in Task { @MainActor in job?.expire() } }
+                job.endShortActivity()
+            }
+        }
+    }
+
+    static func run(_ engine: RealtimeDictationEngine) async {
+        let job = IOSSpeechFinalization(engine)
+        job.start()
+        _ = await engine.finishRecording()
+        job.finish()
+    }
+
+    private func start() {
+        activity = UIApplication.shared.beginBackgroundTask(withName: "Finish dictated prompt") { [weak self] in
+            self?.expire()
+        }
+        // Short releases usually complete within UIKit's allowance. Ask for continued processing
+        // only when more than one full recognition segment is waiting in the foreground.
+        guard #available(iOS 26, *), Self.registered, UIApplication.shared.applicationState == .active,
+              engine.framesAwaitingRecognition > RealtimeDictationEngine.sampleRate * Int(RealtimeDictationEngine.maxRollingTailSeconds) else { return }
+        let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: "Finishing dictation", subtitle: "Recognizing recorded speech on this device")
+        request.strategy = .fail
+        Self.pending[identifier] = self
+        engine.onFinalizationProgress = { [weak self] processed, total in
+            guard let progress = self?.progress else { return }
+            progress.completedUnitCount = max(0, progress.totalUnitCount - Int64(max(0, total - processed)))
+        }
+        if #available(iOS 27, *) {
+            Task {
+                do {
+                    try await BGTaskScheduler.shared.submitTaskRequest(request)
+                    markSubmitted()
+                } catch { Self.pending[identifier] = nil }
+            }
+        } else {
+            do {
+                try BGTaskScheduler.shared.submit(request)
+                markSubmitted()
+            } catch { Self.pending[identifier] = nil }
+        }
+    }
+
+    private func markSubmitted() {
+        if Self.pending[identifier] === self { submitted = true }
+        else { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier) }
+    }
+
+    private func endShortActivity() {
+        if activity != .invalid {
+            UIApplication.shared.endBackgroundTask(activity)
+            activity = .invalid
+        }
+    }
+
+    private func expire() {
+        expired = true
+        engine.interruptFinalization()
+        finish()
+    }
+
+    private func finish() {
+        Self.pending[identifier] = nil
+        engine.onFinalizationProgress = nil
+        endShortActivity()
+        if let continuedTask {
+            continuedTask.expirationHandler = nil
+            continuedTask.setTaskCompleted(success: !expired && engine.lastError == nil)
+            self.continuedTask = nil
+        } else if submitted {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
+        }
+        submitted = false
+    }
+}

@@ -44,6 +44,8 @@ targets:
             CFBundleTypeRole: Viewer
             CFBundleURLSchemes: [vapor]
         VaporAPNSEnvironment: $(APNS_ENVIRONMENT)
+        BGTaskSchedulerPermittedIdentifiers: ["town.vapor.ios.dictation.*"]
+        UIBackgroundModes: [processing]
         NSMicrophoneUsageDescription: Dictate a prompt using on-device speech recognition.
         UIAppFonts:
           - Fonts/OpenMonoNerd-Regular.ttf

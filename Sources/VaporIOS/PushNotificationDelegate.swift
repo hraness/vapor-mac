@@ -21,6 +21,7 @@ final class PushNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNot
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        IOSSpeechFinalization.register()
         UNUserNotificationCenter.current().delegate = self
         return true
     }

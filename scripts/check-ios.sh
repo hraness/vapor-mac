@@ -40,6 +40,8 @@ import plistlib, sys
 with open(sys.argv[1], 'rb') as f:
     info = plistlib.load(f)
 assert info['CFBundleIdentifier'] == 'town.vapor.ios'
+assert info['BGTaskSchedulerPermittedIdentifiers'] == ['town.vapor.ios.dictation.*']
+assert info['UIBackgroundModes'] == ['processing']
 assert any('vapor' in item['CFBundleURLSchemes'] for item in info['CFBundleURLTypes'])
 assert '$(' not in info['CFBundleVersion']
 expected = 'development' if sys.argv[2] == 'Debug' else 'production'
