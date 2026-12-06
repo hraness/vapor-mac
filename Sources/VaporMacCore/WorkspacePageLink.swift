@@ -15,7 +15,7 @@ public struct WorkspacePageLink: Hashable, Sendable {
                   fields.updateValue(value, forKey: item.name) == nil else { return nil }
         }
         guard let id = fields["id"], InstalledWorkspacePage.validID(id), let plugin = fields["plugin_id"],
-              plugin.utf8.count <= 160, plugin.utf8.allSatisfy({ Self.isIdentifierByte($0) || [47, 58, 64].contains($0) }) else { return nil }
+              plugin.utf8.count <= 128, plugin.utf8.allSatisfy({ (33...126).contains($0) }) else { return nil }
         if let host = fields["host_id"], !(host.utf8.count <= 128 && host.utf8.allSatisfy(Self.isIdentifierByte)) { return nil }
         pageID = id
         pluginID = plugin

@@ -12,6 +12,10 @@ final class WorkspacePageLinkTests: XCTestCase {
         XCTAssertEqual(link.pageID, "notes")
         XCTAssertEqual(link.pluginID, "example/notes")
         XCTAssertNil(link.hostID)
+        XCTAssertEqual(parse(base + "?id=notes&plugin_id=example%2Freport%2Bbeta%26notes")?.pluginID, "example/report+beta&notes")
+        XCTAssertNil(parse(base + "?id=notes&plugin_id=one&plugin_id=two"))
+        XCTAssertNil(parse(base + "?id=notes&plugin_id=example%0Aother"))
+        XCTAssertNil(parse(base + "?id=notes&plugin_id=" + String(repeating: "a", count: 129)))
         for invalid in [
             base + query + "&id=other", base + query + "&host_id=", base + query + "&html=private", base + query + "#hidden",
             base + "?id=..&plugin_id=demo", base + "?id=a%2Fb&plugin_id=demo", base + "?id=notes",
