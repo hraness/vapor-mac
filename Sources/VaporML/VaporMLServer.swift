@@ -16,7 +16,7 @@ public final class VaporMLServer: @unchecked Sendable {
     private let store: ModelArtifactStore
     private let router: LocalLLMRouter
     private let iconGenerator: LocalIconGenerator
-    private let transcriber: any TranscriberBackend
+    private let transcriber: (any TranscriberBackend)?
 
     private var socketPath: String?
     public var activeSocketPath: String? { lock.withLock { socketPath } }
@@ -30,7 +30,7 @@ public final class VaporMLServer: @unchecked Sendable {
         self.store = store
         self.router = router
         self.iconGenerator = iconGenerator
-        self.transcriber = transcriber ?? (store === ModelArtifactStore.shared ? CoreMLParakeetBackend.shared : CoreMLParakeetBackend(store: store))
+        self.transcriber = transcriber
     }
 
     public static func defaultSocketPath() -> String {
@@ -150,6 +150,7 @@ public final class VaporMLServer: @unchecked Sendable {
                     }
                 }
                 guard samples.allSatisfy(\.isFinite) else { throw CocoaError(.fileReadCorruptFile) }
+                let transcriber = transcriber ?? NativeSpeechBackend.current(in: store)
                 let text = try await transcriber.transcribe(samples16kHz: samples, isPartial: req.partialPreview)
                 let elapsed = ContinuousClock.now - start
                 let ms = Double(elapsed.components.seconds) * 1_000.0

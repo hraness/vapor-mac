@@ -6,10 +6,14 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 python3 - <<'PY'
-import json, pathlib, re, sys
+import hashlib, json, pathlib, re, sys
 
 root = pathlib.Path(".")
 errors = []
+
+whistle = root / "Vendor/WhistleEngine/Resources/whistle.cact"
+if not whistle.is_file() or hashlib.sha256(whistle.read_bytes()).hexdigest() != "b6e02f048568ac5d01a2042556c658061e699acbc0aa2a1439f52f3d461dffeb":
+    errors.append("bundled Whistle does not match the pinned Cactus Compute model")
 
 # 1. All GitHub Actions workflows must declare permissions and SHA-pin all external uses:
 for wf in sorted(root.glob(".github/workflows/*.y*ml")):

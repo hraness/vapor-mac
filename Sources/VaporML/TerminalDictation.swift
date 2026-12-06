@@ -55,7 +55,7 @@
       let socket = VaporMLServer.defaultSocketPath()
       let backend: any TranscriberBackend =
         FileManager.default.fileExists(atPath: socket)
-        ? TerminalSpeechClient(socket: socket) : CoreMLParakeetBackend.shared
+        ? TerminalSpeechClient(socket: socket) : NativeSpeechBackend.current()
       let engine = RealtimeDictationEngine(backend: backend)
       engine.onTranscriptUpdate = { committed, preview in
         emit("preview", [committed, preview].filter { !$0.isEmpty }.joined(separator: " "))

@@ -45,10 +45,13 @@ targets.append(.target(name: "ClefFlash", path: "Vendor/ClefFlash", exclude: ["U
 products.append(.library(name: "VaporML", targets: ["VaporML"]))
 products.append(.library(name: "VaporUI", targets: ["VaporUI"]))
 products.append(.executable(name: "Vapor", targets: ["VaporApp"]))
+targets.append(.target(name: "WhistleEngine",
+    dependencies: [.product(name: "MLX", package: "mlx-swift"), .product(name: "MLXFast", package: "mlx-swift")],
+    path: "Vendor/WhistleEngine", resources: [.process("Resources")]))
 targets.append(
     .target(
         name: "VaporML",
-        dependencies: ["VaporMacCore", "BonsaiEngine", "ClefFlash",
+        dependencies: ["VaporMacCore", "BonsaiEngine", "ClefFlash", "WhistleEngine",
             .product(name: "MLXVLM", package: "mlx-swift-lm"),
             .product(name: "MLX", package: "mlx-swift"),
             .product(name: "MLXNN", package: "mlx-swift"),

@@ -186,11 +186,15 @@ fi
 # SwiftPM may nest resource bundles in the built tool's resources directory.
 # Admit model metadata and compiled Metal kernels before signing the application.
 PRODUCT_DIR="$(dirname "$BINARY_PATH")"
-for bundle in VaporMac_VaporApp VaporMac_VaporML VaporMac_BonsaiEngine VaporMac_ClefFlash swift-transformers_Hub swift-crypto_Crypto FluidAudio_LuxTtsG2pResources; do
+for bundle in VaporMac_VaporApp VaporMac_VaporML VaporMac_BonsaiEngine VaporMac_ClefFlash VaporMac_WhistleEngine swift-transformers_Hub swift-crypto_Crypto FluidAudio_LuxTtsG2pResources; do
   source_bundle="$PRODUCT_DIR/$bundle.bundle"
   [[ -d "$source_bundle" ]] || source_bundle="$PRODUCT_DIR/../Resources/$bundle.bundle"
   [[ -d "$source_bundle" ]] || { echo "Missing SwiftPM resources: $bundle.bundle" >&2; exit 1; }
   ditto "$source_bundle" "$OUT_PATH/Contents/Resources/$bundle.bundle"
+done
+whistle_resources="$OUT_PATH/Contents/Resources/VaporMac_WhistleEngine.bundle/Contents/Resources"
+for resource in whistle.cact Whistle-NOTICES.txt; do
+  cmp "$ROOT_DIR/Vendor/WhistleEngine/Resources/$resource" "$whistle_resources/$resource"
 done
 shader_bundle="$PRODUCT_DIR/mlx-swift_Cmlx.bundle"
 [[ -d "$shader_bundle" ]] || shader_bundle="$PRODUCT_DIR/../Resources/mlx-swift_Cmlx.bundle"
