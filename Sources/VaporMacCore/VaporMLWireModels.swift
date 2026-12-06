@@ -25,9 +25,10 @@ public struct MLTranscribeResponse: Codable, Equatable, Hashable, Sendable {
     public let text: String
     public let isFinal: Bool
     public let modelId: String
-    /// NVIDIA Parakeet TDT v3 attribution notice (`CC-BY-4.0`).
+    /// License attribution from the recognizer that produced this result.
     public let attribution: String?
     public let latencyMs: Double
+    public let previewIsFinalQuality: Bool?
 
     enum CodingKeys: String, CodingKey {
         case text
@@ -35,6 +36,7 @@ public struct MLTranscribeResponse: Codable, Equatable, Hashable, Sendable {
         case modelId = "model_id"
         case attribution
         case latencyMs = "latency_ms"
+        case previewIsFinalQuality = "preview_is_final_quality"
     }
 
     public init(
@@ -42,13 +44,15 @@ public struct MLTranscribeResponse: Codable, Equatable, Hashable, Sendable {
         isFinal: Bool,
         modelId: String,
         attribution: String? = nil,
-        latencyMs: Double = 0
+        latencyMs: Double = 0,
+        previewIsFinalQuality: Bool? = nil
     ) {
         self.text = text
         self.isFinal = isFinal
         self.modelId = modelId
         self.attribution = attribution
         self.latencyMs = latencyMs
+        self.previewIsFinalQuality = previewIsFinalQuality
     }
 }
 

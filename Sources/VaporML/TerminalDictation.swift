@@ -81,14 +81,23 @@
   /// recorder can use the same verified on-device model if the desktop app is closed.
   private struct TerminalSpeechClient: TranscriberBackend {
     let socket: String
-    let modelId = "parakeet-ultra"
-    let attribution: String? = ModelArtifactStore.parakeetAttribution
+    let modelId = "local-speech-service"
+    let attribution: String? = nil
+
+    func preview(samples16kHz: [Float]) async throws -> (text: String, isFinalQuality: Bool) {
+      let result = try await request(samples16kHz, partial: true)
+      return (result.text, result.previewIsFinalQuality == true)
+    }
 
     func transcribe(samples16kHz: [Float], isPartial: Bool) async throws -> String {
+      try await request(samples16kHz, partial: isPartial).text
+    }
+
+    private func request(_ samples16kHz: [Float], partial: Bool) async throws -> MLTranscribeResponse {
       let body = try JSONEncoder().encode(
         MLTranscribeRequest(
           pcmBase64: samples16kHz.withUnsafeBytes { Data($0).base64EncodedString() },
-          partialPreview: isPartial))
+          partialPreview: partial))
       return try await Task.detached {
         let curl = Process()
         let input = Pipe()
@@ -114,7 +123,7 @@
         let data = try output.fileHandleForReading.readToEnd() ?? Data()
         curl.waitUntilExit()
         guard curl.terminationStatus == 0 else { throw URLError(.cannotConnectToHost) }
-        return try JSONDecoder().decode(MLTranscribeResponse.self, from: data).text
+        return try JSONDecoder().decode(MLTranscribeResponse.self, from: data)
       }.value
     }
   }

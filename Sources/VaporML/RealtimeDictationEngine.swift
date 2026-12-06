@@ -10,7 +10,15 @@ import VaporMacCore
 public protocol TranscriberBackend: Sendable {
     var modelId: String { get }
     var attribution: String? { get }
+    /// The quality flag describes this exact result, including when a service selects the model.
+    func preview(samples16kHz: [Float]) async throws -> (text: String, isFinalQuality: Bool)
     func transcribe(samples16kHz: [Float], isPartial: Bool) async throws -> String
+}
+
+public extension TranscriberBackend {
+    func preview(samples16kHz: [Float]) async throws -> (text: String, isFinalQuality: Bool) {
+        (try await transcribe(samples16kHz: samples16kHz, isPartial: true), false)
+    }
 }
 
 /// Silence & low-energy phantom token hallucination guard (ported from `yaptake`).
@@ -112,6 +120,10 @@ public actor CoreMLParakeetBackend: TranscriberBackend {
         return loaded
     }
 
+    public func preview(samples16kHz: [Float]) async throws -> (text: String, isFinalQuality: Bool) {
+        (try await transcribe(samples16kHz: samples16kHz, isPartial: false), true)
+    }
+
     public func transcribe(samples16kHz: [Float], isPartial: Bool) async throws -> String {
         guard SpeechEvidenceGuard.analyze(samples16kHz: samples16kHz).hasSpeechEvidence else { return "" }
         idleEviction?.cancel()
@@ -140,6 +152,44 @@ public actor CoreMLParakeetBackend: TranscriberBackend {
 }
 
 // MARK: - Realtime Hold-to-Speak Dictation Engine (`300ms` rolling preview + `3.5s` quiet-trough commit)
+
+/// One pending delivery per recording. The audio tap never waits on the main actor or disk.
+final class MicrophoneDelivery: Sendable {
+    private struct Pending: Sendable {
+        var chunks: [[Float]] = []
+        var count = 0
+        var overran = false
+        var closed = false
+    }
+    private let pending = OSAllocatedUnfairLock(initialState: Pending())
+    private let capacity: Int
+    init(capacity: Int) { self.capacity = capacity }
+
+    /// Only the first queued buffer needs to schedule a main-actor delivery.
+    func offer(_ samples: [Float]) -> Bool {
+        pending.withLock { state in
+            guard !state.closed, !state.overran, !samples.isEmpty else { return false }
+            let schedule = state.chunks.isEmpty
+            if samples.count > capacity - state.count {
+                state.overran = true
+            } else {
+                state.chunks.append(samples)
+                state.count += samples.count
+            }
+            return schedule
+        }
+    }
+
+    func take(closing: Bool) -> (chunks: [[Float]], overran: Bool) {
+        pending.withLock { state in
+            if closing { state.closed = true }
+            let result = (state.chunks, state.overran)
+            state.chunks = []
+            state.count = 0
+            return result
+        }
+    }
+}
 
 /// Hold-to-speak live dictation engine shared across `VaporApp` (macOS) and `VaporIOS` (iOS/iPadOS).
 ///
@@ -185,11 +235,14 @@ public final class RealtimeDictationEngine {
     private var totalIngestedSamples: Int = 0
 
     private var audioEngine: AVAudioEngine?
+    private var microphoneDelivery: MicrophoneDelivery?
     private var recoveryAudioFile: AVAudioFile?
     private var previewTimerTask: Task<Void, Never>?
     private var finalTask: Task<Void, Never>?
     private var queuedSegments: SpeechSegmentQueue?
     private var revision: UInt64 = 0
+    private var previewSampleCount = 0
+    private var previewIsFinalQuality = false
     public private(set) var lastError: String?
     public private(set) var isFinishing = false
 
@@ -247,6 +300,7 @@ public final class RealtimeDictationEngine {
         lastError = nil
         committedText = ""
         uncommittedPreview = ""
+        previewSampleCount = 0
         waveformLevels.removeAll(keepingCapacity: true)
         meterSamples = 0
         meterPeak = 0
@@ -260,6 +314,10 @@ public final class RealtimeDictationEngine {
     /// Feeds 16 kHz mono Float32 samples into the ring buffer, persists to the crash-safe `.caf`
     /// recovery file, commits at `>= 3.5s` quiet troughs, and triggers `300 ms` rolling tail previews.
     public func ingestSamples(_ chunk: [Float]) async {
+        ingestCapturedSamples(chunk)
+    }
+
+    private func ingestCapturedSamples(_ chunk: [Float]) {
         guard isRecording, !chunk.isEmpty else { return }
         // A 50 ms peak per bar keeps the meter tied to captured PCM and bounded in memory.
         for sample in chunk {
@@ -285,6 +343,7 @@ public final class RealtimeDictationEngine {
                 uncommittedSamples.removeFirst(cut)
                 revision &+= 1
                 uncommittedPreview = ""
+                previewSampleCount = 0
             }
         }
         let elapsed = UInt64(totalIngestedSamples) * 1000 / UInt64(Self.sampleRate)
@@ -329,9 +388,12 @@ public final class RealtimeDictationEngine {
         let snapshot = uncommittedSamples
         let epoch = revision
         guard !snapshot.isEmpty else { return }
-        guard let raw = try? await backend.transcribe(samples16kHz: snapshot, isPartial: true),
-              !Task.isCancelled, isRecording, revision == epoch else { return }
-        uncommittedPreview = SpeechEvidenceGuard.filter(transcript: raw, samples16kHz: snapshot)
+        guard let result = try? await backend.preview(samples16kHz: snapshot),
+              !Task.isCancelled, isRecording, revision == epoch,
+              snapshot.count >= previewSampleCount else { return }
+        uncommittedPreview = SpeechEvidenceGuard.filter(transcript: result.text, samples16kHz: snapshot)
+        previewIsFinalQuality = result.isFinalQuality
+        previewSampleCount = snapshot.count
         onTranscriptUpdate?(committedText, uncommittedPreview)
     }
 
@@ -339,16 +401,29 @@ public final class RealtimeDictationEngine {
     public func finishRecording() async -> String {
         guard isRecording else { return committedText }
         isFinishing = true
+        stopHardwareAudioEngine()
+        if let microphoneDelivery {
+            drainMicrophone(microphoneDelivery, closing: true)
+            self.microphoneDelivery = nil
+        }
         isRecording = false
         revision &+= 1
         previewTimerTask?.cancel()
         previewTimerTask = nil
-        stopHardwareAudioEngine()
-        enqueueCommit(uncommittedSamples)
+        // Once a final-quality preview covers the last spoken sample, releasing the
+        // key only commits its text. New speech always gets a fresh final decode.
+        let suffix = uncommittedSamples.dropFirst(previewSampleCount)
+        let reusePreview = previewIsFinalQuality && previewSampleCount > 0
+            && !uncommittedPreview.isEmpty
+            && suffix.count <= Self.sampleRate * Int(Self.previewIntervalMs) / 1000
+            && suffix.allSatisfy { abs($0) <= Self.quietTroughPeakThreshold }
+        let finishedPreview = reusePreview ? uncommittedPreview : nil
+        if !reusePreview { enqueueCommit(uncommittedSamples) }
         uncommittedSamples.removeAll()
         await finalTask?.value
         finalTask = nil
         uncommittedPreview = ""
+        if let finishedPreview { appendCommitted(finishedPreview) }
         recoveryAudioFile = nil
         if lastError == nil { closeAndRemoveRecoveryFile() }
         onTranscriptUpdate?(committedText, "")
@@ -379,19 +454,32 @@ public final class RealtimeDictationEngine {
         else { throw CocoaError(.featureUnsupported) }
 
         try beginSyntheticSession()
+        let delivery = MicrophoneDelivery(capacity: Int(Self.maxRollingTailSeconds) * Self.sampleRate)
+        microphoneDelivery = delivery
         let receive: @Sendable ([Float]) -> Void = { [weak self] samples in
-            Task { @MainActor in await self?.ingestSamples(samples) }
+            if delivery.offer(samples) {
+                Task { @MainActor in self?.drainMicrophone(delivery, closing: false) }
+            }
         }
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: hwFormat,
             block: Self.makeTap(converter, hwFormat, targetFormat, receive: receive))
         engine.prepare()
         do { try engine.start() } catch {
             inputNode.removeTap(onBus: 0)
+            _ = delivery.take(closing: true)
+            microphoneDelivery = nil
             closeAndRemoveRecoveryFile()
             isRecording = false
             throw error
         }
         audioEngine = engine
+    }
+
+    private func drainMicrophone(_ delivery: MicrophoneDelivery, closing: Bool) {
+        guard microphoneDelivery === delivery else { return }
+        let batch = delivery.take(closing: closing)
+        for chunk in batch.chunks { ingestCapturedSamples(chunk) }
+        if batch.overran { lastError = "Audio capture fell behind. The captured portion is available in the recovery recording." }
     }
 
     nonisolated private static func makeTap(_ converter: AVAudioConverter, _ hwFormat: AVAudioFormat,

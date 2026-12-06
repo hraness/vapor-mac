@@ -151,7 +151,15 @@ public final class VaporMLServer: @unchecked Sendable {
                 }
                 guard samples.allSatisfy(\.isFinite) else { throw CocoaError(.fileReadCorruptFile) }
                 let transcriber = transcriber ?? NativeSpeechBackend.current(in: store)
-                let text = try await transcriber.transcribe(samples16kHz: samples, isPartial: req.partialPreview)
+                let text: String
+                var previewQuality: Bool?
+                if req.partialPreview {
+                    let preview = try await transcriber.preview(samples16kHz: samples)
+                    text = preview.text
+                    previewQuality = preview.isFinalQuality
+                } else {
+                    text = try await transcriber.transcribe(samples16kHz: samples, isPartial: false)
+                }
                 let elapsed = ContinuousClock.now - start
                 let ms = Double(elapsed.components.seconds) * 1_000.0
                     + Double(elapsed.components.attoseconds) / 1_000_000_000_000_000.0
@@ -159,8 +167,9 @@ public final class VaporMLServer: @unchecked Sendable {
                     text: text,
                     isFinal: !req.partialPreview,
                     modelId: transcriber.modelId,
-                    attribution: transcriber.attribution ?? ModelArtifactStore.parakeetAttribution,
-                    latencyMs: ms
+                    attribution: transcriber.attribution,
+                    latencyMs: ms,
+                    previewIsFinalQuality: previewQuality
                 )
                 return (200, "application/json", try encoder.encode(resp))
 

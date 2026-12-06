@@ -10,6 +10,18 @@ private struct SilentTranscriber: TranscriberBackend {
     func transcribe(samples16kHz: [Float], isPartial: Bool) async throws -> String { "" }
 }
 
+private struct PreviewTranscriber: TranscriberBackend {
+    let modelId = "preview-test"
+    let attribution: String? = nil
+    let previewIsFinalQuality: Bool
+    func preview(samples16kHz: [Float]) async throws -> (text: String, isFinalQuality: Bool) {
+        ("already recognized", previewIsFinalQuality)
+    }
+    func transcribe(samples16kHz: [Float], isPartial: Bool) async throws -> String {
+        isPartial ? "already recognized" : "fresh final"
+    }
+}
+
 private actor DelayedSpeechConsumer: TranscriberBackend {
     nonisolated let modelId = "queue-test"
     nonisolated let attribution: String? = nil
@@ -32,6 +44,58 @@ private actor DelayedSpeechConsumer: TranscriberBackend {
 }
 
 final class LocalSpeechTests: XCTestCase, @unchecked Sendable {
+    func testMicrophoneDrainRetainsCapturedTailAcrossReleaseAndBoundsDelayedDelivery() {
+        let delivery = MicrophoneDelivery(capacity: 4)
+        XCTAssertTrue(delivery.offer([1, 2]))
+        XCTAssertFalse(delivery.offer([3]))
+        XCTAssertEqual(delivery.take(closing: false).chunks, [[1, 2], [3]])
+        XCTAssertTrue(delivery.offer([4, 5]))
+        let tail = delivery.take(closing: true)
+        XCTAssertEqual(tail.chunks, [[4, 5]])
+        XCTAssertFalse(tail.overran)
+        XCTAssertFalse(delivery.offer([6]))
+        XCTAssertTrue(delivery.take(closing: true).chunks.isEmpty)
+
+        let delayed = MicrophoneDelivery(capacity: 2)
+        XCTAssertTrue(delayed.offer([1, 2]))
+        XCTAssertFalse(delayed.offer([3]))
+        let bounded = delayed.take(closing: true)
+        XCTAssertTrue(bounded.overran)
+        XCTAssertEqual(bounded.chunks, [[1, 2]])
+    }
+
+    func testLocalServiceReportsQualityForTheExactPreviewAndAcceptsLegacyReplies() async throws {
+        let pcm = [Float](repeating: 0.2, count: 1_600)
+        let request = MLTranscribeRequest(pcmBase64: pcm.withUnsafeBytes { Data($0).base64EncodedString() }, partialPreview: true)
+        for quality in [true, false] {
+            let server = VaporMLServer(transcriber: PreviewTranscriber(previewIsFinalQuality: quality))
+            let reply = await server.dispatchHTTP(method: "POST", path: "/v1/ml/transcribe", body: try JSONEncoder().encode(request))
+            XCTAssertEqual(reply.status, 200)
+            let preview = try JSONDecoder().decode(MLTranscribeResponse.self, from: reply.data)
+            XCTAssertEqual(preview.previewIsFinalQuality, quality)
+            XCTAssertEqual(preview.text, "already recognized")
+        }
+        let old = Data(#"{"text":"prior preview","is_final":false,"model_id":"other","latency_ms":0}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(MLTranscribeResponse.self, from: old).previewIsFinalQuality)
+    }
+
+    @MainActor
+    func testOnlyFinalQualityPreviewsCoveringTheLastSpeechCanCommit() async throws {
+        for (canCommit, tail, expected): (Bool, Float, String) in [
+            (true, 0, "already recognized"), (true, 0.2, "fresh final"), (false, 0, "fresh final")
+        ] {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let engine = RealtimeDictationEngine(backend: PreviewTranscriber(previewIsFinalQuality: canCommit),
+                                                 recoveryDirectoryURL: dir)
+            try engine.beginSyntheticSession()
+            await engine.ingestSamples(Array(repeating: 0.2, count: 1_600))
+            await engine.refreshPreviewNow()
+            await engine.ingestSamples(Array(repeating: tail, count: 320))
+            let result = await engine.finishRecording()
+            XCTAssertEqual(result, expected)
+        }
+    }
     func testUnixSocketHealthAndRestartInSharedStateDirectory() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
@@ -117,6 +181,7 @@ final class LocalSpeechTests: XCTestCase, @unchecked Sendable {
     }
 
     /// Opt-in qualification against pinned model bytes and an owned 16 kHz mono speech fixture.
+    @MainActor
     func testPinnedParakeetRecognizesSpokenPhrase() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let root = environment["VAPOR_SPEECH_QUALIFICATION_STORE"],
@@ -132,7 +197,22 @@ final class LocalSpeechTests: XCTestCase, @unchecked Sendable {
         try file.read(into: buffer)
         let data = try XCTUnwrap(buffer.floatChannelData?[0])
         let samples = Array(UnsafeBufferPointer(start: data, count: Int(buffer.frameLength)))
-        let text = try await CoreMLParakeetBackend(store: store).transcribe(samples16kHz: samples, isPartial: false)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let engine = RealtimeDictationEngine(backend: CoreMLParakeetBackend(store: store), recoveryDirectoryURL: dir)
+        try engine.beginSyntheticSession()
+        await engine.ingestSamples(samples)
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(60)
+        while engine.uncommittedPreview.isEmpty && clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertFalse(engine.uncommittedPreview.isEmpty, "The real recognizer must produce a preview")
+        let start = clock.now
+        let text = await engine.finishRecording()
+        let elapsed = start.duration(to: clock.now)
+        print("Parakeet release after final-quality preview: \(elapsed)")
+        XCTAssertLessThan(elapsed, .milliseconds(50))
         XCTAssertTrue(text.lowercased().contains("silver"), text)
         XCTAssertTrue(text.lowercased().contains("river"), text)
     }
