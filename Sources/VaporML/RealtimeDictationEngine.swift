@@ -457,10 +457,14 @@ public final class RealtimeDictationEngine {
 
     public func startMicrophoneCapture() throws {
         guard !isRecording else { return }
+        guard !isFinishing else { throw CocoaError(.userCancelled) }
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.record, mode: .measurement)
         try session.setActive(true)
+        defer {
+            if audioEngine == nil { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
+        }
         #endif
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
