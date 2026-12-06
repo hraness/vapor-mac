@@ -52,12 +52,12 @@ struct DispatchBar: View {
                         onSubmit: { submitDispatch() },
                         onNotice: { store.showNotice(VaporNotice(tone: .warning, message: $0)) },
                         dictationPreview: store.dictationPreviewText,
+                        waveform: store.dictationLevels,
                         isDictating: store.isDictating,
-                        onDictationHoldChange: { held in
-                            if held {
-                                store.beginHoldToSpeak()
-                            } else {
-                                Task { await store.endHoldToSpeak() }
+                        onDictationHoldChange: { event in
+                            switch event {
+                            case .began: store.beginHoldToSpeak()
+                            case .ended(let submit): Task { await store.endHoldToSpeak(submit: submit) }
                             }
                         }
                     )

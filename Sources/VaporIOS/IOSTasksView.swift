@@ -220,12 +220,14 @@ struct IOSTasksView: View {
 // MARK: - New Task Sheet
 
 private struct IOSNewTaskSheet: View {
+    @Environment(\.scenePhase) private var scenePhase
     let store: IOSPoolStore
     let onClose: () -> Void
     @State private var prompt = ""
     @State private var dictation = RealtimeDictationEngine()
     @State private var speechStatus = ""
     @State private var installingSpeech = false
+    @State private var speechHold: UUID?
     @State private var sheetActive = true
     @State private var modelAvailable = ModelArtifactStore.shared.isParakeetInstalled()
     @State private var selectedHostId: String?
@@ -252,9 +254,22 @@ private struct IOSNewTaskSheet: View {
                             .font(VaporFont.regular(14))
                             .frame(minHeight: 110)
                         if !dictation.uncommittedPreview.isEmpty { Text(dictation.uncommittedPreview).foregroundStyle(VaporTheme.inkMuted) }
-                        Button(modelAvailable ? (dictation.isRecording ? "Finish dictation" : "Dictate prompt") : "Download speech model (632 MB)") {
-                            Task { await toggleDictation() }
-                        }.disabled(installingSpeech || dictation.isFinishing)
+                        if modelAvailable {
+                            HStack {
+                                VaporGlyphIcon(glyph: .mic)
+                                Text(dictation.isRecording ? "Release to insert" : "Hold to dictate")
+                                if dictation.isRecording { VaporVoiceWaveform(levels: dictation.waveformLevels) }
+                            }
+                            .font(VaporFont.regular(12))
+                            .padding(8).background(VaporTheme.fieldBg, in: RoundedRectangle(cornerRadius: 5))
+                            .contentShape(Rectangle())
+                            .onLongPressGesture(minimumDuration: .infinity, maximumDistance: 40, perform: {}, onPressingChanged: holdMicrophone)
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { holdMicrophone(speechHold == nil) }
+                        } else {
+                            Button("Download speech model (632 MB)") { Task { await installSpeech() } }
+                                .disabled(installingSpeech)
+                        }
                         if !speechStatus.isEmpty { Text(speechStatus).font(VaporFont.regular(11)) }
                     }
 
@@ -306,7 +321,7 @@ private struct IOSNewTaskSheet: View {
                             if ok { onClose() }
                         }
                     }
-                    .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.isBusy)
+                    .disabled(speechHold != nil || dictation.isFinishing || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.isBusy)
                 }
             }
             .overlay { VaporMenuOverlayHost(coordinator: menus) }
@@ -314,9 +329,12 @@ private struct IOSNewTaskSheet: View {
             .onChange(of: selectedHostId) { _, _ in
                 if let selectedProject, !availableProjects.contains(where: { $0.name == selectedProject }) { self.selectedProject = nil }
             }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { holdMicrophone(false) }
+            }
             .onDisappear {
                 sheetActive = false
-                if dictation.isRecording { Task { await dictation.finishRecording() } }
+                holdMicrophone(false)
             }
             .onAppear {
                 sheetActive = true
@@ -335,31 +353,48 @@ private struct IOSNewTaskSheet: View {
         }
     }
 
-    private func toggleDictation() async {
-        speechStatus = ""
+    private func installSpeech() async {
+        guard !installingSpeech else { return }
+        installingSpeech = true
+        defer { installingSpeech = false }
+        speechStatus = "Downloading speech model…"
         do {
-            if !modelAvailable {
-                installingSpeech = true
-                defer { installingSpeech = false }
-                speechStatus = "Downloading speech model…"
-                try await ModelArtifactStore.shared.installDictationModel()
-                modelAvailable = true
-                speechStatus = "Dictation is ready."
-            } else if dictation.isRecording {
-                _ = await dictation.finishRecording()
-                speechStatus = dictation.lastError ?? ""
-            } else {
-                guard await AVAudioApplication.requestRecordPermission(), sheetActive else {
-                    speechStatus = "Allow microphone access to dictate a prompt."
-                    return
-                }
-                let prefix = prompt
-                dictation.onTranscriptUpdate = { committed, _ in
-                    if !committed.isEmpty { prompt = prefix.isEmpty ? committed : prefix + " " + committed }
-                }
-                try dictation.startMicrophoneCapture()
-            }
+            try await ModelArtifactStore.shared.installDictationModel()
+            modelAvailable = true
+            speechStatus = "Dictation is ready."
         } catch { speechStatus = error.localizedDescription }
+    }
+
+    private func holdMicrophone(_ pressed: Bool) {
+        guard pressed else {
+            speechHold = nil
+            if dictation.isRecording {
+                Task {
+                    _ = await dictation.finishRecording()
+                    speechStatus = dictation.lastError ?? ""
+                }
+            }
+            return
+        }
+        guard sheetActive, speechHold == nil, !dictation.isFinishing, !dictation.isRecording else { return }
+        let hold = UUID()
+        speechHold = hold
+        speechStatus = ""
+        Task {
+            let allowed = await AVAudioApplication.requestRecordPermission()
+            guard sheetActive, speechHold == hold else { return }
+            guard allowed else {
+                speechHold = nil
+                speechStatus = "Allow microphone access to dictate a prompt."
+                return
+            }
+            let prefix = prompt
+            dictation.onTranscriptUpdate = { committed, _ in
+                if !committed.isEmpty { prompt = prefix.isEmpty ? committed : prefix + " " + committed }
+            }
+            do { try dictation.startMicrophoneCapture() }
+            catch { speechHold = nil; speechStatus = error.localizedDescription }
+        }
     }
 
 }

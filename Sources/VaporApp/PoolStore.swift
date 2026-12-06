@@ -154,10 +154,12 @@ final class PoolStore {
     var forumSnapshot = ForumSnapshot()
     var selectedForumThreadId: String?
     var forumFilter = ""
-    private var dictationPending = false
+    private var dictationPending: UUID?
     private var installingSpeech = false
     var isDictating = false
     var dictationPreviewText = ""
+    var dictationLevels: [Float] { dictationEngineInstance?.waveformLevels ?? [] }
+    @ObservationIgnored private var dictationTarget: (mode: RelayConnectionMode, host: String?)?
     @ObservationIgnored private var dictationPrefixBeforeHold = ""
     @ObservationIgnored private var dictationEngineInstance: RealtimeDictationEngine?
 
@@ -2149,7 +2151,7 @@ final class PoolStore {
     }
 
     func beginHoldToSpeak() {
-        guard !dictationPending, !isDictating, !installingSpeech, isConnected else { return }
+        guard dictationPending == nil, !isDictating, dictationEngineInstance?.isFinishing != true, !installingSpeech, isConnected else { return }
         guard ModelArtifactStore.shared.isParakeetInstalled() else {
             showNotice(VaporNotice(tone: .info, message: "Local dictation needs the Parakeet speech model (632 MB).",
                 primaryAction: VaporNoticeAction(label: "Download model") { [weak self] in
@@ -2167,11 +2169,14 @@ final class PoolStore {
             return
         }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
-            dictationPending = true
+            let request = UUID()
+            let target = (connectionMode, state.selectedHostId)
+            dictationPending = request
             Task {
                 let granted = await AVCaptureDevice.requestAccess(for: .audio)
-                guard dictationPending else { return }
-                dictationPending = false
+                guard dictationPending == request else { return }
+                dictationPending = nil
+                guard target == (connectionMode, state.selectedHostId) else { return }
                 if granted { beginHoldToSpeak() }
                 else { showNotice(VaporNotice(tone: .warning, message: "Allow microphone access to dictate a prompt.")) }
             }
@@ -2179,10 +2184,12 @@ final class PoolStore {
         }
         let engine = dictationEngineInstance ?? RealtimeDictationEngine()
         dictationEngineInstance = engine
+        dictationTarget = (connectionMode, state.selectedHostId)
         dictationPrefixBeforeHold = dispatchPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         dictationPreviewText = ""
         engine.onTranscriptUpdate = { [weak self] committed, preview in
-            guard let self else { return }
+            guard let self, self.dictationTarget?.mode == self.connectionMode,
+                  self.dictationTarget?.host == self.state.selectedHostId else { return }
             let prefix = self.dictationPrefixBeforeHold
             if !committed.isEmpty {
                 self.dispatchPrompt = prefix.isEmpty ? committed : "\(prefix) \(committed)"
@@ -2200,11 +2207,15 @@ final class PoolStore {
         }
     }
 
-    func endHoldToSpeak() async {
-        dictationPending = false
+    func endHoldToSpeak(submit: Bool = false) async {
+        dictationPending = nil
         guard isDictating else { return }
         isDictating = false
         let committed = await dictationEngineInstance?.finishRecording() ?? ""
+        let target = dictationTarget
+        dictationTarget = nil
+        dictationPreviewText = ""
+        guard target?.mode == connectionMode, target?.host == state.selectedHostId else { return }
         let prefix = dictationPrefixBeforeHold
         if !committed.isEmpty {
             dispatchPrompt = prefix.isEmpty ? committed : "\(prefix) \(committed)"
@@ -2212,8 +2223,8 @@ final class PoolStore {
         if let error = dictationEngineInstance?.lastError {
             showNotice(VaporNotice(tone: .warning, message: "Dictation failed. " + error))
         }
-        dictationPreviewText = ""
         recorder.record(level: .info, event: "dictation_finished", detail: "chars=\(committed.count)")
+        if submit, !committed.isEmpty, dictationEngineInstance?.lastError == nil, DispatchBar.canDispatch(self) { await dispatchTask() }
     }
 }
 

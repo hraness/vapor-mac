@@ -162,6 +162,9 @@ public final class RealtimeDictationEngine {
     public private(set) var committedText = ""
     public private(set) var uncommittedPreview = ""
     public private(set) var activeRecoveryFileURL: URL?
+    public private(set) var waveformLevels: [Float] = []
+    private var meterPeak: Float = 0
+    private var meterSamples = 0
 
     /// Combined prompt transcript (`committedText` + `uncommittedPreview`).
     public var liveTranscript: String {
@@ -243,6 +246,9 @@ public final class RealtimeDictationEngine {
         lastError = nil
         committedText = ""
         uncommittedPreview = ""
+        waveformLevels.removeAll(keepingCapacity: true)
+        meterSamples = 0
+        meterPeak = 0
         uncommittedSamples.removeAll(keepingCapacity: true)
         lastPreviewElapsedMs = 0
         totalIngestedSamples = 0
@@ -254,6 +260,17 @@ public final class RealtimeDictationEngine {
     /// recovery file, commits at `>= 3.5s` quiet troughs, and triggers `300 ms` rolling tail previews.
     public func ingestSamples(_ chunk: [Float]) async {
         guard isRecording, !chunk.isEmpty else { return }
+        // A 50 ms peak per bar keeps the meter tied to captured PCM and bounded in memory.
+        for sample in chunk {
+            meterPeak = max(meterPeak, abs(sample))
+            meterSamples += 1
+            if meterSamples == Self.sampleRate / 20 {
+                if waveformLevels.count == 24 { waveformLevels.removeFirst() }
+                waveformLevels.append(min(1, meterPeak.squareRoot()))
+                meterSamples = 0
+                meterPeak = 0
+            }
+        }
         uncommittedSamples.append(contentsOf: chunk)
         totalIngestedSamples += chunk.count
         writeRecoverySamples(chunk)

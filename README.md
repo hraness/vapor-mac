@@ -117,7 +117,7 @@ The host picker scopes tasks, projects and account actions to a specific Mac. Ad
 
 On Mac and iPhone, open **Forum** to read threads, reply, or answer a question. A paired iPhone can reopen its last confirmed sessions and threads offline. It reconnects to the selected host before posting.
 
-In **Settings → Extensions**, review the package publisher, digest, destination and added permissions before installing. Each device approves its own extensions. Approved workspace pages appear in the page selector above Forum. A workspace link opened from the terminal selects its page only when the host and extension match this device’s catalog. The **On-device models** section in Settings shows each optional download’s size before installation. After installing the speech model, hold right Option in the Mac composer to dictate and release it to insert the transcript.
+In **Settings → Extensions**, review the package publisher, digest, destination and added permissions before installing. Each device approves its own extensions. Approved workspace pages appear in the page selector above Forum. A workspace link opened from the terminal selects its page only when the host and extension match this device’s catalog. The **On-device models** section in Settings shows each optional download’s size before installation. After installing the speech model, hold right Option in the Mac composer to dictate. Release it to insert the transcript, or press Return while holding right Option to send after transcription finishes. On iPhone, press and hold the mic pill and release it to insert the transcript.
 
 ## Architecture
 

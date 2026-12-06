@@ -4,6 +4,12 @@ import AVFoundation
 import VaporMacCore
 @testable import VaporML
 
+private struct SilentTranscriber: TranscriberBackend {
+    let modelId = "meter-test"
+    let attribution: String? = nil
+    func transcribe(samples16kHz: [Float], isPartial: Bool) async throws -> String { "" }
+}
+
 final class LocalSpeechTests: XCTestCase, @unchecked Sendable {
     func testUnixSocketHealthAndRestartInSharedStateDirectory() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -40,6 +46,18 @@ final class LocalSpeechTests: XCTestCase, @unchecked Sendable {
         let response = await server.dispatchHTTP(method: "POST", path: "/v1/ml/transcribe",
             body: try JSONEncoder().encode(MLTranscribeRequest(pcmBase64: audio)))
         XCTAssertEqual(response.status, 503)
+    }
+
+    @MainActor
+    func testWaveformMeasuresPCMAndRetainsOnlyTheLatestTwentyFourBars() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let engine = RealtimeDictationEngine(backend: SilentTranscriber(), recoveryDirectoryURL: dir)
+        try engine.beginSyntheticSession()
+        await engine.ingestSamples(Array(repeating: 0, count: 24 * 800))
+        await engine.ingestSamples(Array(repeating: 0.25, count: 800))
+        XCTAssertEqual(engine.waveformLevels, Array(repeating: 0, count: 23) + [0.5])
+        _ = await engine.finishRecording()
     }
 
     func testMalformedAudioIsRejectedBeforeRecognition() async throws {
