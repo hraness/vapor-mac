@@ -3,6 +3,17 @@ import XCTest
 @testable import VaporMacCore
 
 final class SurfaceConnectionTests: XCTestCase, @unchecked Sendable {
+    func testSyncHintPreservesItsSequenceAndDoesNotApplyRowsToTheLiveHost() throws {
+        let bytes = Data(#"{"kind":"event","sequence":2,"body":{"type":"sync_delta","serverSeq":9007199254740993,"changes":[{"id":"foreign"}]}}"#.utf8)
+        let frame = try JSONDecoder().decode(SurfaceFrame.self, from: bytes)
+        guard case .syncDelta(let sequence) = frame.change else { return XCTFail("missing sync hint") }
+        XCTAssertEqual(sequence, 9_007_199_254_740_993)
+        var feed = SurfaceFeed(), state = PoolState()
+        let update = feed.apply(frame, state: &state, now: 100)
+        XCTAssertTrue(state.tasks.isEmpty)
+        XCTAssertFalse(update.confirmedTasks)
+    }
+
     func testResourceGenerationsAndEventOrderProtectConfirmedState() throws {
         var state = PoolState(), feed = SurfaceFeed()
         func apply(_ raw: String) throws -> SurfaceUpdate {

@@ -8,6 +8,7 @@ import VaporCoreBindings
 public struct SurfaceFrame: Decodable, Sendable {
     public enum Change: Sendable {
         case connecting, connected, reconnecting(Int, Double), stopped
+        case syncDelta(UInt64)
         case event(PoolEvent, host: String?)
         case snapshot(PoolSnapshot), tasks([TaskRecord]), projects([ProjectInfo]), hosts([HostSummary]), health(HealthResponse)
         case rejected(VaporClientError), ignored
@@ -35,6 +36,12 @@ public struct SurfaceFrame: Decodable, Sendable {
         case "reconnecting":
             change = .reconnecting(try box.decode(Int.self, forKey: .attempt), Double(try box.decode(UInt64.self, forKey: .delay)) / 1000)
         case "event":
+            enum EventKey: String, CodingKey { case type, serverSeq }
+            let header = try box.nestedContainer(keyedBy: EventKey.self, forKey: .body)
+            if try header.decode(String.self, forKey: .type) == "sync_delta" {
+                change = (try? header.decode(UInt64.self, forKey: .serverSeq)).map(Change.syncDelta) ?? .ignored
+                return
+            }
             change = .event(try box.decode(PoolEvent.self, forKey: .body), host: try box.decode(PoolEventOrigin.self, forKey: .body).hostId)
         case "http":
             let status = try box.decode(Int.self, forKey: .status)
@@ -113,7 +120,7 @@ public struct SurfaceFeed: Sendable {
         case .reconnecting(let attempt, let delay): state.connection = .reconnecting(attempt: attempt, nextRetrySecs: delay)
         case .stopped: PoolReducer.markDisconnected(state: &state)
         case .rejected(let error): update.accessError = error
-        case .ignored: break
+        case .ignored, .syncDelta: break
         default:
             guard !state.subscriptionRequired else { return update }
             switch frame.change {

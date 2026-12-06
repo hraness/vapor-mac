@@ -21,6 +21,7 @@ public actor PairedOfflineWorkspace {
     private var active: UUID?
     private var running = false
     private var hasMore = false
+    private var lastRelaySequence: UInt64 = 0
     private var revision: UInt64 = 0
     private var suspensionRevision: UInt64 = 0
     private var sleepTask: Task<Void, Error>?
@@ -123,6 +124,21 @@ public actor PairedOfflineWorkspace {
         sleepTask?.cancel()
     }
     #endif
+
+    /// The relay announces committed writes. Pull the authorized page using our own stored cursor.
+    public func wakeForRelay(through sequence: UInt64?) {
+        #if canImport(VaporCoreBindings)
+        guard active != nil else { return }
+        if let sequence {
+            guard sequence > lastRelaySequence else { return }
+            lastRelaySequence = sequence
+        } else {
+            lastRelaySequence = 0
+        }
+        revision &+= 1
+        sleepTask?.cancel()
+        #endif
+    }
 
     /// Syncs a bounded batch. Unconfirmed writes survive errors and background cancellation.
     public func synchronize() async throws {

@@ -56,6 +56,7 @@ final class IOSPoolStore {
     private var wsLoopTask: Task<Void, Never>?
     private var activeConnection: SurfaceConnection?
     private var sceneActive = false
+    private var activeReplica: PairedOfflineWorkspace?
     private var replicaTask: Task<Void, Never>?
     private var replicaSuspension: Task<Void, Never>?
     private var feed = SurfaceFeed()
@@ -161,6 +162,7 @@ final class IOSPoolStore {
         guard !isPreview, sceneActive, isSignedIn, !state.subscriptionRequired, replicaTask == nil else { return }
         let mode = client.mode, suspension = replicaSuspension
         guard let replica = try? PairedOfflineWorkspace.open(for: mode) else { return }
+        activeReplica = replica
         replicaTask = Task { [weak self] in
             await suspension?.value
             guard !Task.isCancelled, self?.client.mode == mode else { return }
@@ -186,6 +188,7 @@ final class IOSPoolStore {
     private func suspendReplica() {
         replicaTask?.cancel()
         replicaTask = nil
+        activeReplica = nil
         guard !isPreview, isSignedIn, let replica = try? PairedOfflineWorkspace.open(for: client.mode) else { return }
         replicaSuspension = Task { [weak self] in
             do { try await replica.suspendAccess() }
@@ -196,6 +199,7 @@ final class IOSPoolStore {
     private func stopConnection() {
         replicaTask?.cancel()
         replicaTask = nil
+        activeReplica = nil
         wsLoopTask?.cancel()
         activeConnection?.stop()
         wsLoopTask = nil
@@ -449,7 +453,7 @@ final class IOSPoolStore {
                     do {
                         guard let frame = try await connection.next() else { break }
                         guard let self, !Task.isCancelled, self.activeConnection === connection, self.client.mode == connection.mode else { return }
-                        self.receive(frame)
+                        await self.receive(frame)
                     } catch {
                         guard !Task.isCancelled else { return }
                         self?.recorder.record(level: .warn, event: "surface_frame_error", detail: error.localizedDescription)
@@ -466,7 +470,7 @@ final class IOSPoolStore {
         }
     }
 
-    private func receive(_ frame: SurfaceFrame) {
+    private func receive(_ frame: SurfaceFrame) async {
         let update = feed.apply(frame, state: &state, now: nowSecs)
         if update.needsBaseline { activeConnection?.refresh() }
         if case .httpError(statusCode: 403, _) = update.accessError {
@@ -476,9 +480,12 @@ final class IOSPoolStore {
         if let error = update.accessError, handleReadAccessError(error) { return }
         if update.confirmedTasks || (liveSessionsReceived && update.confirmedCatalog) { confirmSessions() }
         switch frame.change {
+        case .syncDelta(let sequence):
+            await activeReplica?.wakeForRelay(through: sequence)
         case .connected:
             if let shown = errorMessage, shown == connectionErrorMessage { errorMessage = nil }
             connectionErrorMessage = nil
+            await activeReplica?.wakeForRelay(through: nil)
         case .reconnecting(let attempt, _):
             recorder.record(level: .warn, event: "ios_ws_disconnected", detail: "attempt=\(attempt)")
         default: break
