@@ -28,6 +28,14 @@ final class InferenceTests: XCTestCase, @unchecked Sendable {
     } catch { XCTFail("Unexpected error: \(error)") }
   }
 
+  func testLargerMacUsesInstalledSmallerModelWithoutSubstitutingAnExplicitChoice() throws {
+    let large = LocalLLMRouter.selectModels(for: .init(physicalMemoryBytes: 36 << 30, isIOS: false))
+    XCTAssertEqual(try LocalLLMRouter.completionModel(nil, selection: large) { $0 == "gemma-4-e4b" }, "gemma-4-e4b")
+    XCTAssertEqual(try LocalLLMRouter.completionModel("inkling-2-mini", selection: large) { _ in false }, "inkling-2-mini")
+    let phone = LocalLLMRouter.selectModels(for: .init(physicalMemoryBytes: 8 << 30, isIOS: true))
+    XCTAssertThrowsError(try LocalLLMRouter.completionModel("gemma-4-26b-a4b", selection: phone) { _ in true })
+  }
+
   func testManifestInventoryIncludesInferenceFiles() throws {
     let catalog = try NativeModelCatalog.manifests()
     XCTAssertEqual(
@@ -92,7 +100,7 @@ final class InferenceTests: XCTestCase, @unchecked Sendable {
     case "gemma-4-e2b", "gemma-4-e4b", "gemma-4-26b-a4b", "inkling-2-mini":
       let response = try await engine.complete(
         .init(
-          prompt: "Answer with the name of the planet we live on.", maxTokens: 64, temperature: 0),
+          prompt: "Name the planet we live on. Answer in one word.", maxTokens: 12, temperature: 0),
         model: id)
       XCTAssertEqual(response.modelId, id)
       XCTAssertTrue(response.text.lowercased().contains("earth"), response.text)

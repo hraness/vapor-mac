@@ -9,9 +9,11 @@ public struct LocalModelDownload: Identifiable, Sendable {
         let store = ModelStore(root: ModelArtifactStore.shared.modelsRootURL)
         var manifests = try NativeModelCatalog.manifests()
         manifests["parakeet-ultra"] = ParakeetArtifacts.manifest
+        let drafter = try NativeModelCatalog.drafterManifest()
         return manifests.map { id, manifest in
-            Self(id: id, bytes: manifest.files.reduce(0) { $0 + $1.bytes },
-                 installed: store.installedEntry(for: manifest) != nil)
+            let parts = id == "inkling-2-mini" ? [manifest, drafter] : [manifest]
+            return Self(id: id, bytes: parts.flatMap(\.files).reduce(0) { $0 + $1.bytes },
+                        installed: parts.allSatisfy { store.installedEntry(for: $0) != nil })
         }.sorted { $0.id < $1.id }
     }
 

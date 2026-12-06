@@ -164,11 +164,27 @@ public final class LocalLLMRouter: @unchecked Sendable {
     return result
   }
 
+  /// A larger machine can use an already-installed smaller model. Explicit choices are preserved.
+  static func completionModel(_ requested: String?, selection: LocalModelSelection,
+                              installed: (String) -> Bool) throws -> String {
+    var supported = [selection.primaryLLM]
+    if let alternate = selection.alternateLLM { supported.append(contentsOf: [alternate, "gemma-4-e4b"]) }
+    if selection.primaryLLM != "gemma-4-e2b" { supported.append("gemma-4-e2b") }
+    if let requested {
+      guard supported.contains(requested) else { throw URLError(.badURL) }
+      return requested
+    }
+    return supported.first(where: installed) ?? selection.primaryLLM
+  }
+
   public func complete(_ request: MLCompleteRequest) async throws -> MLCompleteResponse {
     if endpointURL == nil {
-      let selected = activeSelection
-      let id = request.modelId ?? selected.primaryLLM
-      guard id == selected.primaryLLM || id == selected.alternateLLM else { throw URLError(.badURL) }
+      let catalog = try NativeModelCatalog.manifests()
+      let store = ModelStore(root: ModelArtifactStore.shared.modelsRootURL)
+      let id = try Self.completionModel(request.modelId, selection: activeSelection) { id in
+        guard let manifest = catalog[id] else { return false }
+        return store.installedEntry(for: manifest) != nil
+      }
       return try await NativeInference.shared.complete(request, model: id)
     }
     return try await infer("complete", request)

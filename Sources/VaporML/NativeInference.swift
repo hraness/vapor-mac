@@ -12,7 +12,11 @@ import VaporMacCore
 
 public enum NativeModelCatalog {
   public static func manifests() throws -> [String: ModelManifest] {
-    guard let url = Bundle.module.url(forResource: "model-catalog", withExtension: "json") else {
+    try readCatalog("model-catalog")
+  }
+
+  private static func readCatalog(_ resource: String) throws -> [String: ModelManifest] {
+    guard let url = Bundle.module.url(forResource: resource, withExtension: "json") else {
       throw CocoaError(.fileNoSuchFile)
     }
     return try JSONDecoder().decode([String: ModelManifest].self, from: Data(contentsOf: url))
@@ -23,9 +27,17 @@ public enum NativeModelCatalog {
     return manifest
   }
 
+  static func drafterManifest() throws -> ModelManifest {
+    guard let entry = try readCatalog("inkling-dspark")["dspark"] else { throw CocoaError(.fileReadCorruptFile) }
+    return entry
+  }
+
   public static func install(_ id: String) async throws {
     let store = ModelStore(root: ModelArtifactStore.shared.modelsRootURL)
     _ = try await ModelInstaller(store: store, manifest: manifest(id)).install()
+    if id == "inkling-2-mini" {
+      _ = try await ModelInstaller(store: store, manifest: drafterManifest()).install()
+    }
     try ModelArtifactStore.shared.recordInstalledModels()
   }
 }
@@ -37,7 +49,7 @@ actor NativeInference {
     case embed(EmbeddingGemma2Embedding)
     case clef(any Sendable)
     case cerebellum(Cerebellum)
-    case language(String, ModelContainer)
+    case language(String, ModelContainer, SpeculativeDecodingConfig?)
     case bonsai(URL)
   }
   private var loaded: Loaded?
@@ -175,24 +187,46 @@ actor NativeInference {
     defer { finish() }
     let start = ContinuousClock.now
     let model: ModelContainer
-    if case .language(let name, let cached) = loaded, name == id {
+    let speculation: SpeculativeDecodingConfig?
+    if case .language(let name, let cached, let configuration) = loaded, name == id {
+      speculation = configuration
       model = cached
     } else {
       unload()
-      model = try await VLMModelFactory.shared.loadContainer(
-        from: directory(id), using: LocalTokenizerLoader())
-      loaded = .language(id, model)
+      let target = try directory(id)
+      model = try await VLMModelFactory.shared.loadContainer(from: target, using: LocalTokenizerLoader())
+      speculation = id == "inkling-2-mini" ? try await loadInklingDrafter(target: target) : nil
+      loaded = .language(id, model, speculation)
     }
     let session = ChatSession(
-      model, instructions: request.systemPrompt,
+      model, instructions: request.systemPrompt, speculativeDecoding: speculation,
       generateParameters: GenerateParameters(
         maxTokens: request.maxTokens, temperature: Float(request.temperature)),
-      additionalContext: id == "inkling-2-mini" ? ["reasoning_effort": "none"] : nil)
+      additionalContext: id == "inkling-2-mini" ? ["reasoning_effort": "none"] : ["enable_thinking": false])
     let text = try await session.respond(to: request.prompt)
     let latency = (ContinuousClock.now - start).components
     return MLCompleteResponse(
       text: text, modelId: id,
       latencyMs: Double(latency.seconds) * 1e3 + Double(latency.attoseconds) * 1e-15)
+  }
+
+  /// The quantized verifier and the official DSpark sidecar have separate immutable receipts.
+  private func loadInklingDrafter(target: URL) async throws -> SpeculativeDecodingConfig? {
+    let store = ModelStore(root: ModelArtifactStore.shared.modelsRootURL)
+    guard let sidecar = try store.verifiedEntry(for: NativeModelCatalog.drafterManifest()) else { return nil }
+    let fm = FileManager.default
+    let overlay = fm.temporaryDirectory.appendingPathComponent("vapor-dspark-" + UUID().uuidString)
+    try fm.createDirectory(at: overlay, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? fm.removeItem(at: overlay) }
+    let files = try NativeModelCatalog.manifest("inkling-2-mini").files
+    for file in files {
+      try fm.createSymbolicLink(at: overlay.appendingPathComponent(file.path),
+                                withDestinationURL: target.appendingPathComponent(file.path))
+    }
+    try fm.createSymbolicLink(at: overlay.appendingPathComponent("mtp.safetensors"),
+                              withDestinationURL: sidecar.appendingPathComponent("mtp.safetensors"))
+    let drafter = try await MTPDrafterModelFactory.visionLanguage.loadContainer(from: overlay, using: LocalTokenizerLoader())
+    return try SpeculativeDecodingConfig(mtpDrafter: drafter, blockSize: 8)
   }
 
   func icon(_ request: MLIconRequest, fallback: LocalIconGenerator) throws -> MLIconResponse {
