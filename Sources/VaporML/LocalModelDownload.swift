@@ -1,5 +1,4 @@
 import Foundation
-import HranessModels
 
 public struct LocalModelDownload: Identifiable, Sendable {
     public let id: String

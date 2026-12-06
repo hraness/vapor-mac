@@ -3,8 +3,8 @@ import ClefFlash
 import CoreGraphics
 import CryptoKit
 import Foundation
-import HranessModels
 import ImageIO
+import MLX
 import MLXLMCommon
 import MLXVLM
 import Tokenizers
@@ -54,8 +54,30 @@ actor NativeInference {
     busy = false
     eviction = Task {
       do { try await Task.sleep(for: .seconds(150)) } catch { return }
-      loaded = nil
+      unload()
     }
+  }
+
+  private func unload() {
+    guard loaded != nil else { return }
+    loaded = nil
+    Memory.clearCache()
+  }
+
+  private func prepareKernels() throws {
+    guard GPU.metallib == nil else { return }
+    let bundles = [Bundle.main, Bundle.module] + Bundle.allBundles
+    for bundle in bundles {
+      let directories = [bundle.resourceURL, bundle.bundleURL, bundle.bundleURL.deletingLastPathComponent()].compactMap { $0 }
+      for directory in directories {
+        let container = directory.appendingPathComponent("mlx-swift_Cmlx.bundle", isDirectory: true)
+        if let library = Bundle(url: container)?.url(forResource: "default", withExtension: "metallib") {
+          GPU.metallib = library
+          return
+        }
+      }
+    }
+    throw ModelArtifactStore.ArtifactError.missingArtifact("MLX Metal kernels")
   }
 
   private func directory(_ id: String) throws -> URL {
@@ -64,6 +86,7 @@ actor NativeInference {
     guard let url = try store.verifiedEntry(for: manifest) else {
       throw ModelArtifactStore.ArtifactError.missingArtifact(id)
     }
+    try prepareKernels()
     return url
   }
 
@@ -77,7 +100,7 @@ actor NativeInference {
     if case .embed(let cached) = loaded {
       model = cached
     } else {
-      loaded = nil
+      unload()
       model = try await EmbeddingGemma2Embedding(
         modelDirectory: directory("embeddinggemma-2"),
         tokenizerLoader: LocalTokenizerLoader())
@@ -109,7 +132,7 @@ actor NativeInference {
     if case .cerebellum(let cached) = loaded {
       model = cached
     } else {
-      loaded = nil
+      unload()
       model = try await Cerebellum(directory: directory("cerebellum-2b"))
       loaded = .cerebellum(model)
     }
@@ -124,7 +147,7 @@ actor NativeInference {
     if case .clef(let cached) = loaded, let reused = cached as? ClefFlashManager {
       manager = reused
     } else {
-      loaded = nil
+      unload()
       manager = try await ClefFlashManager.load(from: directory("clef-flash-9b"))
       loaded = .clef(manager)
     }
@@ -155,7 +178,7 @@ actor NativeInference {
     if case .language(let name, let cached) = loaded, name == id {
       model = cached
     } else {
-      loaded = nil
+      unload()
       model = try await VLMModelFactory.shared.loadContainer(
         from: directory(id), using: LocalTokenizerLoader())
       loaded = .language(id, model)
@@ -183,7 +206,7 @@ actor NativeInference {
       if try store.installedEntry(for: NativeModelCatalog.manifest("bonsai-image")) == nil {
         return try fallback.generateResponse(request)
       }
-      loaded = nil
+      unload()
       url = try directory("bonsai-image")
       loaded = .bonsai(url)
     }

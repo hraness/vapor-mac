@@ -30,6 +30,8 @@ targets:
       path: VaporIOS.entitlements
       properties:
         aps-environment: $(APNS_ENVIRONMENT)
+        com.apple.security.application-groups:
+          - group.com.hraness.models
     info:
       path: Info.plist
       properties:

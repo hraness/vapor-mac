@@ -2,14 +2,6 @@
   "originHash" : "07a72174d9c92d56b7ed689316eba40b290f564cf5c1aa4acac0161e2fc37264",
   "pins" : [
     {
-      "identity" : "app-foundation",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/vaportown/app-foundation.git",
-      "state" : {
-        "revision" : "d9da79f257d7ea59daba2ec0048411d15476e46f"
-      }
-    },
-    {
       "identity" : "eventsource",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/mattt/EventSource.git",

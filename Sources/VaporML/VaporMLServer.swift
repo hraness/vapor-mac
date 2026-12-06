@@ -196,7 +196,15 @@ public final class VaporMLServer: @unchecked Sendable {
         } catch {
             let msg = (try? JSONSerialization.data(withJSONObject: ["error": error.localizedDescription]))
                 ?? Data(#"{"error":"bad request"}"#.utf8)
-            return ((error is ModelArtifactStore.ArtifactError || error is URLError) ? 503 : 400, "application/json", msg)
+            let status: Int
+            if let transport = error as? URLError {
+                status = transport.code == .badURL ? 400 : 503
+            } else if error is ModelArtifactStore.ArtifactError || error is ModelStoreError {
+                status = 503
+            } else {
+                status = 400
+            }
+            return (status, "application/json", msg)
         }
     }
 

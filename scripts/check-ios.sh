@@ -8,13 +8,18 @@ xcodegen generate --spec project.yml
 python3 - <<'PY'
 import plistlib
 with open('VaporIOS.entitlements', 'rb') as f:
-    assert plistlib.load(f)['aps-environment'] == '$(APNS_ENVIRONMENT)', 'XcodeGen dropped APNs entitlement'
+    signing = plistlib.load(f)
+assert signing['aps-environment'] == '$(APNS_ENVIRONMENT)', 'XcodeGen dropped APNs entitlement'
+assert signing['com.apple.security.application-groups'] == ['group.com.hraness.models']
 with open('Info.plist', 'rb') as f:
     info = plistlib.load(f)
 assert info['CFBundleVersion'] == '$(CURRENT_PROJECT_VERSION)'
 assert info['CFBundleShortVersionString'] == '$(MARKETING_VERSION)'
 PY
-xcodebuild -quiet -project VaporIOS.xcodeproj -scheme VaporIOS \
+# The generated app project consumes the same transitive pins as the Mac product.
+mkdir -p VaporIOS.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+cp "$ROOT_DIR/Package.resolved" VaporIOS.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+xcodebuild -onlyUsePackageVersionsFromResolvedFile -quiet -project VaporIOS.xcodeproj -scheme VaporIOS \
   -configuration "$CONFIGURATION" -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath "$BUILD_DIR" CODE_SIGNING_ALLOWED=NO build
 python3 - "$BUILD_DIR/Build/Products/$CONFIGURATION-iphonesimulator/Vapor.app/Info.plist" "$CONFIGURATION" <<'PY'

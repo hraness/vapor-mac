@@ -22,6 +22,11 @@ struct IOSSettingsView: View {
         NavigationStack {
             List {
                 Section { LocalModelSettings() }
+                Section {
+                    SignedRegistryView(client: store.client, hostId: store.state.selectedHostId,
+                                       hostName: store.state.hostName(for: store.state.selectedHostId), enabled: store.isSignedIn && !store.isPreview)
+                        .id(ForumConnection(mode: store.client.mode, hostId: store.state.selectedHostId))
+                }
                 Section("Vapor Account") {
                     HStack {
                         Text("Email")

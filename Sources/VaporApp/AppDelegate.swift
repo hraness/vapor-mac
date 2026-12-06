@@ -3,6 +3,7 @@ import Darwin
 import Sparkle
 import SwiftUI
 import VaporMacCore
+import VaporML
 import VaporUI
 
 /// Borderless Raycast/Linear-style floating panel anchored below the menu bar status item.
@@ -86,6 +87,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     static func main() {
+        if CommandLine.arguments.dropFirst().elementsEqual(["--dictate-prompt"]) {
+            Task { @MainActor in Foundation.exit(await TerminalDictation.run()) }
+            dispatchMain()
+        }
         VaporFonts.register()
         let app = NSApplication.shared
 

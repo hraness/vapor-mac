@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import MLX
 import VaporMacCore
 import XCTest
 
@@ -45,6 +46,7 @@ final class InferenceTests: XCTestCase, @unchecked Sendable {
     guard let id = env["VAPOR_QUALIFY_MODEL"], env["VAPOR_MODELS_DIR"] != nil else {
       throw XCTSkip("Requires a designated model and qualification store")
     }
+    if let library = env["VAPOR_QUALIFY_METALLIB"] { GPU.metallib = URL(fileURLWithPath: library) }
     let engine = NativeInference.shared
     switch id {
     case "embeddinggemma-2":

@@ -1,4 +1,3 @@
-import HranessModels
 import Foundation
 
 // SHA-256 manifest for the pinned FluidInference/parakeet-ultra-coreml revision.

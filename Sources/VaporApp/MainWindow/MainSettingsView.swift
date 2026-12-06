@@ -72,6 +72,10 @@ struct MainSettingsView: View {
             scrolling {
                 ExtensionsSection(store: store)
                     .padding(.horizontal, VaporTheme.horizontalMargin)
+                SignedRegistryView(client: store.client, hostId: store.state.selectedHostId,
+                                   hostName: store.state.hostName(for: store.state.selectedHostId), enabled: store.isConnected)
+                    .id(ForumConnection(mode: store.connectionMode, hostId: store.state.selectedHostId))
+                    .padding(VaporTheme.horizontalMargin)
             }
         case .activity:
             ActivityView(store: store)

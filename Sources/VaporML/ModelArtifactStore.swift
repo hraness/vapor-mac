@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import HranessModels
 import VaporMacCore
 
 /// Shared on-device model & content-addressed artifact store (`HranessModels` App Group).
@@ -64,7 +63,7 @@ public final class ModelArtifactStore: @unchecked Sendable {
            !override.isEmpty {
             return URL(fileURLWithPath: override, isDirectory: true)
         }
-        return ModelStoreLocation.resolve().root
+        return ModelStoreLocation.root()
     }
 
     public static func resolveDefaultBlobsRootURL(
@@ -101,7 +100,7 @@ public final class ModelArtifactStore: @unchecked Sendable {
     public func recordInstalledModels() throws {
         let store = ModelStore(root: modelsRootURL)
         let available = Array(try NativeModelCatalog.manifests().values) + [ParakeetArtifacts.manifest]
-        try store.recordUses(appIdentifier: "town.vapor.app", manifests: available.filter { store.installedEntry(for: $0) != nil })
+        try store.recordUses(appIdentifier: "town.vapor.app", manifests: available)
     }
 
     // MARK: - SHA-256 & Atomic `.partial` Staging

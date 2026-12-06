@@ -136,8 +136,8 @@ fi
 
 if [[ -z "$BINARY_PATH" ]]; then
   echo "Building Vapor (release)..."
-  swift build --package-path "$ROOT_DIR" -c release --product Vapor
-  BIN_DIR="$(swift build --package-path "$ROOT_DIR" -c release --show-bin-path)"
+  swift build --build-system swiftbuild --package-path "$ROOT_DIR" -c release --product Vapor
+  BIN_DIR="$(swift build --build-system swiftbuild --package-path "$ROOT_DIR" -c release --show-bin-path)"
   BINARY_PATH="$BIN_DIR/Vapor"
 fi
 
@@ -192,13 +192,27 @@ for bundle in VaporMac_VaporApp VaporMac_VaporML VaporMac_BonsaiEngine VaporMac_
   [[ -d "$source_bundle" ]] || { echo "Missing SwiftPM resources: $bundle.bundle" >&2; exit 1; }
   ditto "$source_bundle" "$OUT_PATH/Contents/Resources/$bundle.bundle"
 done
-python3 "$ROOT_DIR/scripts/build-mlx-kernels.py" "$OUT_PATH/Contents/Resources/mlx-swift_Cmlx.bundle"
+shader_bundle="$PRODUCT_DIR/mlx-swift_Cmlx.bundle"
+[[ -d "$shader_bundle" ]] || shader_bundle="$PRODUCT_DIR/../Resources/mlx-swift_Cmlx.bundle"
+if [[ -s "$shader_bundle/Contents/Resources/default.metallib" ]]; then
+  ditto "$shader_bundle" "$OUT_PATH/Contents/Resources/mlx-swift_Cmlx.bundle"
+else
+  # An explicitly supplied executable may come from the command-line-only build engine.
+  python3 "$ROOT_DIR/scripts/build-mlx-kernels.py" "$OUT_PATH/Contents/Resources/mlx-swift_Cmlx.bundle"
+fi
 # Ship license and notice files alongside the code whose weights remain optional.
 LICENSES="$OUT_PATH/Contents/Resources/ThirdPartyLicenses"
 mkdir -p "$LICENSES"
 for checkout in "$ROOT_DIR"/.build/checkouts/*; do
   [[ -d "$checkout" ]] || continue
   prefix="$(basename "$checkout")"
+  # Stale local checkouts must never enter a distributed app.
+  python3 - "$ROOT_DIR/Package.resolved" "$prefix" <<'PYCODE' || continue
+import json, sys
+with open(sys.argv[1]) as stream:
+    pins = {pin["identity"] for pin in json.load(stream)["pins"]}
+raise SystemExit(sys.argv[2].lower() not in pins)
+PYCODE
   for notice in "$checkout"/LICENSE* "$checkout"/NOTICE*; do
     [[ -f "$notice" ]] || continue
     cp "$notice" "$LICENSES/$prefix-$(basename "$notice")"

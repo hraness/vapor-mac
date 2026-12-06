@@ -201,23 +201,30 @@ public struct VaporClient: Sendable {
     // MARK: - Pure Request Builders for ML, Forum, Blobs & D1/R2 Sync (Linux + macOS + iOS)
 
     public func buildMLTranscribeRequest(_ payload: MLTranscribeRequest) throws -> URLRequest {
-        try buildRequest(method: "POST", path: "/v1/ml/transcribe", body: JSONEncoder().encode(payload))
+        try buildMLRequest("transcribe", payload)
     }
 
     public func buildMLEmbedRequest(_ payload: MLEmbedRequest) throws -> URLRequest {
-        try buildRequest(method: "POST", path: "/v1/ml/embed", body: JSONEncoder().encode(payload))
+        try buildMLRequest("embed", payload)
     }
 
     public func buildMLDecideRequest(_ payload: MLDecideRequest) throws -> URLRequest {
-        try buildRequest(method: "POST", path: "/v1/ml/decide", body: JSONEncoder().encode(payload))
+        try buildMLRequest("decide", payload)
     }
 
     public func buildMLCompleteRequest(_ payload: MLCompleteRequest) throws -> URLRequest {
-        try buildRequest(method: "POST", path: "/v1/ml/complete", body: JSONEncoder().encode(payload))
+        try buildMLRequest("complete", payload)
     }
 
     public func buildMLIconRequest(_ payload: MLIconRequest) throws -> URLRequest {
-        try buildRequest(method: "POST", path: "/v1/ml/icon", body: JSONEncoder().encode(payload))
+        try buildMLRequest("icon", payload)
+    }
+
+    private func buildMLRequest<T: Encodable>(_ operation: String, _ payload: T) throws -> URLRequest {
+        var request = try buildRequest(method: "POST", path: "/v1/ml/" + operation, body: JSONEncoder().encode(payload))
+        // The first Clef request also compiles its Core ML packages on this device.
+        request.timeoutInterval = operation == "decide" || operation == "complete" ? 180 : 60
+        return request
     }
 
     public func buildForumSnapshotRequest(project: String? = nil, hostId: String? = nil) throws -> URLRequest {
@@ -502,6 +509,31 @@ public struct VaporClient: Sendable {
 
     public func mlGenerateIcon(_ payload: MLIconRequest) async throws -> MLIconResponse {
         try await executeDecoded(buildMLIconRequest(payload))
+    }
+
+    public func registry(hostId: String?) async throws -> [RegistryPackage] {
+        let index: RegistryIndex = try await executeDecoded(buildRequest(method: "GET", path: "/v1/registry", queryItems: hostQuery(hostId)))
+        guard index.schema == 1 else { throw RegistryError.version }
+        return index.packages
+    }
+
+    public func previewPackage(_ package: RegistryPackage, hostId: String?) async throws -> RegistryPreview {
+        let payload = ["id": package.id, "version": package.version, "sha256": package.sha256]
+        let preview: RegistryPreview = try await executeDecoded(buildRequest(method: "POST", path: "/v1/registry/preview",
+            queryItems: hostQuery(hostId), body: JSONEncoder().encode(payload)))
+        guard package.matches(preview) else { throw RegistryError.mismatchedPackage }
+        _ = try preview.grants()
+        return preview
+    }
+
+    public func installApprovedPackage(_ preview: RegistryPreview, hostId: String?) async throws {
+        _ = try preview.grants()
+        let payload: [String: JSONValue] = ["id": .string(preview.id), "version": .string(preview.version),
+            "sha256": .string(preview.sha256), "approval_token": .string(preview.approvalToken), "approve_permissions": true]
+        let result: RegistryPreview = try await executeDecoded(buildRequest(method: "POST", path: "/v1/registry/install",
+            queryItems: hostQuery(hostId), body: JSONEncoder().encode(payload)))
+        guard result.sha256 == preview.sha256, result.publisher == preview.publisher, result.id == preview.id,
+              result.version == preview.version else { throw RegistryError.mismatchedPackage }
     }
 
     public func fetchForumSnapshot(project: String? = nil, hostId: String? = nil) async throws -> ForumSnapshot {
