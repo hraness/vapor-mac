@@ -99,6 +99,13 @@ targets.append(.testTarget(name: "VaporMLTests", dependencies: ["VaporML", "Vapo
 targets.append(.testTarget(name: "VaporAppTests", dependencies: ["VaporApp"]))
 #endif
 
+// Keep diagnostics strict on shipped Swift sources and their tests. Passing
+// -warnings-as-errors to every dependency conflicts with Xcode's package-level
+// -suppress-warnings on some supported SwiftBuild releases.
+for target in targets where target.type != .binary && target.name != "WhistleRuntime" {
+    target.swiftSettings = (target.swiftSettings ?? []) + [.treatAllWarnings(as: .error)]
+}
+
 let package = Package(
     name: "VaporMac",
     platforms: [

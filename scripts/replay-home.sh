@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${RA_WALK_DIR:-$ROOT_DIR/dist/home-journey}"
 mkdir -p "$OUT_DIR"
 source "$ROOT_DIR/scripts/apple-toolchain.sh"
-vapor_swift_build --package-path "$ROOT_DIR" --disable-sandbox -Xswiftc -warnings-as-errors
+vapor_swift_build --package-path "$ROOT_DIR" --disable-sandbox
 PRODUCT_DIR="$(vapor_swift_build --package-path "$ROOT_DIR" --show-bin-path)"
 VAPOR_DAEMON_URL="http://127.0.0.1:7845" \
 VAPOR_BROWSER_URL="http://127.0.0.1:7846" \

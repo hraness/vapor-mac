@@ -9,7 +9,7 @@ LOG_DIR="$(mktemp -d)"
 trap 'rm -rf "$LOG_DIR"' EXIT
 mkdir -p "$OUT_DIR"
 source "$ROOT_DIR/scripts/apple-toolchain.sh"
-vapor_swift_build --package-path "$ROOT_DIR" --disable-sandbox -Xswiftc -warnings-as-errors
+vapor_swift_build --package-path "$ROOT_DIR" --disable-sandbox
 PRODUCT_DIR="$(vapor_swift_build --package-path "$ROOT_DIR" --show-bin-path)"
 VAPOR_MAC_LOG_PATH="$LOG_DIR/vapor-mac.jsonl" \
 VAPOR_MAC_STATE_PATH="$LOG_DIR/vapor-mac-state.json" \
