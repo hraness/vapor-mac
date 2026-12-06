@@ -384,8 +384,21 @@ public struct VaporClient: Sendable {
 
     public func fetchSessionHistory(hostId: String?, query: String, before: SessionHistoryCursor?) async throws -> SessionHistoryPage {
         let request = try buildSessionHistoryRequest(hostId: hostId, query: query, before: before)
-        let data = try await executeRaw(request)
-        guard data.count <= 512 * 1024 else { throw VaporClientError.invalidResponse }
+        let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
+        guard let http = response as? HTTPURLResponse else { throw VaporClientError.invalidResponse }
+        let success = (200...299).contains(http.statusCode)
+        let cap = success ? 512 * 1024 : 4096
+        if success && response.expectedContentLength > cap { throw VaporClientError.invalidResponse }
+        var data = Data()
+        for try await byte in bytes {
+            if data.count == cap {
+                if success { throw VaporClientError.invalidResponse }
+                break
+            }
+            data.append(byte)
+        }
+        guard success else { throw Self.classifyHTTPError(statusCode: http.statusCode, data: data) }
         let page = try JSONDecoder().decode(SessionHistoryPage.self, from: data)
         let ids = Set(page.tasks.map(\.id))
         guard page.tasks.count <= 25, ids.count == page.tasks.count, Set(page.previewIds).isSubset(of: ids),

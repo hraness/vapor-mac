@@ -21,6 +21,35 @@ final class SessionHistoryTests: XCTestCase {
         XCTAssertFalse(SessionHistoryCursor(updatedAtSecs: "+1", id: "old").isValid)
     }
 
+    func testAccountSwitchDiscardsOversizedDraftAndLateHistoricalResult() throws {
+        var browser = SessionHistoryBrowser(hostID: "old")
+        let oldRevision = browser.revision
+        let raw = Data(#"{"tasks":[{"id":"private","updated_at_secs":99,"title":"Old","project":"one","prompt":"earlier"}],"next_cursor":null}"#.utf8)
+        let earlier = try JSONDecoder().decode(SessionHistoryPage.self, from: raw)
+        XCTAssertEqual(earlier.previewIds, [])
+        browser.complete(.success(earlier), revision: oldRevision)
+        browser.displayed = earlier.tasks.first
+        browser.cursors = [SessionHistoryCursor(updatedAtSecs: "99", id: "private")]
+        browser.query = String(repeating: "界", count: 200)
+        browser.selectHost("new")
+        browser.complete(.success(earlier), revision: oldRevision)
+        browser.complete(.failure(URLError(.cancelled)), revision: oldRevision)
+        XCTAssertNil(browser.page)
+        XCTAssertNil(browser.displayed)
+        XCTAssertNil(browser.error)
+        XCTAssertEqual(browser.query, "")
+        XCTAssertTrue(browser.cursors.isEmpty)
+        XCTAssertEqual(browser.hostID, "new")
+    }
+
+    func testStaleReleaseCannotDropDifferentOwnerOfSameHostToken() {
+        let lease = Lease(token: 9, sessionId: "current", hostId: "studio", accountId: "work", provider: .codex,
+                          tier: .frontier, acquiredAtSecs: 11, expiresAtSecs: 99)
+        var state = PoolState(leases: [lease])
+        _ = PoolReducer.reduce(state: &state, event: .leaseReleased(token: 9, sessionId: "old"), nowSecs: 12, hostId: "studio")
+        XCTAssertEqual(state.leases, [lease])
+    }
+
     #if canImport(VaporCoreBindings)
     func testNativePoolSnapshotAndWorktreesPreserveHostSeparation() throws {
         let a = AccountRecord(id: "same", label: "One", provider: .codex, hostId: "a", readiness: .ready)

@@ -186,7 +186,7 @@ fi
 # SwiftPM may nest resource bundles in the built tool's resources directory.
 # Admit model metadata and compiled Metal kernels before signing the application.
 PRODUCT_DIR="$(dirname "$BINARY_PATH")"
-for bundle in VaporMac_VaporApp VaporMac_VaporML VaporMac_BonsaiEngine VaporMac_ClefFlash VaporMac_WhistleEngine swift-transformers_Hub swift-crypto_Crypto FluidAudio_LuxTtsG2pResources; do
+for bundle in VaporMac_VaporApp VaporMac_VaporML VaporMac_BonsaiEngine VaporMac_ClefFlash VaporMac_WhistleEngine swift-transformers_Hub swift-crypto_Crypto; do
   source_bundle="$PRODUCT_DIR/$bundle.bundle"
   [[ -d "$source_bundle" ]] || source_bundle="$PRODUCT_DIR/../Resources/$bundle.bundle"
   [[ -d "$source_bundle" ]] || { echo "Missing SwiftPM resources: $bundle.bundle" >&2; exit 1; }

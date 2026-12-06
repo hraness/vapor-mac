@@ -791,8 +791,8 @@ public enum PoolReducer {
                 state.leases.append(lease)
             }
 
-        case .leaseReleased(let token, _):
-            state.leases.removeAll { $0.token == token && (hostId == nil || $0.hostId == hostId) }
+        case .leaseReleased(let token, let session):
+            state.leases.removeAll { $0.token == token && $0.sessionId == session && (hostId == nil || $0.hostId == hostId) }
 
         case .accountUpdated(var account):
             if let hostId { account.hostId = hostId }

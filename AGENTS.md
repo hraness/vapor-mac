@@ -16,6 +16,8 @@
 - The bundled browser comes only from `Resources/Builtins/browser-release.json`. To move it, update the pin (version, source commit, asset digest) and `LocalBrowserDiscovery.pinnedVersion` together; `scripts/stage-browser-release.py` admits the release and `scripts/verify-embedded-browser.py` checks the shipped bytes.
 - After the release run passes, install the zip to `/Applications`, relaunch, and check codesign, Gatekeeper and `vapor doctor`.
 
+Apple targets use SwiftPM 6.2+ package traits to link only FluidAudio speech recognition. The Foundation-only client remains available to the Swift 6.0 Linux CI image through its versioned manifest.
+
 The iOS release target can be linked for real arm64 devices without installing on one. Run `bash scripts/check-ios.sh Release device` on the `mac-native` lane to validate the device SDK slice, Metal kernels, third-party notices and production APNs configuration. Use `bash scripts/check-ios.sh Debug` for the simulator app consumed by journeys.
 
 ## Architecture & Linux-First CI
