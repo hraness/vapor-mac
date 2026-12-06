@@ -187,7 +187,7 @@ fi
 # SwiftPM may nest resource bundles in the built tool's resources directory.
 # Admit model metadata and compiled Metal kernels before signing the application.
 PRODUCT_DIR="$(dirname "$BINARY_PATH")"
-for bundle in VaporMac_VaporApp VaporMac_VaporML VaporMac_BonsaiEngine VaporMac_ClefFlash VaporMac_WhistleEngine swift-transformers_Hub swift-crypto_Crypto; do
+for bundle in VaporMac_VaporApp VaporMac_VaporML VaporMac_BonsaiEngine VaporMac_ClefFlash VaporMac_WhistleEngine FluidAudio_LuxTtsG2pResources swift-transformers_Hub swift-crypto_Crypto; do
   source_bundle="$PRODUCT_DIR/$bundle.bundle"
   [[ -d "$source_bundle" ]] || source_bundle="$PRODUCT_DIR/../Resources/$bundle.bundle"
   [[ -d "$source_bundle" ]] || { echo "Missing SwiftPM resources: $bundle.bundle" >&2; exit 1; }
@@ -369,14 +369,7 @@ codesign --verify --deep --strict --verbose=2 "$OUT_PATH"
 if [[ "$PRESERVE_BROWSER_SIGNATURE" -eq 1 ]]; then
   python3 "$ROOT_DIR/scripts/verify-embedded-browser.py" "$BROWSER_APP" "$OUT_PATH/Contents/Helpers/VaporBrowser.app"
 fi
-if [[ -e "$FINAL_PATH" ]]; then
-  mv "$FINAL_PATH" "$STAGE/previous.app"
-fi
-if ! mv "$OUT_PATH" "$FINAL_PATH"; then
-  if [[ -e "$STAGE/previous.app" ]] && ! mv "$STAGE/previous.app" "$FINAL_PATH"; then
-    trap - EXIT
-    echo "Previous bundle retained at $STAGE/previous.app" >&2
-  fi
-  exit 1
-fi
+# Both bundle paths are on the destination volume. An interrupted replacement
+# leaves either the previous complete app or the validated candidate installed.
+python3 "$ROOT_DIR/scripts/publish-app-bundle.py" "$OUT_PATH" "$FINAL_PATH"
 echo "Successfully bundled $FINAL_PATH"
