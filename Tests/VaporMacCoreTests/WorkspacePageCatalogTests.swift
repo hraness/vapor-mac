@@ -1,8 +1,8 @@
 import XCTest
 @testable import VaporMacCore
 
-final class WorkspacePageCatalogTests: XCTestCase {
-    @MainActor func testOfflineCatalogKeepsRenderingOnTheDeviceWhenTheHostRecovers() async throws {
+final class WorkspacePageCatalogTests: XCTestCase, @unchecked Sendable {
+    func testOfflineCatalogKeepsRenderingOnTheDeviceWhenTheHostRecovers() async throws {
         let id = "notes"
         let local = InstalledWorkspacePage(id: id, title: "My notes", pluginId: "device/notes")
         let other = InstalledWorkspacePage(id: id, title: "Host notes", pluginId: "host/notes")
@@ -18,7 +18,7 @@ final class WorkspacePageCatalogTests: XCTestCase {
         } catch WorkspacePageError.unavailable { }
     }
 
-    @MainActor func testLoopbackSelectionPreservesItsOriginOnFailure() async throws {
+    func testLoopbackSelectionPreservesItsOriginOnFailure() async throws {
         let page = InstalledWorkspacePage(id: "notes", title: "Host notes", pluginId: "host/notes")
         let catalog = try await WorkspacePageCatalog.load(host: { [page] }, device: { [.forum] })
         XCTAssertEqual(catalog.origin, .loopback)

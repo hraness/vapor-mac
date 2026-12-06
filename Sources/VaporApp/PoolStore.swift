@@ -64,6 +64,7 @@ final class PoolStore {
     var state = PoolState()
     var page: PopoverPage = .pool
     var selectedTab: MainTab = .home
+    var workspacePageHandoff: WorkspacePageHandoff?
     var dispatchPrompt = ""
     /// Files, images and long pasted text attached to the prompt being written.
     var composerAttachments: [ComposerAttachment] = []

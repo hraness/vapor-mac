@@ -29,6 +29,8 @@ final class IOSPoolStore {
     var confirmedCache: PairedDeviceCache? {
         isPreview || state.subscriptionRequired ? nil : PairedDeviceCache(mode: client.mode)
     }
+    var workspacePageHandoff: WorkspacePageHandoff?
+    private var openPageTask: Task<Void, Never>?
     var selectedTab: IOSTab = .tasks
     var inspectedTaskIdentity: String?
     var pushTaskId: String?
@@ -348,6 +350,19 @@ final class IOSPoolStore {
     func handlePushRegistrationError(_ message: String) {
         pushError = message
         recorder.record(level: .warn, event: "apns_registration_error", detail: message)
+    }
+
+    func openWorkspaceURL(_ url: URL) {
+        guard !isPreview, isSignedIn, !state.subscriptionRequired, let link = WorkspacePageLink(url) else { return }
+        openPageTask?.cancel()
+        let target = client
+        openPageTask = Task { @MainActor [weak self] in
+            guard let self, await target.canOpenWorkspaceLink(link, knownHosts: self.state.hosts),
+                  !Task.isCancelled, target.mode == self.client.mode, !self.state.subscriptionRequired else { return }
+            if let host = link.hostID { self.selectHost(host) }
+            self.workspacePageHandoff = WorkspacePageHandoff(link: link, mode: target.mode)
+            self.selectedTab = .forum
+        }
     }
 
     func handlePushRoute(_ route: PushRoute) {

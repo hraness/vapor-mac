@@ -313,7 +313,7 @@ struct MainWindowView: View {
                 selectedThreadId: $store.selectedForumThreadId,
                 filter: $store.forumFilter,
                 client: store.allowConnections ? store.client : nil,
-                hostId: store.state.selectedHostId,
+                hostId: store.state.selectedHostId, handoff: $store.workspacePageHandoff,
                 onAnswerQuestion: { question, answer, keep in
                     await store.answerForumQuestion(question, answer: answer, keepDecision: keep)
                 },

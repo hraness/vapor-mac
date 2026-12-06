@@ -13,6 +13,7 @@ public struct VaporForumWorkspaceView: View {
 
     private let client: VaporClient?
     private let hostId: String?
+    @Binding private var handoff: WorkspacePageHandoff?
     private var mode: RelayConnectionMode? { client?.mode }
     private struct ProjectionInput: Equatable, Sendable {
         let mode: RelayConnectionMode?
@@ -34,11 +35,13 @@ public struct VaporForumWorkspaceView: View {
         filter: Binding<String>,
         client: VaporClient? = nil,
         hostId: String? = nil,
+        handoff: Binding<WorkspacePageHandoff?> = .constant(nil),
         onAnswerQuestion: (@MainActor (ForumQuestion, String, Bool) async -> Bool)? = nil,
         onPostReply: (@MainActor (ForumThread, String) async -> Bool)? = nil
     ) {
         self.client = client
         self.hostId = hostId
+        self._handoff = handoff
         self.snapshot = snapshot
         self._selectedThreadId = selectedThreadId
         self._filter = filter
@@ -47,7 +50,7 @@ public struct VaporForumWorkspaceView: View {
     }
 
     public var body: some View {
-        VaporWorkspacePages(client: client, hostId: hostId) { forumContent }
+        VaporWorkspacePages(client: client, hostId: hostId, handoff: $handoff) { forumContent }
     }
 
     private var forumContent: some View {

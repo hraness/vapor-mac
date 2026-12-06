@@ -251,6 +251,12 @@ cat > "$OUT_PATH/Contents/Info.plist" <<EOF
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>town.vapor.mac</string>
+  <key>CFBundleURLTypes</key>
+  <array><dict>
+    <key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>CFBundleURLName</key><string>town.vapor.workspace</string>
+    <key>CFBundleURLSchemes</key><array><string>vapor</string></array>
+  </dict></array>
   <key>VaporTerminalDictationProtocol</key>
   <integer>1</integer>
   <key>CFBundleInfoDictionaryVersion</key>

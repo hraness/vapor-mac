@@ -37,6 +37,10 @@ targets:
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleURLName: town.vapor.workspace
+            CFBundleTypeRole: Viewer
+            CFBundleURLSchemes: [vapor]
         VaporAPNSEnvironment: $(APNS_ENVIRONMENT)
         NSMicrophoneUsageDescription: Dictate a prompt using on-device speech recognition.
         UIAppFonts:

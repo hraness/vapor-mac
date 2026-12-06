@@ -37,6 +37,7 @@ struct VaporIOSApp: App {
                     mainTabView
                 }
             }
+            .onOpenURL { store.openWorkspaceURL($0) }
             .preferredColorScheme(.dark)
             .tint(VaporTheme.accent)
             .allowsHitTesting(!store.isPreview)

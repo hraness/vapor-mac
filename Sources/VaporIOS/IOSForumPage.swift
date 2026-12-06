@@ -24,6 +24,7 @@ struct IOSForumPage: View {
             }
             VaporForumWorkspaceView(snapshot: snapshot, selectedThreadId: $selection, filter: $filter,
                 client: store.isPreview ? nil : store.client, hostId: store.state.selectedHostId,
+                handoff: Binding(get: { store.workspacePageHandoff }, set: { store.workspacePageHandoff = $0 }),
                 onAnswerQuestion: { question, answer, keep in
                     await submit { client, host in
                         _ = try await client.answerForumQuestion(questionId: question.id,

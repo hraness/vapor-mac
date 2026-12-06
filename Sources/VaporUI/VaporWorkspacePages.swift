@@ -5,12 +5,14 @@ import VaporMacCore
 struct VaporWorkspacePages<Forum: View>: View {
     let client: VaporClient?
     let hostId: String?
+    @Binding var handoff: WorkspacePageHandoff?
     @ViewBuilder let forum: () -> Forum
 
     @State private var menus = VaporOverlayCoordinator()
     @State private var catalog = WorkspacePageCatalog.bundled
     @State private var selected: InstalledWorkspacePage = .forum
     @State private var refresh = 0
+    @State private var missingPage = false
     @State private var result: (Request, VaporViewNode)?
     @State private var failure: (Request, String)?
     @State private var discovered: Source?
@@ -18,6 +20,10 @@ struct VaporWorkspacePages<Forum: View>: View {
         let mode: RelayConnectionMode?
         let hostId: String?
         let refresh: Int
+    }
+    private struct HandoffRequest: Equatable {
+        let catalogSource: Source?
+        let pending: WorkspacePageHandoff?
     }
     private struct Request: Equatable {
         let source: Source
@@ -32,6 +38,14 @@ struct VaporWorkspacePages<Forum: View>: View {
         let page = pages.contains(selected) ? selected : .forum
         let request = Request(source: source, page: page, origin: current.origin)
         VStack(spacing: 0) {
+            if missingPage {
+                HStack {
+                    Text("This page is unavailable on this device. Review its extension in Settings.")
+                        .font(VaporFont.regular(12))
+                    Button("Dismiss") { missingPage = false }
+                        .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                }.padding(12)
+            }
             if pages.count > 1 {
                 HStack {
                     VaporMenuTrigger(id: "workspace-pages", coordinator: menus, accessibilityId: "vapor.workspace.pages", items: {
@@ -87,6 +101,13 @@ struct VaporWorkspacePages<Forum: View>: View {
             } catch {
                 if !Task.isCancelled { catalog = .bundled; discovered = source }
             }
+        }
+        .task(id: HandoffRequest(catalogSource: discovered, pending: handoff)) {
+            guard let handoff, let client, discovered == source else { return }
+            defer { self.handoff = nil }
+            guard handoff.mode == client.mode, client.mode.isLocalLoopback || handoff.link.hostID == hostId else { return }
+            if let page = handoff.link.resolve(in: current) { selected = page; missingPage = false }
+            else { selected = .forum; missingPage = true }
         }
         .task(id: request) {
             guard page != .forum, let client else { return }
