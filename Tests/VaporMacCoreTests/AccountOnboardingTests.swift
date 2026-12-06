@@ -1,0 +1,139 @@
+import Foundation
+import XCTest
+@testable import VaporMacCore
+
+final class AccountOnboardingTests: XCTestCase {
+    func testInventoryCountsSeatsAndExplainsUnavailablePlacementWithoutDisplayingIds() throws {
+        let data = Data(#"{"imported":[],"skipped":[],"inventory":[{"provider":"codex","source":"managed","status":"existing","account_id":"private-id"},{"provider":"codex","source":"managed","status":"unavailable","reason":"other_machine","account_id":"private-other"},{"provider":"codex","source":"local","status":"alias","reason":"duplicate"},{"provider":"antigravity","source":"local","status":"imported"}]}"#.utf8)
+        let result = try JSONDecoder().decode(ImportAccountsResponse.self, from: data)
+        XCTAssertEqual(result.inventory?.count, 4)
+        XCTAssertTrue(result.summary.contains("1 added"))
+        XCTAssertTrue(result.summary.contains("1 duplicate"))
+        XCTAssertTrue(result.recoveryNotes.joined().contains("assigned Mac"))
+        XCTAssertFalse((result.summary + result.recoveryNotes.joined()).contains("private"))
+        let old = try JSONDecoder().decode(ImportAccountsResponse.self, from: Data(#"{"imported":[],"skipped":[]}"#.utf8))
+        XCTAssertNil(old.inventory)
+        let unresolved = AccountRecord(id: "codex:fixture", label: "Work", provider: .codex,
+                                       readiness: .limited(resetsAtSecs: nil, reason: "Local seat identity unavailable"))
+        XCTAssertEqual(AccountAvailability.recovery(for: unresolved, now: 10),
+                       AccountAvailability.guidance(for: "identity_unverified"))
+    }
+
+    func testTargetedQualificationCanFindAnExistingCanonicalSeat() throws {
+        func receipt(_ rows: String, skipped: String = "[]") throws -> ImportAccountsResponse {
+            try JSONDecoder().decode(ImportAccountsResponse.self, from: Data("{\"imported\":[],\"skipped\":\(skipped),\"inventory\":\(rows)}".utf8))
+        }
+        let original = try receipt(#"[{"provider":"codex","source":"local","account_id":"canonical","status":"existing"},{"provider":"codex","source":"managed","account_id":"target","status":"unavailable","reason":"qualification_expired"}]"#)
+        XCTAssertTrue(original.recoveryNotes.contains("Codex · Choose Verify account next to the work login on its assigned Mac."))
+        let alias = try receipt(#"[{"provider":"codex","source":"managed","account_id":"canonical","status":"alias","reason":"duplicate"}]"#, skipped: #"["target"]"#)
+        let merged = original.replacingReceipt(for: "target", with: alias)
+        XCTAssertEqual(merged.inventory?.map(\.status), ["existing", "alias"])
+        XCTAssertEqual(merged.replacingReceipt(for: "target", with: alias), merged)
+        XCTAssertEqual(original.replacingReceipt(for: "different", with: alias), original)
+    }
+
+    func testIsolatedSignInHonorsTheSourceSpecificImportReceipt() throws {
+        let raw = #"{"imported":[],"skipped":[],"inventory":[{"provider":"codex","source":"vapor_profile","account_id":"blocked","status":"unavailable","reason":"signed_out"},{"provider":"codex","source":"vapor_profile","account_id":"canonical","status":"alias","reason":"duplicate"},{"provider":"codex","source":"vapor_profile","account_id":"ready","status":"existing"}]}"#
+        let receipt = try JSONDecoder().decode(ImportAccountsResponse.self, from: Data(raw.utf8))
+        XCTAssertTrue(receipt.profileRegistrationIssue(provider: .codex, accountId: "blocked")?.contains("Sign in") == true)
+        XCTAssertTrue(receipt.profileRegistrationIssue(provider: .codex, accountId: "other")?.contains("duplicate") == true)
+        XCTAssertNil(receipt.profileRegistrationIssue(provider: .codex, accountId: "ready"))
+        XCTAssertFalse(receipt.profileRegistrationIssue(provider: .claude, accountId: "other")?.contains("duplicate") == true)
+    }
+
+    func testOnlyCanonicalFreshAntigravityMeterGetsItsLocalNativeIdentity() throws {
+        let raw = #"{"accounts":[{"id":"antigravity:local","provider":"antigravity","label":"Antigravity (local)","readiness":"ready","supports_images":false,"active_sessions":0,"active_frontier_sessions":0,"usage":{"observed_at_secs":100,"groups":[],"earned_reset_available":false},"facets":{"vapor-native-login":{"email":"fixture@example.test","plan":"Google AI Ultra","observed_at_secs":96}}}]}"#
+        let projection = try JSONDecoder().decode(TrailRunways.self, from: Data(raw.utf8))
+        let meter = UsageSnapshot(observedAtSecs: 100)
+        let account = AccountRecord(id: "antigravity:local", label: "Antigravity (local)", provider: .antigravity,
+                                    readiness: .ready, usage: meter)
+        XCTAssertTrue(TrailRunways.meters(in: [account]).count == 1)
+        XCTAssertEqual(projection.nativeLogin(for: account, at: 101)?.plan, "Google AI Ultra")
+        XCTAssertNil(projection.nativeLogin(for: account, at: 1_001))
+        var other = account
+        other.hostId = "other-host"
+        XCTAssertNil(projection.nativeLogin(for: other, at: 101))
+        other = account
+        other.usage = UsageSnapshot(observedAtSecs: 105)
+        XCTAssertEqual(projection.nativeLogin(for: other, at: 106)?.email, "fixture@example.test")
+        other.usage = nil
+        XCTAssertEqual(projection.nativeLogin(for: other, at: 106)?.email, "fixture@example.test")
+        XCTAssertEqual(TrailRunways.meters(in: [other]).count, 1)
+    }
+
+    func testDeclaredManagedLabelIsScopedAndPreservesCustomNames() throws {
+        let id = "codex:managed:" + String(repeating: "a", count: 64)
+        let raw = #"{"accounts":[{"id":"ID","provider":"codex","label":"fixture@example.test","readiness":"ready","supports_images":false,"active_sessions":0,"active_frontier_sessions":0,"facets":{"vapor-managed-display":{"label":"fixture@example.test","observed_at_secs":90}}}]}"#.replacingOccurrences(of: "ID", with: id)
+        let projection = try JSONDecoder().decode(TrailRunways.self, from: Data(raw.utf8))
+        var row = AccountRecord(id: id, label: "Codex work aaaaaaaa", provider: .codex, readiness: .ready)
+        XCTAssertEqual(projection.managedLabel(for: row, at: 100), "fixture@example.test")
+        XCTAssertNil(projection.nativeLogin(for: row, at: 100))
+        XCTAssertNil(projection.managedLabel(for: row, at: 995))
+        row.hostId = "another-host"
+        XCTAssertNil(projection.managedLabel(for: row, at: 100))
+        let renamed = AccountRecord(id: id, label: "My preferred label", provider: .codex, readiness: .ready)
+        XCTAssertNil(projection.managedLabel(for: renamed, at: 100))
+    }
+
+    func testExhaustionUsesCurrentOrdinaryProviderMetersAndInstallerNeverRestartsActiveService() {
+        let exhausted = UsageSnapshot(observedAtSecs: 100, weekly: QuotaWindow(used: 10_000, resetsAtSecs: 4_000, windowSecs: 604_800))
+        func seat(_ provider: ProviderKind) -> AccountRecord {
+            AccountRecord(id: "seat", label: "Fixture", provider: provider, readiness: .ready, usage: exhausted)
+        }
+        XCTAssertTrue(AccountAvailability.ordinaryQuotaExhausted(seat(.claude), now: 101))
+        XCTAssertFalse(AccountAvailability.ordinaryQuotaExhausted(seat(.claude), now: 1_100))
+        XCTAssertFalse(AccountAvailability.ordinaryQuotaExhausted(seat(.antigravity), now: 101))
+        XCTAssertTrue(LocalDaemonDiscovery.needsAccountDiscoveryUpdate("0.6.4"))
+        XCTAssertTrue(LocalDaemonDiscovery.needsAccountDiscoveryUpdate("0.6.5"))
+        XCTAssertFalse(LocalDaemonDiscovery.needsAccountDiscoveryUpdate("0.6.12"))
+        let script = LocalDaemonDiscovery.installScript()
+        XCTAssertTrue(script.contains("launchctl print"))
+        XCTAssertFalse(script.contains("daemon restart"))
+    }
+    func testLoginRejectsExistingAndSymlinkedHomesAndRequiresItsOwnVerifiedReceipt() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        let bin = root.appendingPathComponent("bin")
+        let external = root.appendingPathComponent("external")
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        try fm.createDirectory(at: external, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let native = bin.appendingPathComponent("claude")
+        try Data("#!/bin/sh\n[ \"$1\" = auth ] && [ \"$2\" = login -o \"$2\" = status ] || exit 9\n[ -z \"$DENY_LOGIN\" ]\n".utf8).write(to: native)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: native.path)
+        func run(_ plan: ProfileLoginPlan, deny: Bool = false) throws -> Int32 {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", plan.terminalCommand]
+            process.environment = ["PATH": bin.path + ":/usr/bin:/bin", "DENY_LOGIN": deny ? "1" : ""]
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus
+        }
+        func plan(_ home: URL) throws -> ProfileLoginPlan {
+            try ProfileLoginPlan.build(provider: .claude, label: "work", homeDirectory: home.path)
+        }
+        let home = root.appendingPathComponent("home")
+        let parent = home.appendingPathComponent(".config/vapor/profiles/claude")
+        try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+        let first = try plan(home)
+        XCTAssertNotEqual(try run(first, deny: true), 0)
+        XCTAssertFalse(first.hasCompletedLogin)
+        XCTAssertEqual(try run(first), 0)
+        XCTAssertTrue(first.hasCompletedLogin)
+        let another = try plan(home)
+        XCTAssertFalse(another.hasCompletedLogin)
+        XCTAssertNotEqual(try run(another), 0)
+        try fm.removeItem(atPath: first.profileDir)
+        try fm.createSymbolicLink(atPath: first.profileDir, withDestinationPath: external.path)
+        XCTAssertNotEqual(try run(first), 0)
+        XCTAssertFalse(first.hasCompletedLogin)
+        let secondHome = root.appendingPathComponent("second-home")
+        try fm.createDirectory(at: secondHome, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: secondHome.appendingPathComponent(".config"), withDestinationURL: external)
+        XCTAssertNotEqual(try run(plan(secondHome)), 0)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: external.path), [])
+    }
+
+}

@@ -450,7 +450,19 @@ public struct VaporClient: Sendable {
     }
 
     public func importLocalAccounts() async throws -> ImportAccountsResponse {
-        try await sendDecoded(method: "POST", path: "/v1/accounts/import")
+        var request = try buildRequest(method: "POST", path: "/v1/accounts/import")
+        request.timeoutInterval = 60
+        let data = try await executeRaw(request)
+        return try JSONDecoder().decode(ImportAccountsResponse.self, from: data)
+    }
+
+    public func qualifyLocalAccount(id: String) async throws -> ImportAccountsResponse {
+        guard mode.isLocalLoopback else { throw VaporClientError.invalidURL }
+        let path = "/v1/accounts/\(Self.encodePathSegment(id))/qualify"
+        var request = try buildRequest(method: "POST", path: path, body: Data("{}".utf8))
+        request.timeoutInterval = 110
+        let data = try await executeRaw(request)
+        return try JSONDecoder().decode(ImportAccountsResponse.self, from: data)
     }
 
     public func holdAccount(id: String, reason: String? = nil, hostId: String? = nil) async throws {

@@ -150,19 +150,29 @@
           "image": "10-onboarding-no-daemon.png"
         },
         {
+          "action": "Connect to a daemon that predates managed account import.",
+          "expect": "Home offers Update daemon and explains when to restart it.",
+          "image": "52-onboarding-update-daemon.png"
+        },
+        {
           "action": "Connect to a fresh vapord with zero accounts.",
-          "expect": "Home presents Sync Local Logins and Add Account right below the composer.",
+          "expect": "Home identifies Claude Code, Codex, and Antigravity as discoverable providers. Sync accounts and Add account are available below the composer.",
           "image": "11-onboarding-empty-pool.png"
         },
         {
           "action": "Expand the inline Add account flow at the bottom of Accounts.",
-          "expect": "A clean 2-step guided card appears inline with Claude/Codex toggle, optional nickname, and 1-click Sign In without navigating away.",
+          "expect": "The card offers isolated Claude Code or Codex sign-in, and the native Antigravity login on the selected Mac.",
           "image": "15-inline-add-account-open.png"
         },
         {
           "action": "Open an account row overflow menu.",
           "expect": "Connect Reset Browser, Pause Routing, and Remove Account appear at full width with zero text truncation.",
           "image": "14-account-menu-open.png"
+        },
+        {
+          "action": "Open Accounts after syncing a native Antigravity login and a managed Codex seat that needs verification.",
+          "expect": "The local Antigravity email, Google AI Ultra tier, and quota group count appear. The expired seat offers Verify account.",
+          "image": "51-account-discovery-and-recovery.png"
         }
       ],
       "run": [

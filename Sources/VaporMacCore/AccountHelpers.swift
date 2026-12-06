@@ -104,7 +104,7 @@ public struct ProfileLoginPlan: Equatable, Hashable, Sendable {
         self.slug = slug
         self.accountId = accountId
         self.profileDir = profileDir
-        self.completionMarkerPath = completionMarkerPath ?? "\(profileDir)/.vapor-login-complete"
+        self.completionMarkerPath = completionMarkerPath ?? "\(profileDir)/.vapor-login-complete-\(UUID().uuidString.lowercased())"
         self.envVarName = envVarName
         self.loginCommand = loginCommand
         self.scriptContents = scriptContents
@@ -116,14 +116,15 @@ public struct ProfileLoginPlan: Equatable, Hashable, Sendable {
         provider: ProviderKind,
         label: String,
         homeDirectory: String,
-        existingIds: Set<String> = []
+        existingIds: Set<String> = [],
+        operation: UUID = UUID()
     ) throws -> ProfileLoginPlan {
         let envVarName: String
         let loginCommand: String
         switch provider {
         case .claude:
             envVarName = "CLAUDE_CONFIG_DIR"
-            loginCommand = "claude login"
+            loginCommand = "claude auth login"
         case .codex:
             envVarName = "CODEX_HOME"
             loginCommand = "codex login"
@@ -147,21 +148,13 @@ public struct ProfileLoginPlan: Equatable, Hashable, Sendable {
             ? String(homeDirectory.dropLast())
             : homeDirectory
         let profileDir = "\(normalizedHome)/.config/vapor/profiles/\(provider.rawValue)/\(slug)"
-        let markerPath = "\(profileDir)/.vapor-login-complete"
-        let quotedDir = shellSingleQuote(profileDir)
-        let quotedMarker = shellSingleQuote(markerPath)
-
+        let markerPath = "\(profileDir)/.vapor-login-complete-\(operation.uuidString.lowercased())"
+        let setup = verifiedLoginCommand(profileDir: profileDir, marker: markerPath, env: envVarName,
+                                         login: loginCommand, provider: provider)
         let script = """
         #!/bin/zsh -l
         trap 'rm -f "$0"' EXIT
-        mkdir -p \(quotedDir)
-        rm -f \(quotedMarker)
-        export \(envVarName)=\(quotedDir)
-        if \(loginCommand); then
-          touch \(quotedMarker)
-          printf '\\n✓ Signed in — Vapor added this account automatically.\\n'
-          sleep 1
-        fi
+        \(setup) && echo "Sign-in complete. Return to Vapor."
         """
 
         return ProfileLoginPlan(
@@ -176,7 +169,72 @@ public struct ProfileLoginPlan: Equatable, Hashable, Sendable {
         )
     }
 
-    /// Reads an optional human-friendly email or username written by `claude login` or `codex login`
+    /// The copied command and the guided Terminal use identical sign-in verification.
+    public var terminalCommand: String {
+        Self.verifiedLoginCommand(profileDir: profileDir, marker: completionMarkerPath, env: envVarName,
+                                  login: loginCommand, provider: provider)
+    }
+
+    private static func verifiedLoginCommand(profileDir: String, marker: String, env: String, login: String,
+                                             provider: ProviderKind) -> String {
+        let directory = URL(fileURLWithPath: profileDir)
+        let markerName = URL(fileURLWithPath: marker).lastPathComponent
+        let ownerName = markerName.replacingOccurrences(of: "-complete-", with: "-owner-")
+        let home = directory.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let status = provider == .codex ? "codex login status" : "claude auth status"
+        // Descend from the physical home. Relative creation stays anchored to the
+        // checked working directory even if a parent path is renamed concurrently.
+        return """
+        (
+          set -u
+          umask 077
+          cd -P \(shellSingleQuote(home.path)) || exit 1
+          descend() {
+            expected="$(pwd -P)/$1"
+            [ ! -L "$1" ] && cd -P "./$1" && [ "$(pwd -P)" = "$expected" ]
+          }
+          for part in .config vapor profiles \(shellSingleQuote(provider.rawValue)); do
+            [ ! -L "$part" ] || exit 1
+            if [ ! -d "$part" ]; then mkdir -m 700 "$part" || [ -d "$part" ] || exit 1; fi
+            descend "$part" || exit 1
+          done
+          slug=\(shellSingleQuote(directory.lastPathComponent))
+          owner=\(shellSingleQuote(ownerName))
+          receipt=\(shellSingleQuote(markerName))
+          if mkdir -m 700 "$slug" 2>/dev/null; then
+            descend "$slug" || exit 1
+            (set -C; : > "$owner") || exit 1
+          else
+            descend "$slug" && [ ! -L "$owner" ] && [ -f "$owner" ] || {
+              echo "That profile already exists. Return to Vapor and choose a new nickname." >&2
+              exit 1
+            }
+          fi
+          export \(env)="$(pwd -P)"
+          \(login) && \(status) >/dev/null 2>&1 || exit 1
+          [ ! -L "$receipt" ] && { [ -f "$receipt" ] || (set -C; : > "$receipt"); }
+        )
+        """
+    }
+
+    public var hasCompletedLogin: Bool {
+        let directory = URL(fileURLWithPath: profileDir)
+        let physicalHome = directory.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().resolvingSymlinksInPath()
+        let trusted = physicalHome.appendingPathComponent(".config/vapor/profiles")
+            .appendingPathComponent(provider.rawValue).appendingPathComponent(slug)
+        let fm = FileManager.default
+        func regular(_ name: String) -> Bool {
+            let path = trusted.appendingPathComponent(name)
+            return path.resolvingSymlinksInPath().path == path.path
+                && (try? fm.attributesOfItem(atPath: path.path)[.type] as? FileAttributeType) == .typeRegular
+        }
+        let receipt = URL(fileURLWithPath: completionMarkerPath).lastPathComponent
+        return regular(receipt) && regular(receipt.replacingOccurrences(of: "-complete-", with: "-owner-"))
+    }
+
+    /// Reads an optional human-friendly email or username written by `claude auth login` or `codex login`
     /// inside `profileDir` so users don't even have to type a label before signing in.
     public static func extractDiscoveredIdentity(profileDir: String, provider: ProviderKind) -> String? {
         let fm = FileManager.default
@@ -227,16 +285,34 @@ public enum AccountDisplayFormatter {
 public enum LocalDaemonDiscovery {
     /// The `vapor`/`vapord` release this app is built against. Its tag is immutable, so the
     /// installer script and the checksummed archive it fetches can't change under users.
-    public static let pinnedRelease = "v0.5.0"
+    public static let pinnedRelease = "v0.6.6"
     public static let installCommand = "curl -fsSL https://raw.githubusercontent.com/vaportown/vapor/\(pinnedRelease)/scripts/install.sh | VAPOR_VERSION=\(pinnedRelease) sh"
+
+    public static func needsAccountDiscoveryUpdate(_ version: String?) -> Bool { supportsAccountDiscovery(version) == false }
+
+    public static func supportsAccountDiscovery(_ version: String?) -> Bool? {
+        guard let version else { return nil }
+        let numeric = version.split(separator: "-").first.map(String.init) ?? version
+        guard numeric.split(separator: ".").count == 3,
+              numeric.split(separator: ".").allSatisfy({ UInt($0) != nil }) else { return nil }
+        let minimum = String(pinnedRelease.dropFirst())
+        return numeric.compare(minimum, options: .numeric) != .orderedAscending
+            && !(version.contains("-") && numeric == minimum)
+    }
 
     /// Self-deleting zsh script launched in Terminal.app to install `vapor` & `vapord`.
     public static func installScript() -> String {
         """
         #!/bin/zsh -l
         trap 'rm -f "$0"' EXIT
+        set -euo pipefail
         echo "Installing Vapor daemon (vapord)..."
         \(installCommand)
+        if [[ ! -e "$HOME/Library/LaunchAgents/town.vapor.vapord.plist" ]] &&
+           ! launchctl print "gui/$(id -u)/town.vapor.vapord" >/dev/null 2>&1 &&
+           ! curl --fail --silent --max-time 2 http://127.0.0.1:7845/v1/health >/dev/null; then
+            "$HOME/.local/bin/vapor" daemon install
+        fi
         """ + "\n"
     }
 

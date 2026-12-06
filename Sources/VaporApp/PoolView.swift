@@ -47,22 +47,6 @@ struct PoolView: View {
                 }
             }
 
-            if let count = store.lastImportedCount {
-                banner(
-                    glyph: .pass,
-                    tint: VaporTheme.ok,
-                    text: count == 0 ? "No new local accounts found." : "Imported \(count) local account\(count == 1 ? "" : "s").",
-                    primaryAction: count == 0 && store.state.accounts.isEmpty
-                        ? VaporNoticeAction(label: "Add Account") {
-                            store.lastImportedCount = nil
-                            store.isInlineAddExpanded = true
-                        }
-                        : nil
-                ) {
-                    store.lastImportedCount = nil
-                }
-            }
-
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
