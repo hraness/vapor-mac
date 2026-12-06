@@ -16,6 +16,8 @@
 - The bundled browser comes only from `Resources/Builtins/browser-release.json`. To move it, update the pin (version, source commit, asset digest) and `LocalBrowserDiscovery.pinnedVersion` together; `scripts/stage-browser-release.py` admits the release and `scripts/verify-embedded-browser.py` checks the shipped bytes.
 - After the release run passes, install the zip to `/Applications`, relaunch, and check codesign, Gatekeeper and `vapor doctor`.
 
+The iOS release target can be linked for real arm64 devices without installing on one. Run `bash scripts/check-ios.sh Release device` on the `mac-native` lane to validate the device SDK slice, Metal kernels, third-party notices and production APNs configuration. Use `bash scripts/check-ios.sh Debug` for the simulator app consumed by journeys.
+
 ## Architecture & Linux-First CI
 
 - **`VaporMacCore`** (`Sources/VaporMacCore/`) is UI-free and Linux-compatible. On Apple platforms it links the generated Rust SDK and uses Keychain and CryptoKit for the paired device’s local approvals and encrypted offline views. All wire models, reducers, formatters, discovery helpers, and `FlightRecorder` live here and are tested on Linux CI (`swift test --filter VaporMacCoreTests`) alongside `budgets.json` latency/duration gates.

@@ -2,7 +2,14 @@
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIGURATION="${1:-Debug}"
-BUILD_DIR="$ROOT_DIR/dist/ios-$CONFIGURATION"
+TARGET="${2:-simulator}"
+case "$CONFIGURATION" in Debug|Release) ;; *) echo "Expected Debug or Release" >&2; exit 2 ;; esac
+case "$TARGET" in
+  simulator) PLATFORM='iOS Simulator'; SDK=iphonesimulator; BUILD_DIR="$ROOT_DIR/dist/ios-$CONFIGURATION" ;;
+  device) PLATFORM=iOS; SDK=iphoneos; BUILD_DIR="$ROOT_DIR/dist/ios-device-$CONFIGURATION" ;;
+  *) echo "Expected simulator or device" >&2; exit 2 ;;
+esac
+PRODUCT="$BUILD_DIR/Build/Products/$CONFIGURATION-$SDK/Vapor.app"
 cd "$ROOT_DIR/ios"
 xcodegen generate --spec project.yml
 python3 - <<'PY'
@@ -20,10 +27,12 @@ PY
 mkdir -p VaporIOS.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
 cp "$ROOT_DIR/Package.resolved" VaporIOS.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 xcodebuild -onlyUsePackageVersionsFromResolvedFile -quiet -project VaporIOS.xcodeproj -scheme VaporIOS \
-  -configuration "$CONFIGURATION" -destination 'generic/platform=iOS Simulator' \
+  -configuration "$CONFIGURATION" -destination "generic/platform=$PLATFORM" \
   -derivedDataPath "$BUILD_DIR" CODE_SIGNING_ALLOWED=NO build
-cmp "$ROOT_DIR/Resources/Builtins/VaporSwift-NOTICES.txt" "$BUILD_DIR/Build/Products/$CONFIGURATION-iphonesimulator/Vapor.app/VaporSwift-NOTICES.txt"
-python3 - "$BUILD_DIR/Build/Products/$CONFIGURATION-iphonesimulator/Vapor.app/Info.plist" "$CONFIGURATION" <<'PY'
+cmp "$ROOT_DIR/Resources/Builtins/VaporSwift-NOTICES.txt" "$PRODUCT/VaporSwift-NOTICES.txt"
+test -s "$PRODUCT/mlx-swift_Cmlx.bundle/default.metallib"
+test -s "$PRODUCT/VaporMac_VaporML.bundle/model-catalog.json"
+python3 - "$PRODUCT/Info.plist" "$CONFIGURATION" <<'PY'
 import plistlib, sys
 with open(sys.argv[1], 'rb') as f:
     info = plistlib.load(f)
@@ -32,5 +41,5 @@ assert any('vapor' in item['CFBundleURLSchemes'] for item in info['CFBundleURLTy
 assert '$(' not in info['CFBundleVersion']
 expected = 'development' if sys.argv[2] == 'Debug' else 'production'
 assert info['VaporAPNSEnvironment'] == expected
-print(f"iOS {sys.argv[2]} build and APNs configuration verified.")
+print(f"iOS {sys.argv[2]} build, bundled Metal and APNs configuration verified at {sys.argv[1]}.")
 PY

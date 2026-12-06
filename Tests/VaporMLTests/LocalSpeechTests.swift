@@ -10,6 +10,27 @@ private struct SilentTranscriber: TranscriberBackend {
     func transcribe(samples16kHz: [Float], isPartial: Bool) async throws -> String { "" }
 }
 
+private actor DelayedSpeechConsumer: TranscriberBackend {
+    nonisolated let modelId = "queue-test"
+    nonisolated let attribution: String? = nil
+    private var paused = true
+    private var waiting: CheckedContinuation<Void, Never>?
+    private(set) var frames: [Int] = []
+
+    func resume() {
+        paused = false
+        waiting?.resume()
+        waiting = nil
+    }
+
+    func transcribe(samples16kHz: [Float], isPartial: Bool) async throws -> String {
+        guard !isPartial else { return "" }
+        if paused { await withCheckedContinuation { waiting = $0 } }
+        frames.append(samples16kHz.count)
+        return "segment" + String(Int(((samples16kHz.first ?? 0) * 16).rounded()))
+    }
+}
+
 final class LocalSpeechTests: XCTestCase, @unchecked Sendable {
     func testUnixSocketHealthAndRestartInSharedStateDirectory() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -46,6 +67,31 @@ final class LocalSpeechTests: XCTestCase, @unchecked Sendable {
         let response = await server.dispatchHTTP(method: "POST", path: "/v1/ml/transcribe",
             body: try JSONEncoder().encode(MLTranscribeRequest(pcmBase64: audio)))
         XCTAssertEqual(response.status, 503)
+    }
+
+    @MainActor
+    func testSlowRecognitionDrainsTenMinutesInBoundedSegmentsAndCaptureOrder() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let consumer = DelayedSpeechConsumer()
+        let engine = RealtimeDictationEngine(backend: consumer, recoveryDirectoryURL: dir)
+        try engine.beginSyntheticSession()
+        let limit = 6 * 16_000
+        let values = (0..<100).map { $0 % 15 + 1 }
+        func segment(_ value: Int) -> [Float] { Array(repeating: Float(value) / 16, count: limit) }
+        // Exercise oversized producer chunks and normal incremental input with the consumer stalled.
+        await engine.ingestSamples(values.prefix(2).flatMap(segment))
+        for value in values.dropFirst(2) { await engine.ingestSamples(segment(value)) }
+        // The persistent crash-recovery file is the only named file even under backpressure.
+        let directoryContents = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertEqual(directoryContents.count, 1)
+        XCTAssertTrue(directoryContents[0].hasSuffix(".caf"))
+        await consumer.resume()
+        let text = await engine.finishRecording()
+        XCTAssertEqual(text, values.map { "segment" + String($0) }.joined(separator: " "))
+        let frames = await consumer.frames
+        XCTAssertEqual(frames, Array(repeating: limit, count: 100))
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
     }
 
     @MainActor

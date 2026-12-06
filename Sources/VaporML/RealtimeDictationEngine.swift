@@ -188,6 +188,7 @@ public final class RealtimeDictationEngine {
     private var recoveryAudioFile: AVAudioFile?
     private var previewTimerTask: Task<Void, Never>?
     private var finalTask: Task<Void, Never>?
+    private var queuedSegments: SpeechSegmentQueue?
     private var revision: UInt64 = 0
     public private(set) var lastError: String?
     public private(set) var isFinishing = false
@@ -271,16 +272,20 @@ public final class RealtimeDictationEngine {
                 meterPeak = 0
             }
         }
-        uncommittedSamples.append(contentsOf: chunk)
         totalIngestedSamples += chunk.count
         writeRecoverySamples(chunk)
-
         let limit = Int(Self.maxRollingTailSeconds * Double(Self.sampleRate))
-        if let cut = Self.findQuietTroughSplitIndex(in: uncommittedSamples) ?? (uncommittedSamples.count >= limit ? limit : nil) {
-            enqueueCommit(Array(uncommittedSamples.prefix(cut)))
-            uncommittedSamples.removeFirst(cut)
-            revision &+= 1
-            uncommittedPreview = ""
+        var remaining = chunk[...]
+        while !remaining.isEmpty {
+            let batch = remaining.prefix(limit - uncommittedSamples.count)
+            uncommittedSamples.append(contentsOf: batch)
+            remaining = remaining.dropFirst(batch.count)
+            if let cut = Self.findQuietTroughSplitIndex(in: uncommittedSamples) ?? (uncommittedSamples.count == limit ? limit : nil) {
+                enqueueCommit(Array(uncommittedSamples.prefix(cut)))
+                uncommittedSamples.removeFirst(cut)
+                revision &+= 1
+                uncommittedPreview = ""
+            }
         }
         let elapsed = UInt64(totalIngestedSamples) * 1000 / UInt64(Self.sampleRate)
         if elapsed >= lastPreviewElapsedMs + Self.previewIntervalMs, previewTimerTask == nil {
@@ -295,13 +300,28 @@ public final class RealtimeDictationEngine {
 
     private func enqueueCommit(_ samples: [Float]) {
         guard !samples.isEmpty else { return }
-        let previous = finalTask
-        finalTask = Task {
-            await previous?.value
+        if finalTask != nil {
             do {
-                let raw = try await backend.transcribe(samples16kHz: samples, isPartial: false)
-                appendCommitted(SpeechEvidenceGuard.filter(transcript: raw, samples16kHz: samples))
+                if queuedSegments == nil { queuedSegments = try SpeechSegmentQueue(in: recoveryDirectoryURL) }
+                try queuedSegments?.append(samples)
             } catch { lastError = error.localizedDescription }
+            return
+        }
+        finalTask = Task {
+            defer { queuedSegments = nil; finalTask = nil }
+            var next: [Float]? = samples
+            while let segment = next {
+                do {
+                    let raw = try await backend.transcribe(samples16kHz: segment, isPartial: false)
+                    appendCommitted(SpeechEvidenceGuard.filter(transcript: raw, samples16kHz: segment))
+                } catch { lastError = error.localizedDescription }
+                do {
+                    next = try queuedSegments?.pop(maxFrames: Int(Self.maxRollingTailSeconds * Double(Self.sampleRate)))
+                } catch {
+                    lastError = error.localizedDescription
+                    return
+                }
+            }
         }
     }
 
@@ -431,6 +451,7 @@ public final class RealtimeDictationEngine {
             interleaved: false
         ) {
             recoveryAudioFile = try AVAudioFile(forWriting: fileURL, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
             activeRecoveryFileURL = fileURL
         }
     }
@@ -452,7 +473,7 @@ public final class RealtimeDictationEngine {
                     dst.update(from: base, count: samples.count)
                 }
             }
-            try? file.write(from: pcm)
+            do { try file.write(from: pcm) } catch { lastError = error.localizedDescription }
         }
     }
 
