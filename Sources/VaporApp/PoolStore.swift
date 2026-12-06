@@ -94,6 +94,10 @@ final class PoolStore {
     var localClaudeResetPath: String?
     var daemonVersion: String?
     var browserStatus: BrowserStatus = .notInstalled
+    var connectedClaudeProfiles: Set<String> {
+        guard case .running(_, _, let profiles) = browserStatus else { return [] }
+        return Set(profiles.filter { ($0.persisted || $0.openTabs > 0) && $0.profile.hasPrefix("claude:") }.map(\.profile))
+    }
     var isOpeningBrowser = false
     var activityFilter: ActivityCategory = .all
 
@@ -1460,6 +1464,7 @@ final class PoolStore {
         let message = "Sign in to Claude for \(displayLabel), then choose Return to agent."
 
         let process = Process()
+        let stdoutPipe = Pipe()
         process.executableURL = URL(fileURLWithPath: browserPath)
         process.arguments = [
             "login",
@@ -1468,11 +1473,22 @@ final class PoolStore {
             "--message",
             message,
         ]
-        process.standardOutput = FileHandle.nullDevice
+        process.standardOutput = stdoutPipe
         process.standardError = FileHandle.nullDevice
         process.terminationHandler = { [weak self] proc in
-            guard proc.terminationStatus == 0 else { return }
+            let outputData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            let handoff = LocalBrowserDiscovery.parseLoginHandoffOutput(outputData)
+            if let tabId = handoff.tabId {
+                let closer = Process()
+                closer.executableURL = URL(fileURLWithPath: browserPath)
+                closer.arguments = ["close", tabId]
+                closer.standardOutput = FileHandle.nullDevice
+                closer.standardError = FileHandle.nullDevice
+                try? closer.run()
+            }
+            guard proc.terminationStatus == 0, handoff.completed else { return }
             Task { @MainActor [weak self] in
+                self?.refreshBrowserStatus()
                 await self?.syncUsage(userInitiated: true, hostId: targetHostId)
             }
         }
@@ -1530,6 +1546,14 @@ final class PoolStore {
             }
             if ["restored", "submitted"].contains(resp.status) {
                 self.showNotice(VaporNotice(tone: .success, message: "Reset claimed for \(accountId)."))
+                if self.state.hosts.count > 1 {
+                    let delaySecs: Double = resp.status == "submitted" ? 2.5 : 0.2
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .seconds(delaySecs))
+                        guard let self, self.connectionMode == targetClient.mode else { return }
+                        await self.syncUsage(userInitiated: false, hostId: nil)
+                    }
+                }
             } else if LocalPluginDiscovery.needsClaudeResetSignIn(status: resp.status, reason: resp.reason),
                       self.canManageLocalAccount(hostId: targetHostId),
                       (self.localBrowserPath != nil || self.localClaudeResetPath != nil) {

@@ -170,25 +170,62 @@ struct AccountsSection: View {
                     accessibilityId: "vapor.account.menu.\(account.hostIdentity)",
                     items: {
                         var menuItems: [VaporMenuItem] = []
+                        let accountHostId = account.hostId ?? account.pinnedHost
+                        let isWeeklyExhausted = (account.usage?.weekly?.used ?? 0) >= 9_800
                         if account.provider == .claude
                             && (store.localBrowserPath != nil || store.localClaudeResetPath != nil),
-                           store.canManageLocalAccount(hostId: account.hostId ?? account.pinnedHost) {
+                           store.canManageLocalAccount(hostId: accountHostId) {
+                            let isConnected = store.connectedClaudeProfiles.contains(account.id)
                             menuItems.append(
                                 VaporMenuItem(
                                     id: "signin-reset.\(account.id)",
-                                    title: "Connect claude.ai…",
+                                    title: isConnected ? "Reconnect claude.ai…" : "Connect claude.ai…",
                                     glyph: .key,
-                                    action: { store.launchClaudeResetLogin(accountId: account.id, hostId: account.hostId ?? account.pinnedHost) }
+                                    action: { store.launchClaudeResetLogin(accountId: account.id, hostId: accountHostId) }
                                 )
                             )
-                            if (account.usage?.weekly?.used ?? 0) >= 9_800 && account.usage?.earnedResetAvailable != true {
+                            if isWeeklyExhausted && account.usage?.earnedResetAvailable != true {
                                 menuItems.append(
                                     VaporMenuItem(
                                         id: "check-reset.\(account.id)",
                                         title: "Check for Reset",
                                         glyph: .refresh,
                                         action: {
-                                            Task { await store.claimReset(accountId: account.id, hostId: account.hostId ?? account.pinnedHost) }
+                                            Task { await store.claimReset(accountId: account.id, hostId: accountHostId) }
+                                        }
+                                    )
+                                )
+                            }
+                        } else if account.provider == .claude,
+                                  isWeeklyExhausted,
+                                  account.usage?.earnedResetAvailable != true {
+                            // Multi-machine coordination: if another online Mac owns this same Claude
+                            // account (where claude.ai is signed into Vapor Browser), route the check/claim there.
+                            let onlineHostIds = Set(store.state.hosts.filter(\.online).map(\.hostId))
+                            let sibling = store.state.accounts
+                                .filter { candidate in
+                                    candidate.id == account.id
+                                        && candidate.provider == .claude
+                                        && (candidate.hostId ?? candidate.pinnedHost) != accountHostId
+                                        && candidate.hostId.map { onlineHostIds.contains($0) } == true
+                                }
+                                .sorted { lhs, rhs in
+                                    (lhs.usage?.earnedResetAvailable == true ? 0 : 1)
+                                        < (rhs.usage?.earnedResetAvailable == true ? 0 : 1)
+                                }
+                                .first
+                            if let sibling, let siblingHostId = sibling.hostId {
+                                let hostName = store.state.hosts.first(where: { $0.hostId == siblingHostId })?.name ?? siblingHostId
+                                let title = sibling.usage?.earnedResetAvailable == true
+                                    ? "Claim Reset via \(hostName)"
+                                    : "Check Reset via \(hostName)"
+                                menuItems.append(
+                                    VaporMenuItem(
+                                        id: "sibling-reset.\(account.id).\(siblingHostId)",
+                                        title: title,
+                                        glyph: .refresh,
+                                        action: {
+                                            Task { await store.claimReset(accountId: account.id, hostId: siblingHostId) }
                                         }
                                     )
                                 )

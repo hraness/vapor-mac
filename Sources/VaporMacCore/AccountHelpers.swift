@@ -350,6 +350,18 @@ public enum LocalBrowserDiscovery {
         """ + "\n"
     }
 
+    /// Parses JSON stdout returned by `vapor-browser login` (`{"status":"done"|"cancelled","tabId":"..."}`).
+    public static func parseLoginHandoffOutput(_ data: Data) -> (completed: Bool, tabId: String?) {
+        guard !data.isEmpty,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else {
+            return (completed: true, tabId: nil)
+        }
+        let status = (obj["status"] as? String)?.lowercased()
+        let tabId = (obj["tabId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return (completed: status == nil || status == "done", tabId: tabId)
+    }
+
     private static func normalizeHome(_ homeDir: String) -> String {
         homeDir.hasSuffix("/") ? String(homeDir.dropLast()) : homeDir
     }
@@ -511,11 +523,14 @@ public enum LocalPluginDiscovery {
         return reason.localizedCaseInsensitiveContains("no claim_reset handler")
     }
 
-    /// Returns true when the `claude-reset` plugin needs an interactive `claude.ai` sign-in.
+    /// Returns true when Claude reset claiming needs an interactive `claude.ai` sign-in or verification.
     public static func needsClaudeResetSignIn(status: String, reason: String?) -> Bool {
         guard status == "not_claimed", let reason else { return false }
         let lower = reason.lowercased()
-        return lower.contains("sign-in") || lower.contains("sign in") || lower.contains("login")
+        return lower.contains("sign-in")
+            || lower.contains("sign in")
+            || lower.contains("login")
+            || lower.contains("verification")
     }
 
     private static func normalizePath(_ path: String) -> String {

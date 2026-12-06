@@ -701,7 +701,15 @@ final class PoolReducerAndHelpersTests: XCTestCase {
         XCTAssertTrue(LocalPluginDiscovery.isMissingClaimResetHandler(status: "unavailable", reason: "no claim_reset handler configured for provider 'claude'"))
         XCTAssertFalse(LocalPluginDiscovery.isMissingClaimResetHandler(status: "submitted", reason: nil))
         XCTAssertTrue(LocalPluginDiscovery.needsClaudeResetSignIn(status: "not_claimed", reason: "Claude session requires sign-in"))
+        XCTAssertTrue(LocalPluginDiscovery.needsClaudeResetSignIn(status: "not_claimed", reason: "Claude requires browser verification in Vapor Browser"))
         XCTAssertFalse(LocalPluginDiscovery.needsClaudeResetSignIn(status: "not_offered", reason: "No reset available"))
+
+        let doneHandoff = LocalBrowserDiscovery.parseLoginHandoffOutput(Data(#"{"status":"done","tabId":"tab_7"}"#.utf8))
+        XCTAssertTrue(doneHandoff.completed)
+        XCTAssertEqual(doneHandoff.tabId, "tab_7")
+        let cancelledHandoff = LocalBrowserDiscovery.parseLoginHandoffOutput(Data(#"{"status":"cancelled","tabId":"tab_8"}"#.utf8))
+        XCTAssertFalse(cancelledHandoff.completed)
+        XCTAssertEqual(cancelledHandoff.tabId, "tab_8")
 
         // Manifest health inspection: missing, ok, stale, translocated
         XCTAssertEqual(
