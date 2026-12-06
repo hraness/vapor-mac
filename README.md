@@ -123,7 +123,7 @@ In **Settings → Extensions**, review the package publisher, digest, destinatio
 
 The Mac and iPhone apps share three Swift targets.
 
-- **VaporMacCore** implements the daemon and relay wire contracts, connection state, per-device approval flow and offline storage. On Apple platforms the SDK owns pool event projection, project folding, keyboard intent resolution, the session presenter and the extension engine. Session history reads earlier records from the selected host in bounded pages, independently of the 100-row live view.
+- **VaporMacCore** implements the daemon and relay wire contracts, connection state, per-device approval flow and offline storage. On Apple platforms the SDK owns pool event projection, project folding, keyboard intent resolution, the session presenter and the extension engine. Session history reads earlier records from the selected host in bounded pages, independently of the 100-row live view. For unusually large records, history searches the stored project, title and prompt excerpt and labels the result as an abbreviated preview.
 - **VaporUI** renders the shared slot tree, workspace pages, provider icons, scroll views and custom controls. The Mac app owns its menu bar, windows and Sparkle updates. The iOS app owns its companion views and notification handling.
 - **VaporML** manages optional local models, verifies the downloaded files and runs supported inference on the device. The Mac app exposes its local model service to the daemon through an owner-only Unix socket.
 

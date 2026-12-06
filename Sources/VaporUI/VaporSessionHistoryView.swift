@@ -8,6 +8,7 @@ public struct VaporSessionHistoryView: View {
     private let load: Loader
     private let close: () -> Void
     @State private var browser: SessionHistoryBrowser
+    @State private var menus = VaporOverlayCoordinator()
 
     public init(hosts: [HostSummary], hostID: String?, requiresHost: Bool, load: @escaping Loader, close: @escaping () -> Void) {
         self.hosts = hosts
@@ -44,13 +45,24 @@ public struct VaporSessionHistoryView: View {
                 }
             } else {
                 if requiresHost && hosts.count > 1 {
-                    VaporHostFilterBar(hosts: hosts, selectedHostId: browser.hostID) { id in
-                        browser.selectHost(id)
+                    VaporMenuTrigger(id: "history-host", coordinator: menus, items: {
+                        hosts.map { host in
+                            VaporMenuItem(id: host.hostId, title: host.name, detail: host.online ? nil : "Offline",
+                                          isSelected: host.hostId == browser.hostID) { browser.selectHost(host.hostId) }
+                        }
+                    }) { _, _ in
+                        HStack {
+                            Text(hosts.first { $0.hostId == browser.hostID }?.name ?? "Choose a Mac")
+                                .lineLimit(1)
+                            VaporGlyphIcon(glyph: .chevronDown, size: 12)
+                        }
+                        .padding(8).background(VaporTheme.fieldBg, in: RoundedRectangle(cornerRadius: 5))
                     }
                 }
                 HStack {
                     TextField("Search session history", text: $browser.query).textFieldStyle(.plain).onSubmit { browser.search() }
                     Button("Search") { browser.search() }.buttonStyle(VaporActionButtonStyle(variant: .secondary))
+                        .help("Search this host. Large records match their stored excerpts.")
                         .disabled(browser.query.utf8.count > 256)
                 }.padding(8).background(VaporTheme.fieldBg, in: RoundedRectangle(cornerRadius: 5))
                 if requiresHost && browser.hostID == nil {
@@ -86,6 +98,8 @@ public struct VaporSessionHistoryView: View {
         }
         .font(VaporFont.regular(13)).foregroundStyle(VaporTheme.ink)
         .padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(VaporTheme.panelBg)
+        .overlay { VaporMenuOverlayHost(coordinator: menus) }
+        .coordinateSpace(name: "vaporPanel")
         .task(id: browser.revision) {
             let revision = browser.revision
             guard !requiresHost || browser.hostID != nil else { return }

@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import VaporMacCore
 
-final class SessionHistoryTests: XCTestCase {
+final class SessionHistoryTests: XCTestCase, @unchecked Sendable {
     func testArchiveRequestPinsTheHostAndKeepsTheCursorExact() throws {
         let client = VaporClient(mode: .cloudRelay(baseURL: URL(string: "https://example.test")!, token: "fixture"))
         let cursor = SessionHistoryCursor(updatedAtSecs: "9223372036854775807", id: "session a&b+1")
@@ -67,3 +67,41 @@ final class SessionHistoryTests: XCTestCase {
     }
     #endif
 }
+
+#if os(macOS) || os(iOS)
+private final class HistoryResponseFixture: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if url.query?.contains("oversized") == true {
+            let block = Data(repeating: 65, count: 64 * 1024)
+            for _ in 0..<9 { client?.urlProtocol(self, didLoad: block) }
+        } else {
+            let data = Data(#"{"tasks":[{"id":"older","updated_at_secs":3,"title":"Archived build","project":"vapor","prompt":"earlier"}],"next_cursor":null,"preview_ids":["older"]}"#.utf8)
+            client?.urlProtocol(self, didLoad: data)
+        }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+extension SessionHistoryTests {
+    func testUnknownLengthHistoryRejectsAnOversizedStreamAndCanRecover() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HistoryResponseFixture.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = VaporClient(mode: .cloudRelay(baseURL: URL(string: "https://example.test")!, token: "fixture"), session: session)
+        do {
+            _ = try await client.fetchSessionHistory(hostId: "studio", query: "oversized", before: nil)
+            XCTFail("An oversized stream must fail before it can be decoded")
+        } catch let error as VaporClientError { XCTAssertEqual(error, .invalidResponse) }
+        let recovered = try await client.fetchSessionHistory(hostId: "studio", query: "build", before: nil)
+        XCTAssertEqual(recovered.tasks.first?.title, "Archived build")
+        XCTAssertEqual(recovered.previewIds, ["older"])
+    }
+}
+#endif
