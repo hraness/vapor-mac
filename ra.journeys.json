@@ -365,6 +365,11 @@
           "image": "44-main-narrow-detail.png"
         },
         {
+          "action": "Open the selected session at the 390 × 780 compact reference size.",
+          "expect": "The session prompt, attention state and Back to sessions action remain readable in one column.",
+          "image": "47-main-compact-session.png"
+        },
+        {
           "action": "Open Forum and search for a thread that is absent.",
           "expect": "The empty state names the query and the clear button restores the thread list.",
           "image": "45-main-forum-recovery.png"

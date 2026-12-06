@@ -6,7 +6,7 @@ struct VaporWorkspacePages<Forum: View>: View {
     let client: VaporClient?
     let hostId: String?
     @Binding var handoff: WorkspacePageHandoff?
-    @ViewBuilder let forum: () -> Forum
+    @ViewBuilder let forum: (InstalledWorkspacePage, WorkspacePageCatalog.Origin) -> Forum
 
     @State private var menus = VaporOverlayCoordinator()
     @State private var catalog = WorkspacePageCatalog.bundled
@@ -35,7 +35,7 @@ struct VaporWorkspacePages<Forum: View>: View {
         let source = Source(mode: client?.mode, hostId: hostId, refresh: refresh)
         let current = discovered == source ? catalog : .bundled
         let pages = current.pages
-        let page = pages.contains(selected) ? selected : .forum
+        let page = pages.contains(selected) ? selected : current.forum
         let request = Request(source: source, page: page, origin: current.origin)
         VStack(spacing: 0) {
             if missingPage {
@@ -68,7 +68,7 @@ struct VaporWorkspacePages<Forum: View>: View {
                 VaporHairline(subtle: true)
             }
 
-            if page == .forum { forum() }
+            if page == current.forum { forum(page, current.origin) }
             else if let result, result.0 == request {
                 VaporSmoothScrollView {
                     VaporSlotRenderer(node: result.1, onAction: { action in
@@ -95,7 +95,7 @@ struct VaporWorkspacePages<Forum: View>: View {
                 let loaded = try await loadCatalog(client)
                 if !Task.isCancelled {
                     catalog = loaded
-                    if !loaded.pages.contains(selected) { selected = .forum }
+                    if !loaded.pages.contains(selected) { selected = loaded.forum }
                     discovered = source
                 }
             } catch {
@@ -110,7 +110,7 @@ struct VaporWorkspacePages<Forum: View>: View {
             else { selected = .forum; missingPage = true }
         }
         .task(id: request) {
-            guard page != .forum, let client else { return }
+            guard page != current.forum, let client else { return }
             do {
                 let hostId = hostId
                 let node = try await current.render(page, host: { descriptor in

@@ -12,6 +12,12 @@ public struct InstalledWorkspacePage: Codable, Hashable, Identifiable, Sendable 
 
     public static let forum = Self(id: "forum", title: "Forum", pluginId: "@vapor/forum")
 
+    public var isPersonalForum: Bool {
+        guard id == "forum", pluginId.hasPrefix("local/"), pluginId.hasSuffix("-forum") else { return false }
+        let publisher = pluginId.dropFirst(6).dropLast(6)
+        return publisher.utf8.count == 64 && publisher.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
     public static func validID(_ id: String) -> Bool {
         !id.isEmpty && id != "." && id != ".." && id.utf8.count <= 128 && id.utf8.allSatisfy {
             (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 95].contains($0)
@@ -54,12 +60,21 @@ public extension VaporAppCoreBridge {
     }
 
     func renderWorkspacePage(_ page: InstalledWorkspacePage) throws -> VaporViewNode {
+        try renderCheckedPage(page, state: JSONEncoder().encode(["page_id": page.id]))
+    }
+
+    /// The Rust catalog reserves this page to an author-bound fork with a local Forum read grant.
+    func renderPersonalForum(_ page: InstalledWorkspacePage, snapshot: ForumSnapshot) throws -> VaporViewNode {
+        guard page.isPersonalForum else { throw WorkspacePageError.unavailable }
+        return try renderCheckedPage(page, state: JSONEncoder().encode(snapshot))
+    }
+
+    private func renderCheckedPage(_ page: InstalledWorkspacePage, state: Data) throws -> VaporViewNode {
         try surfaceLock.withLock {
             // Local installs take the same lock. An updated extension cannot replace the reviewed
             // owner between catalog validation and evaluation on this engine instance.
             guard try installedWorkspacePages().contains(page) else { throw WorkspacePageError.unavailable }
-            let state = String(decoding: try JSONEncoder().encode(["page_id": page.id]), as: UTF8.self)
-            guard let wire = workspacePageWire(page.id, state: state) else { throw WorkspacePageError.unavailable }
+            guard let wire = workspacePageWire(page.id, state: String(decoding: state, as: UTF8.self)) else { throw WorkspacePageError.unavailable }
             guard let node = Self.nativeSlot(wire, task: nil) else { throw WorkspacePageError.invalid }
             return node
         }
@@ -73,6 +88,10 @@ public struct WorkspacePageCatalog: Equatable, Sendable {
     public let origin: Origin
 
     public static let bundled = Self(pages: [.forum], origin: .device)
+
+    public var forum: InstalledWorkspacePage {
+        pages.first { $0.id == "forum" && ($0.pluginId == "@vapor/forum" || $0.isPersonalForum) } ?? .forum
+    }
 
     public static func load(host: (@Sendable () async throws -> [InstalledWorkspacePage])?,
                             device: @Sendable () async throws -> [InstalledWorkspacePage]) async throws -> Self {

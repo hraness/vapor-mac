@@ -18,6 +18,9 @@ public struct VaporForumWorkspaceView: View {
     private struct ProjectionInput: Equatable, Sendable {
         let mode: RelayConnectionMode?
         let snapshot: ForumSnapshot
+        let page: InstalledWorkspacePage
+        let origin: WorkspacePageCatalog.Origin
+        let hostId: String?
         let filter: String
     }
     @State private var projection: (ProjectionInput, VaporViewNode)?
@@ -50,11 +53,13 @@ public struct VaporForumWorkspaceView: View {
     }
 
     public var body: some View {
-        VaporWorkspacePages(client: client, hostId: hostId, handoff: $handoff) { forumContent }
+        VaporWorkspacePages(client: client, hostId: hostId, handoff: $handoff) { page, origin in
+            forumContent(page: page, origin: origin)
+        }
     }
 
-    private var forumContent: some View {
-        let input = ProjectionInput(mode: mode, snapshot: snapshot, filter: filter)
+    private func forumContent(page: InstalledWorkspacePage, origin: WorkspacePageCatalog.Origin) -> some View {
+        let input = ProjectionInput(mode: mode, snapshot: snapshot, page: page, origin: origin, hostId: hostId, filter: filter)
         return VStack(spacing: 0) {
             headerBar
             VaporHairline(subtle: true)
@@ -88,9 +93,26 @@ public struct VaporForumWorkspaceView: View {
         .accessibilityIdentifier("vapor.forum.workspace")
         .task(id: input) {
             guard input.mode != nil else { return }
-            let node = await Task.detached(priority: .userInitiated) {
-                return VaporAppCoreBridge.shared.projectForumPage(snapshot: input.snapshot, filter: input.filter)
-            }.value
+            let node: VaporViewNode
+            if input.page.isPersonalForum, let client {
+                do {
+                    switch input.origin {
+                    case .loopback:
+                        node = try await client.workspacePage(input.page, hostId: input.hostId)
+                    case .device:
+                        node = try await Task.detached(priority: .userInitiated) {
+                            try VaporAppCoreBridge.deviceRuntime(for: client.mode)
+                                .renderPersonalForum(input.page, snapshot: input.snapshot)
+                        }.value
+                    }
+                } catch {
+                    node = .statusBanner(tone: .warn, title: "Forum extension unavailable", message: error.localizedDescription)
+                }
+            } else {
+                node = await Task.detached(priority: .userInitiated) {
+                    VaporAppCoreBridge.shared.projectForumPage(snapshot: input.snapshot, filter: input.filter)
+                }.value
+            }
             if !Task.isCancelled { projection = (input, node) }
         }
     }

@@ -17,14 +17,7 @@ final class DevicePackageConsentTests: XCTestCase {
         let publisher = key.publicKey.rawRepresentation.map { String(format: "%02x", $0) }.joined()
         let permissions = #"{"storage":false,"facets_read":[],"facets_write":[],"ml":[],"network":[],"ui_slots":["workspace.pages"]}"#
         let source = #"export default definePlugin({id:"example/page",pages:{sample:{title:"Sample page",render(state){return {kind:"badge_pill",label:Object.keys(state).sort().join(",")+":"+state.page_id,accent_hex:'#ffffff'};}}}});"#
-        let coder = JSONEncoder()
-        coder.outputFormatting = [.withoutEscapingSlashes]
-        let quoted = String(decoding: try coder.encode(source), as: UTF8.self)
-        let message = "[\"vapor-vpkg-v1\",\"example/page\",\"1.0.0\"," + permissions + "," + quoted + "]"
-        let sig = try key.signature(for: Data(message.utf8)).map { String(format: "%02x", $0) }.joined()
-        let raw = Data(("{\"id\":\"example/page\",\"version\":\"1.0.0\",\"permissions\":" + permissions + ",\"source\":" + quoted + ",\"signature\":\"" + sig + "\"}").utf8)
-        let digest = SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
-        let record = RegistryPackage(id: "example/page", version: "1.0.0", publisher: publisher, sha256: digest, bytes: Int64(raw.count))
+        let (raw, record) = try signed(id: "example/page", key: key, publisher: publisher, permissions: permissions, source: source)
         let first = try device("mac")
         let phone = try device("phone")
         try first.stagePackage(raw, package: record)
@@ -44,11 +37,51 @@ final class DevicePackageConsentTests: XCTestCase {
         XCTAssertEqual(page.title, "Sample page")
         let other = InstalledWorkspacePage(id: page.id, title: page.title, pluginId: "other/notes")
         XCTAssertThrowsError(try reopened.renderWorkspacePage(other))
+        XCTAssertThrowsError(try reopened.renderPersonalForum(page, snapshot: ForumSnapshot()))
         XCTAssertEqual(try reopened.renderWorkspacePage(page), .badgePill(text: "page_id:sample"))
         XCTAssertThrowsError(try phone.renderWorkspacePage(page))
         let own = try phone.previewLocalPackage(record)
         XCTAssertTrue(try own.grants().contains { $0.added })
         try phone.installReviewedLocalPackage(own)
     }
+    func testReservedPersonalForumReceivesDataOnlyOnItsApprovingDevice() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func device(_ id: String) throws -> VaporAppCoreBridge {
+            try VaporAppCoreBridge(surface: SurfaceCore.open(deviceId: id, path: directory.appendingPathComponent(id + ".db").path))
+        }
+        let key = Curve25519.Signing.PrivateKey()
+        let publisher = key.publicKey.rawRepresentation.map { String(format: "%02x", $0) }.joined()
+        let id = "local/" + publisher + "-forum"
+        let source = #"export default definePlugin({id:"@vapor/forum",pages:{forum:{title:"My Forum",render(s){return {kind:"badge_pill",label:s.posts[0].body,accent_hex:'#987654'};}}}});"#
+        let permissions = #"{"storage":false,"facets_read":["@vapor/forum"],"facets_write":[],"ml":[],"network":[],"ui_slots":["workspace.pages"]}"#
+        let (bytes, record) = try signed(id: id, key: key, publisher: publisher, permissions: permissions, source: source)
+        let mac = try device("mac")
+        let phone = try device("phone")
+        let descriptor = InstalledWorkspacePage(id: "forum", title: "My Forum", pluginId: id)
+        let corpus = ForumSnapshot(posts: [.init(id: "p", threadId: "t", project: "a", authorLabel: "Owner", bodyMd: "Private decision", createdAt: 1)])
+        for runtime in [mac, phone] { try runtime.stagePackage(bytes, package: record) }
+        XCTAssertThrowsError(try mac.renderPersonalForum(descriptor, snapshot: corpus))
+        try mac.installReviewedLocalPackage(mac.previewLocalPackage(record))
+        let catalog = try WorkspacePageCatalog(pages: mac.installedWorkspacePages(), origin: .device)
+        XCTAssertEqual(catalog.forum, descriptor)
+        XCTAssertEqual(try mac.renderPersonalForum(descriptor, snapshot: corpus), .badgePill(text: "Private decision"))
+        XCTAssertThrowsError(try phone.renderPersonalForum(descriptor, snapshot: corpus))
+    }
+
+    private func signed(id: String, key: Curve25519.Signing.PrivateKey, publisher: String, permissions: String,
+                        source: String) throws -> (Data, RegistryPackage) {
+        let coder = JSONEncoder()
+        coder.outputFormatting = [.withoutEscapingSlashes]
+        let quoted = String(decoding: try coder.encode(source), as: UTF8.self)
+        let message = "[\"vapor-vpkg-v1\",\"\(id)\",\"1.0.0\"," + permissions + "," + quoted + "]"
+        let sig = try key.signature(for: Data(message.utf8)).map { String(format: "%02x", $0) }.joined()
+        let raw = Data(("{\"id\":\"\(id)\",\"version\":\"1.0.0\",\"permissions\":" + permissions + ",\"source\":" + quoted + ",\"signature\":\"" + sig + "\"}").utf8)
+        let digest = SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
+        let record = RegistryPackage(id: id, version: "1.0.0", publisher: publisher, sha256: digest, bytes: Int64(raw.count))
+        return (raw, record)
+    }
+
 }
 #endif
