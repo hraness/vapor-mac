@@ -136,8 +136,9 @@ fi
 
 if [[ -z "$BINARY_PATH" ]]; then
   echo "Building Vapor (release)..."
-  swift build --build-system swiftbuild --package-path "$ROOT_DIR" -c release --product Vapor
-  BIN_DIR="$(swift build --build-system swiftbuild --package-path "$ROOT_DIR" -c release --show-bin-path)"
+  source "$ROOT_DIR/scripts/apple-toolchain.sh"
+  vapor_swift_build --package-path "$ROOT_DIR" -c release --product Vapor
+  BIN_DIR="$(vapor_swift_build --package-path "$ROOT_DIR" -c release --show-bin-path)"
   BINARY_PATH="$BIN_DIR/Vapor"
 fi
 

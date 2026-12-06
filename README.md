@@ -157,8 +157,7 @@ The iOS 17+ companion lives in `Sources/VaporIOS` and shares `VaporMacCore` and 
 
 ```sh
 bash scripts/verify-repo.sh
-swift build --disable-sandbox -Xswiftc -warnings-as-errors
-swift test
+bash scripts/check-apple.sh
 bash scripts/bundle-app.sh --out dist/Vapor.app
 bash scripts/check-ios.sh            # generate and compile the iOS 17+ companion
 bash scripts/render-marketing.sh     # regenerate docs/images/*.png from the app's SwiftUI views

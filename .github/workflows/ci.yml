@@ -78,11 +78,8 @@ jobs:
           restore-keys: |
             macos-26-spm-
 
-      - name: Build Vapor (warnings-as-errors)
-        run: swift build -Xswiftc -warnings-as-errors
-
-      - name: Run tests (warnings-as-errors)
-        run: swift test -Xswiftc -warnings-as-errors
+      - name: Build Vapor (warnings-as-errors) and run native tests
+        run: bash scripts/check-apple.sh
 
       - name: Render synthetic Home, Cloud, and Browser visual checkpoints
         env:

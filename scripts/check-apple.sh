@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Build XCTest bundles with the same Metal resources as the shipping executable.
+set -euo pipefail
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+source scripts/apple-toolchain.sh
+configuration="${1:-debug}"
+case "$configuration" in debug|release) ;; *) echo "Expected debug or release." >&2; exit 2 ;; esac
+vapor_swift_build -c "$configuration" --build-tests --disable-sandbox -Xswiftc -enable-testing -Xswiftc -warnings-as-errors
+products="$(vapor_swift_build -c "$configuration" --show-bin-path)"
+test -s "$products/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib"
+if [[ -n "${2:-}" ]]; then
+  suite="${2%%.*}"
+  case "$suite" in VaporAppTests|VaporMLTests|VaporMacCoreTests) ;; *) echo "Unknown test bundle." >&2; exit 2 ;; esac
+  xcrun xctest -XCTest "$2" "$products/$suite.xctest"
+else
+  for suite in VaporMacCoreTests VaporMLTests VaporAppTests; do
+    xcrun xctest "$products/$suite.xctest"
+  done
+fi

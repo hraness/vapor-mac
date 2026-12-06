@@ -29,7 +29,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-swift build --package-path "$ROOT_DIR" --disable-sandbox -Xswiftc -warnings-as-errors >/dev/null
+source "$ROOT_DIR/scripts/apple-toolchain.sh"
+vapor_swift_build --package-path "$ROOT_DIR" --disable-sandbox -Xswiftc -warnings-as-errors >/dev/null
+PRODUCT_DIR="$(vapor_swift_build --package-path "$ROOT_DIR" --show-bin-path)"
 
 python3 "$ROOT_DIR/scripts/scenario-server.py" --scenario "$SCENARIO" --port "$PORT" --browser-port "$BROWSER_PORT" \
   >"$OUT_DIR/scenario-server.log" 2>&1 &
@@ -46,7 +48,7 @@ VAPOR_DAEMON_URL="http://127.0.0.1:$PORT" \
 VAPOR_BROWSER_URL="http://127.0.0.1:$BROWSER_PORT" \
 VAPOR_MAC_LOG_PATH="$OUT_DIR/vapor-mac.jsonl" \
 VAPOR_MAC_STATE_PATH="$OUT_DIR/vapor-mac-state.json" \
-  "$ROOT_DIR/.build/debug/Vapor" >"$OUT_DIR/app.log" 2>&1 &
+  "$PRODUCT_DIR/Vapor" >"$OUT_DIR/app.log" 2>&1 &
 APP_PID=$!
 
 for _ in $(seq 1 60); do

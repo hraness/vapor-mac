@@ -36,7 +36,7 @@ The iOS release target can be linked for real arm64 devices without installing o
 - **`VaporUI`** (`Sources/VaporUI/`) holds shared SwiftUI tokens and components across macOS and iOS.
 - **`VaporApp`** (`Sources/VaporApp/`) is the macOS 14+ SwiftUI + AppKit menu bar and main-window shell (`#if os(macOS)`). Verify macOS builds with:
   ```bash
-  swift build --disable-sandbox -Xswiftc -warnings-as-errors
+  bash scripts/check-apple.sh
   ```
 - Run `ci-cost-lint` before opening a PR on public repositories:
   ```bash
@@ -75,7 +75,7 @@ python3 scripts/scenario-server.py --self-test
 
 ## Home view journeys
 
-Cloud client changes require the Worker golden fixture in `Tests/VaporMacCoreTests/Fixtures/cloud-contract-v1.json` to match `vaportown` byte for byte. Run `swift test` on macOS for the native auth-race and subprocess cancellation tests as well as core tests. `bash scripts/check-ios.sh` and `bash scripts/check-ios.sh Release` verify generated APNs configuration and both companion builds. No test may use a live token or provider account.
+Cloud client changes require the Worker golden fixture in `Tests/VaporMacCoreTests/Fixtures/cloud-contract-v1.json` to match `vaportown` byte for byte. Run `bash scripts/check-apple.sh` on macOS for the native auth-race and subprocess cancellation tests as well as core tests. `bash scripts/check-ios.sh` and `bash scripts/check-ios.sh Release` verify generated APNs configuration and both companion builds. No test may use a live token or provider account.
 
 The offscreen `cloud-host-and-auth-recovery` journey renders shipping Mac views with synthetic host, subscription, and device-approval state. Replay it with the pinned `ra walk` command below in the `mac-ui` lane. It checks layout and state projection; the Worker integration and Swift network tests cover protocol behavior. Signed iOS distribution and live APNs delivery need separate live evidence.
 
@@ -114,7 +114,7 @@ Give it `SCRIPT=steps.json` and the app drives its own window (`Sources/VaporApp
 
 These journeys require macOS and render offscreen with activation prohibited. They inspect the Needs you, Working, and Ready sections, long project labels, many sessions with a multiline composer, attachment chips, finished-only history, the searchable project picker with worktrees, the menu bar count badge, and daemon-offline recovery affordances; they do not exercise network or click behavior. Run the scenario-server + `agent-desktop` harness above in the `mac-ui` lane for typing a two-line prompt (Return makes a new line and the field grows), keyboard dispatch with a task-row and Needs you assertion on Home, tab closing, inline Add account, and Settings navigation. No native UI harness may run directly on the owner's screen.
 
-The browser journey uses the shipping Home view with synthetic open tabs, an empty browser, stopped and missing installation states, and a recoverable error. The persistent browser open action (`vapor.browser.open`) stays available when `vapord` is offline; clicking a tab row shows that specific tab. `BrowserOpenTests` exercise typed `listTabs` -> `openTab` (only when empty) -> `showWindow` RPC, service-start failure, installer recovery, and repeated-click protection using a mock `URLSession` and injected process callbacks. Run headless native tests with full Xcode selected: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --disable-sandbox` under `host-run --lane=mac-native --mode=heavy`. The journey requires the `mac-ui` lane even though its windows are never ordered onscreen; do not add `--local` to bypass placement.
+The browser journey uses the shipping Home view with synthetic open tabs, an empty browser, stopped and missing installation states, and a recoverable error. The persistent browser open action (`vapor.browser.open`) stays available when `vapord` is offline; clicking a tab row shows that specific tab. `BrowserOpenTests` exercise typed `listTabs` -> `openTab` (only when empty) -> `showWindow` RPC, service-start failure, installer recovery, and repeated-click protection using a mock `URLSession` and injected process callbacks. Run headless native tests with full Xcode selected: `bash scripts/check-apple.sh` under `host-run --lane=mac-native --mode=heavy`. The journey requires the `mac-ui` lane even though its windows are never ordered onscreen; do not add `--local` to bypass placement.
 
 ## iOS view journey
 
@@ -131,4 +131,4 @@ The offline Forum checkpoints use a fixture SQLite database in the fresh simulat
 The New Task checkpoints open the real composer on a clean simulator, check that dictation is ready with the microphone idle, then focus the UIKit editor and verify the visible keyboard strip. The empty prompt cannot dispatch.
 
 
-The visible scroll timing test uses 100 synthetic sessions in the real compact Mac window. Run it on the scheduled display with `host-run --lane=mac-ui --mode=heavy --label=vapor-scroll-timing --artifacts=dist/scroll-performance.json -- env DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer VAPOR_SCROLL_RECEIPT=dist/scroll-performance.json swift test -c release --filter DisplayScrollTests`. It measures main-thread display-link callback intervals during actual scrolling. The receipt records the display’s maximum refresh rate, how far the content scrolled, visibility and timing samples. Runners with a lower refresh rate write the detected value and skip the measurement.
+The visible scroll timing test uses 100 synthetic sessions in the real compact Mac window. Run it on the scheduled display with `host-run --lane=mac-ui --mode=heavy --label=vapor-scroll-timing --artifacts=dist/scroll-performance.json -- env DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer VAPOR_SCROLL_RECEIPT=dist/scroll-performance.json bash scripts/check-apple.sh release VaporAppTests.DisplayScrollTests`. It measures main-thread display-link callback intervals during actual scrolling. The receipt records the display’s maximum refresh rate, how far the content scrolled, visibility and timing samples. Runners with a lower refresh rate write the detected value and skip the measurement.
