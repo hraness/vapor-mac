@@ -54,9 +54,8 @@ final class AccountOnboardingTests: XCTestCase {
         XCTAssertNil(projection.managedLabel(for: row, at: 995))
         row.hostId = "another-host"
         XCTAssertNil(projection.managedLabel(for: row, at: 100))
-        row.hostId = nil
-        row.label = "My preferred label"
-        XCTAssertNil(projection.managedLabel(for: row, at: 100))
+        let renamed = AccountRecord(id: id, label: "My preferred label", provider: .codex, readiness: .ready)
+        XCTAssertNil(projection.managedLabel(for: renamed, at: 100))
     }
 
     func testExhaustionUsesCurrentOrdinaryProviderMetersAndInstallerNeverRestartsActiveService() {
