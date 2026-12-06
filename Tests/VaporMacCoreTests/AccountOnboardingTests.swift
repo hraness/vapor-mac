@@ -15,6 +15,18 @@ final class AccountOnboardingTests: XCTestCase {
         XCTAssertNil(old.inventory)
     }
 
+    func testTargetedQualificationCanFindAnExistingCanonicalSeat() throws {
+        func receipt(_ rows: String, skipped: String = "[]") throws -> ImportAccountsResponse {
+            try JSONDecoder().decode(ImportAccountsResponse.self, from: Data("{\"imported\":[],\"skipped\":\(skipped),\"inventory\":\(rows)}".utf8))
+        }
+        let original = try receipt(#"[{"provider":"codex","source":"local","account_id":"canonical","status":"existing"},{"provider":"codex","source":"managed","account_id":"target","status":"unavailable","reason":"qualification_expired"}]"#)
+        let alias = try receipt(#"[{"provider":"codex","source":"managed","account_id":"canonical","status":"alias","reason":"duplicate"}]"#, skipped: #"["target"]"#)
+        let merged = original.replacingReceipt(for: "target", with: alias)
+        XCTAssertEqual(merged.inventory?.map(\.status), ["existing", "alias"])
+        XCTAssertEqual(merged.replacingReceipt(for: "target", with: alias), merged)
+        XCTAssertEqual(original.replacingReceipt(for: "different", with: alias), original)
+    }
+
     func testIsolatedSignInHonorsTheSourceSpecificImportReceipt() throws {
         let raw = #"{"imported":[],"skipped":[],"inventory":[{"provider":"codex","source":"vapor_profile","account_id":"blocked","status":"unavailable","reason":"signed_out"},{"provider":"codex","source":"vapor_profile","account_id":"canonical","status":"alias","reason":"duplicate"},{"provider":"codex","source":"vapor_profile","account_id":"ready","status":"existing"}]}"#
         let receipt = try JSONDecoder().decode(ImportAccountsResponse.self, from: Data(raw.utf8))

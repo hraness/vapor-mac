@@ -16,7 +16,15 @@ public struct AccountInventoryEntry: Codable, Equatable, Hashable, Sendable {
 
 public extension ImportAccountsResponse {
     func replacingReceipt(for id: String, with receipt: ImportAccountsResponse) -> ImportAccountsResponse {
-        let rows = (inventory ?? []).filter { $0.accountId != id } + (receipt.inventory ?? []).filter { $0.accountId == id }
+        guard let updates = receipt.inventory, updates.count == 1, let update = updates.first,
+              update.source == "managed", update.provider == .codex,
+              update.accountId == id || (update.status == "alias" && receipt.skipped.contains(id)) else { return self }
+        var rows = inventory ?? []
+        if let prior = rows.firstIndex(where: { $0.accountId == id && $0.source == "managed" && $0.status != "alias" }) {
+            rows[prior] = update
+        } else if !rows.contains(update) {
+            rows.append(update)
+        }
         let added = imported.filter { $0.id != id } + receipt.imported.filter { $0.id == id }
         return ImportAccountsResponse(imported: added, skipped: skipped, inventory: rows)
     }
