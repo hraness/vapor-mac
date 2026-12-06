@@ -30,12 +30,18 @@ class Relay(Handler):
         super().do_GET()
 
 
+class TCPServer(ThreadingHTTPServer):
+    # A live SurfaceSession starts its WebSocket and multiple snapshot requests
+    # concurrently, and its caller can issue a request before any are accepted.
+    request_queue_size = 128
+
+
 class UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
     request_queue_size = 128
 
 
-servers = [ThreadingHTTPServer(("127.0.0.1", 0), Handler), ThreadingHTTPServer(("127.0.0.1", 0), Relay),
+servers = [TCPServer(("127.0.0.1", 0), Handler), TCPServer(("127.0.0.1", 0), Relay),
            UnixServer(sys.argv[2], Handler)]
 for server in servers:
     threading.Thread(target=server.serve_forever, daemon=True).start()
