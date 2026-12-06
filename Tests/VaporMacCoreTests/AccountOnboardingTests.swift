@@ -84,6 +84,7 @@ final class AccountOnboardingTests: XCTestCase {
         XCTAssertFalse(AccountAvailability.ordinaryQuotaExhausted(seat(.claude), now: 1_100))
         XCTAssertFalse(AccountAvailability.ordinaryQuotaExhausted(seat(.antigravity), now: 101))
         XCTAssertTrue(LocalDaemonDiscovery.needsAccountDiscoveryUpdate("0.6.4"))
+        XCTAssertTrue(LocalDaemonDiscovery.needsAccountDiscoveryUpdate("0.6.5"))
         XCTAssertFalse(LocalDaemonDiscovery.needsAccountDiscoveryUpdate("0.6.12"))
         let script = LocalDaemonDiscovery.installScript()
         XCTAssertTrue(script.contains("launchctl print"))

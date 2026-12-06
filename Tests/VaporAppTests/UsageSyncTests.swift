@@ -193,7 +193,7 @@ final class UsageSyncTests: XCTestCase {
         UsageSyncProtocol.fixture.reset(body: reply)
         let (store, session) = makeStore(mode: .local(.defaultLocal))
         defer { session.invalidateAndCancel() }
-        store.daemonVersion = "0.6.5"
+        store.daemonVersion = "0.6.6"
         _ = await store.importLocalAccounts()
         XCTAssertEqual(UsageSyncProtocol.fixture.recorded().map { $0.url?.path }, ["/v1/accounts/import"])
     }
@@ -207,7 +207,7 @@ final class UsageSyncTests: XCTestCase {
         defer { localSession.invalidateAndCancel(); relaySession.invalidateAndCancel() }
         store.daemonVersion = "0.6.4"
         XCTAssertFalse(store.canQualifyAccount(account))
-        store.daemonVersion = "0.6.5"
+        store.daemonVersion = "0.6.6"
         relay.daemonVersion = store.daemonVersion
         XCTAssertTrue(store.canQualifyAccount(account))
         XCTAssertFalse(relay.canQualifyAccount(account))
