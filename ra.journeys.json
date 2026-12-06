@@ -150,6 +150,11 @@
           "image": "10-onboarding-no-daemon.png"
         },
         {
+          "action": "Connect to a daemon that predates managed account import.",
+          "expect": "Home offers Update daemon and explains when to restart it.",
+          "image": "52-onboarding-update-daemon.png"
+        },
+        {
           "action": "Connect to a fresh vapord with zero accounts.",
           "expect": "Home identifies Claude Code, Codex, and Antigravity as discoverable providers. Sync accounts and Add account are available below the composer.",
           "image": "11-onboarding-empty-pool.png"

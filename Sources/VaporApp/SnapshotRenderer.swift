@@ -226,10 +226,16 @@ enum SnapshotRenderer {
                 let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: [])
                 store.state.connection = .disconnected
                 store.localDaemonPath = nil
+                store.daemonVersion = nil
                 return AnyView(makeRoot(store: store))
             }),
             ("11-onboarding-empty-pool.png", {
                 let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: [], browserTabs: [])
+                store.state.accounts = []
+                return AnyView(makeRoot(store: store))
+            }),
+            ("52-onboarding-update-daemon.png", {
+                let store = makeStore(nowSecs: baseNow, page: .pool, tab: .home, tasks: [], browserTabs: [], daemonVersion: "0.6.4")
                 store.state.accounts = []
                 return AnyView(makeRoot(store: store))
             }),
@@ -676,7 +682,6 @@ enum SnapshotRenderer {
                     ]))
                 let managed = AccountRecord(id: "codex:managed:" + String(repeating: "b", count: 64),
                     label: "Workspace seat", provider: .codex, readiness: .limited(resetsAtSecs: nil, reason: "Managed profile: qualification_expired"))
-                s.daemonVersion = "0.6.5"
                 s.state.accounts = [agy, managed]
                 // Use the production direct-snapshot decoder, including a generic WS label.
                 let raw = try! JSONEncoder().encode(agy)
@@ -922,7 +927,8 @@ enum SnapshotRenderer {
         dispatchPrompt: String = "",
         selectedProject: String? = nil,
         browserTabs: [BrowserTab]? = nil,
-        mode: RelayConnectionMode? = nil
+        mode: RelayConnectionMode? = nil,
+        daemonVersion: String = String(LocalDaemonDiscovery.pinnedRelease.dropFirst())
     ) -> PoolStore {
         // A replay must not load a real account or start lifecycle networking.
         var environment = ProcessInfo.processInfo.environment
@@ -937,14 +943,14 @@ enum SnapshotRenderer {
         store.selectedProject = selectedProject
         store.localDaemonPath = "/usr/local/bin/vapord"
         store.selectedProvider = .claude
-        store.daemonVersion = "0.1.0"
+        store.daemonVersion = daemonVersion
         store.state = PoolState(
             connection: .connected(hasInitialSnapshot: true),
             accounts: sampleAccounts(nowSecs: nowSecs),
             leases: [],
             tasks: tasks,
             projects: sampleProjects(),
-            metadata: ["daemon": "vapord", "version": "0.1.0"],
+            metadata: ["daemon": "vapord", "version": daemonVersion],
             lastSnapshotAtSecs: nowSecs - 8,
             recentActivity: sampleActivity(nowSecs: nowSecs),
             nextActivitySeq: 12

@@ -303,10 +303,11 @@ struct AccountsSection: View {
             }
 
             if detailed {
+                let groups = account.usage?.groups.count ?? 0
                 let notes = [
                     login?.plan,
-                    account.provider == .antigravity && !(account.usage?.groups.isEmpty ?? true)
-                        ? "\(account.usage?.groups.count ?? 0) quota groups" : nil,
+                    account.provider == .antigravity && groups > 0
+                        ? (groups == 1 ? "1 quota group" : "\(groups) quota groups") : nil,
                     store.canQualifyAccount(account) ? "Verify this seat to allow new sessions."
                         : AccountAvailability.recovery(for: account, now: store.nowSecs)
                 ].compactMap { $0 }

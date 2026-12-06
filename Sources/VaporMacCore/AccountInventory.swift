@@ -71,7 +71,7 @@ public enum AccountAvailability {
         switch reason {
         case "other_machine": return "Use the assigned Mac or change the assignment in the account manager."
         case "busy": return "Wait for the active session to finish."
-        case "qualification_expired": return "Qualify this seat in the account manager, then sync accounts."
+        case "qualification_expired": return "Choose Verify account next to the work login on its assigned Mac."
         case "needs_reconciliation": return "Reconcile this seat in the account manager, then sync accounts."
         case "quota_limited": return "Wait for the provider quota to reset."
         case "authority_offline": return "Start the account manager, then sync accounts."
