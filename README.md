@@ -11,17 +11,19 @@
 <h1 align="center">Vapor for Mac</h1>
 
 <p align="center">
-  Send coding agents a task from your menu bar.
+  Dispatch tasks to Claude Code and Codex from your menu bar, and monitor every subscription and session in one window.
   <br />
-  Press <code>⌘⇧V</code>, type what you want done, press <code>⌘↩</code>. Vapor picks the Claude or Codex
-  <br />
-  subscription with the most room and starts the agent. The same window shows what every subscription has left.
+  Free, signed, and notarized for Apple silicon (macOS 14+) under FSL-1.1-MIT.
   <br /><br />
   <a href="#install">Install</a>
   ·
-  <a href="#what-the-menu-does">What it does</a>
+  <a href="#quickstart">Quickstart</a>
   ·
-  <a href="#what-you-need">What you need</a>
+  <a href="#menu-bar-dispatch-and-quotas">Menu bar</a>
+  ·
+  <a href="#session-browser-window">Session window</a>
+  ·
+  <a href="#vapor-suite">Suite</a>
   ·
   <a href="https://vapor.town/docs/mac-app">Docs</a>
   ·
@@ -29,10 +31,13 @@
 </p>
 
 <p align="center">
-  <img alt="The Vapor menu: a task typed into the prompt, project and agent pickers, one session under Needs you asking for a permission, three under Working, and four subscriptions with 5-hour and weekly usage meters. One Claude account is at its limit and one Codex account has a Claim Reset button." src="docs/images/dispatch.png" width="396" />
+  <img alt="Vapor menu showing a prompt, project and agent pickers, sessions waiting and working, and four subscriptions with usage meters." src="docs/images/dispatch.png" width="396" />
 </p>
 
-Free, signed, notarized, and it updates itself. Apple silicon, macOS 14 or later. The screenshots on this page are made by the app's own views with sample data.
+- **Menu bar composer (`⌘⇧V`).** Send prompts and file attachments into dedicated [Rex](https://www.superlogical.com/rex) panes from any app on the subscription with the most headroom.
+- **Live quota and reset tracking.** View 5-hour and weekly usage across Claude Code, Codex, and Antigravity, redeem resets, and hold routing per account.
+- **Full session window (`⌘O`).** Browse, filter (`⌘K`), rename (`⌘R`), and jump into every active or recent session from a keyboard-driven desktop window.
+- **Bundled agent browser (`⌘⇧B`).** Ships [Vapor Browser](https://github.com/vaportown/vapor-browser) inside `Vapor.app` so agents share isolated web profiles apart from Safari and Chrome.
 
 ## Install
 
@@ -40,112 +45,118 @@ Free, signed, notarized, and it updates itself. Apple silicon, macOS 14 or later
 curl -fsSL https://raw.githubusercontent.com/vaportown/vapor-mac/main/scripts/install.sh | sh -s -- --with-vapor
 ```
 
-That installs `Vapor.app` and the [`vapor`](https://github.com/vaportown/vapor) command with its local service. Leave off `-s -- --with-vapor` to install only the app. You can also take the `.dmg` or `.zip` from [Releases](https://github.com/vaportown/vapor-mac/releases/latest) and drag `Vapor.app` into Applications.
+This installs `Vapor.app`, embeds [Vapor Browser](https://github.com/vaportown/vapor-browser), and installs the [`vapor`](https://github.com/vaportown/vapor) CLI and `vapord` service. Omit `-s -- --with-vapor` to install `Vapor.app` alone, or download the `.dmg` or `.zip` from [Releases](https://github.com/vaportown/vapor-mac/releases/latest) and drag `Vapor.app` into `/Applications`. Updates ship automatically via Sparkle 2.
 
-Then open Vapor. The first time, the menu says the local service is offline: press **Start Daemon** (it then starts at login). Choose **Sync Local Logins**, and press `⌘⇧V` from anywhere.
+## Quickstart
 
-[Vapor Browser](https://github.com/vaportown/vapor-browser) comes inside the app; the globe button at the foot of the menu and of the window (`⌘⇧B`) starts it. The [Claude reset helper](https://github.com/vaportown/vapor-plugin-claude-reset) is a separate, optional install.
+1. Open `Vapor.app`, click **Start Daemon**, and click **Sync Local Logins** to import your CLI accounts.
+2. Press `⌘⇧V` from any app, type a prompt (or `@project`), and press `⌘↩` to launch a Rex pane.
+3. Click **Open Vapor** (`⌘O`) in the menu footer to filter (`⌘K`), inspect, or jump to sessions (`↩`).
 
-## What the menu does
+Press `⌘⇧B` (or click the globe icon in the footer) to open the bundled [Vapor Browser](https://github.com/vaportown/vapor-browser). Install the optional [Claude reset helper](https://github.com/vaportown/vapor-plugin-claude-reset) separately if you want one-click Claude quota resets.
+
+## Menu bar dispatch and quotas
 
 <table>
   <tr>
-    <td width="33%"><img alt="The Home tab: one session under Needs you with the permission it is asking for, three under Working, each with its project and model, then the account list." src="docs/images/tasks.png" /></td>
+    <td width="33%"><img alt="The Home tab: one session under Needs you with its permission request, three under Working, and then the account list." src="docs/images/tasks.png" /></td>
     <td width="33%"><img alt="Four accounts, one line each, with 5-hour and weekly usage meters, and one browser tab below." src="docs/images/accounts.png" /></td>
-    <td width="33%"><img alt="The Activity tab: a limit hit, a switch to the next account, an available reset, sessions starting and ending." src="docs/images/activity.png" /></td>
+    <td width="33%"><img alt="The Activity tab: a limit hit, a switch to the next account, an available reset, and sessions starting and ending." src="docs/images/activity.png" /></td>
   </tr>
   <tr>
-    <td><strong>Send a task.</strong> Type a prompt, choose a project or leave it on Auto, choose Claude or Codex, press <code>⌘↩</code>. Paste or drop files and images to send them along. Each task gets its own pane in <a href="https://www.superlogical.com/rex">Rex</a>, a terminal other programs can drive. A session that needs a permission, an answer or a sign-in is listed first under <em>Needs you</em>, with what it is asking; click it to jump to its pane. Sessions you start yourself with <code>vapor claude</code> are listed too.</td>
-    <td><strong>Watch every subscription.</strong> One line per account: 5-hour and weekly usage, when a spent one comes back, and the sessions running on it. The numbers come from Claude Code, Codex and Antigravity themselves.</td>
-    <td><strong>See what happened.</strong> Activity lists limits, switches between accounts, resets and sessions. Notifications are off until you turn them on, and repeats are held back.</td>
+    <td><strong>Dispatch tasks.</strong> Type a prompt, choose a project or leave it on Auto, select Claude or Codex, and press <code>⌘↩</code>. Paste or drop files and images to attach them. Sessions waiting on you appear first under <em>Needs you</em>; click a row to jump to its <a href="https://www.superlogical.com/rex">Rex</a> pane.</td>
+    <td><strong>Monitor every subscription.</strong> One row per enrolled account shows 5-hour and weekly usage, time until reset, and active session count from Claude Code, Codex, and Antigravity.</td>
+    <td><strong>Inspect rotation history.</strong> Activity records quota limits, in-place account switches, redeemed resets, and session lifecycle events. Desktop notifications are opt-in and deduplicated.</td>
   </tr>
   <tr>
-    <td><img alt="The add-account form: Claude or Codex, an optional nickname and a Sign In button." src="docs/images/add-account.png" /></td>
-    <td><img alt="An account's menu: Connect Reset Browser, Pause Routing, Remove Account. Another account shows Claim Reset." src="docs/images/account-menu.png" /></td>
+    <td><img alt="The add-account form: Claude or Codex, an optional nickname, and a Sign In button." src="docs/images/add-account.png" /></td>
+    <td><img alt="An account's menu: Connect Reset Browser, Pause Routing, and Remove Account. Another account shows Claim Reset." src="docs/images/account-menu.png" /></td>
     <td><img alt="The Vapor Browser section listing three open tabs across the work and staging profiles." src="docs/images/browser.png" /></td>
   </tr>
   <tr>
-    <td><strong>Add an account.</strong> <em>Sync local</em> finds the accounts you are signed in to. <em>Add account</em> makes a separate sign-in for a second or third Claude or Codex subscription and opens the vendor's own sign-in. Credentials stay where the vendor's CLI keeps them.</td>
-    <td><strong>Claim a reset, pause an account.</strong> When a Codex account has a reset banked, or a Claude account looks eligible for one, its row shows <em>Claim Reset</em>. Codex resets are also claimed on their own at a limit. <em>Pause Routing</em> keeps new work off an account.</td>
-    <td><strong>Keep an eye on the browser.</strong> If <a href="https://github.com/vaportown/vapor-browser">Vapor Browser</a> is running, the menu lists the tabs your agents have open and lets you close them. The globe button (<code>⌘⇧B</code>) starts it and brings its window forward.</td>
+    <td><strong>Add subscriptions.</strong> <em>Sync local</em> imports accounts signed in on disk. <em>Add account</em> creates an isolated config folder for another Claude or Codex subscription and opens vendor sign-in.</td>
+    <td><strong>Claim resets and hold accounts.</strong> Accounts with a banked Codex reset or an eligible Claude reset display <em>Claim Reset</em>. <em>Pause Routing</em> holds new sessions off an account.</td>
+    <td><strong>Manage agent browser tabs.</strong> When <a href="https://github.com/vaportown/vapor-browser">Vapor Browser</a> runs, the menu lists open profile tabs so you can focus or close them (`⌘⇧B`).</td>
   </tr>
 </table>
 
-Also in the menu:
+Additional menu bar details:
 
-- **`⌘⇧V` from any app** opens and closes it. No Accessibility permission is needed.
-- **A count in the menu bar** of sessions waiting on you, and nothing when none are. The icon also shows whether the local service is reachable.
-- **Settings**: launch at login, notifications, update check, a button that copies a diagnostics report, and an endpoint field for pointing the menu at a Vapor service on another machine.
-- **`@project`** at the start of a prompt names the project inline. The project picker has a search field and lists projects open in Rex first.
-- **A prompt that grows** to ten lines. Return makes a new line; `⌘↩` sends.
+- **`⌘⇧V` global shortcut** opens and closes the menu from any app without requiring macOS Accessibility permissions.
+- **Attention badge** in the menu bar displays the count of sessions waiting on you, and hides when the count is zero.
+- **Inline `@project` targeting** selects a repository from the prompt, backed by a searchable picker that lists open Rex workspaces first.
+- **Multiline composer** expands up to ten lines (`Return` inserts a newline; `⌘↩` dispatches).
 
-## The window
+## Session browser window
 
 <p align="center">
-  <img alt="The Vapor window: sessions listed down the left under Needs you and Working, and the selected session on the right with the permission it is waiting on, an Answer in Rex button, its prompt and its project, folder, client and account." src="docs/images/window.png" width="820" />
+  <img alt="Vapor session window with sessions listed on the left and the selected session's request, prompt, and Rex button on the right." src="docs/images/window.png" width="820" />
 </p>
 
-**Open Vapor** at the foot of the menu (`⌘O`, or Option-click the menu bar icon, or open the app from Spotlight) opens a full window for watching and opening sessions. While it is open Vapor has a Dock icon, with a count of the sessions waiting on you.
+Choose **Open Vapor** at the foot of the menu (`⌘O`, Option-click the menu bar icon, or open `Vapor` from Spotlight). While open, `Vapor.app` shows a Dock badge counting sessions waiting on you:
 
-- **Every session in one list**: the ones that need you first, then what is working, then what finished. `↑` `↓` or `J` `K` move through it and `↩` opens the selected session in Rex, in its own pane. `⌘K` filters by name, prompt, project or account.
-- **The whole session on the right**: what it is asking for, its prompt, and where it runs. `⌘R` renames it; a name you give is kept, while unnamed sessions keep following what the agent is doing. Renaming needs `vapor` 0.5 or newer.
-- **New session** (`⌘N`) is the same prompt as in the menu, with room to write.
-- **Settings** (`⌘,`) holds accounts and their usage, the browser, extensions, activity and the general settings.
+- **Keyboard-driven session list**: ordered by *Needs you*, *Working*, and *Recent*. Move with `↑`/`↓` or `J`/`K`, press `↩` to focus the pane in Rex, and press `⌘K` to filter by title, prompt, project, or account.
+- **Session inspector and renaming**: inspect the active permission request, prompt, working directory, provider, and account on the right. Press `⌘R` to pin a custom session name (requires `vapor` 0.5+).
+- **Full-size composer (`⌘N`)** and **Settings (`⌘,`)**: draft longer prompts, manage accounts, inspect extensions and browser profiles, or copy a structured diagnostics snapshot.
 
-## What you need
+## System requirements
 
-| | |
+| Requirement | Notes |
 | --- | --- |
-| **An Apple silicon Mac, macOS 14 or later** | The app is dark; there is no light theme yet. |
-| **Claude Code, Codex or Antigravity** | At least one, signed in the way you already use it. |
-| **[`vapor`](https://github.com/vaportown/vapor)** | The local service the menu talks to. The install command above includes it. |
-| **[Rex](https://www.superlogical.com/rex), to send tasks** | Rex is a terminal that other programs can drive, so the menu can open a pane for each task. Without Rex the menu still shows your accounts, usage and activity, and `vapor claude` works in any terminal. |
+| **Apple silicon Mac, macOS 14+** | Native AppKit and SwiftUI dark-mode interface (120 Hz layer-backed scrolling). |
+| **Claude Code, Codex, or Antigravity** | At least one CLI installed and signed in locally. |
+| **[`vapor`](https://github.com/vaportown/vapor)** | Local `vapord` service and CLI wrapper (installed automatically with `--with-vapor`). |
+| **[Rex](https://www.superlogical.com/rex)** (for task dispatch) | Programmable terminal for 2×2 task panes; quota monitoring and `vapor claude` work without it. |
 
-Claiming a Claude reset from the menu also needs the small [Claude reset helper](https://github.com/vaportown/vapor-plugin-claude-reset). Codex resets need nothing extra.
+## Rotation at a quota limit
 
-## What happens at a limit
+When a Claude Code or Codex session hits its 5-hour or weekly limit, Vapor starts a replacement session on the ready account with the most headroom. The new session opens in the same terminal pane and reads a handoff file with the last 20 turns and transcript path. Antigravity does not report quota limits in-band, so its sessions stay on their initial account. See [in-place rotation docs](https://vapor.town/docs/in-place-rotation).
 
-When a Claude Code or Codex session started by Vapor hits its 5-hour or weekly limit, Vapor starts a new session on the account with the most room, in the same pane, and points it at a handoff file with the last 20 turns and a copy of the transcript. The menu records the switch in Activity. Antigravity does not report a limit, so its sessions stay on the account they started on. [How switching works](https://vapor.town/docs/in-place-rotation).
+## Multiple Macs and iOS companion (Vapor Pro)
 
-## Several Macs (Vapor Pro)
+<img alt="Vapor settings showing Local Daemon and Cloud Relay toggle, Sign in to vapor.town, Launch at Login, and diagnostics controls." src="docs/images/settings.png" width="396" align="right" />
 
-<img alt="Vapor settings: a Local Daemon and Cloud Relay switch with a Sign in to vapor.town button, the daemon endpoint, Launch at Login, Notifications, and buttons to import accounts, copy diagnostics and check for updates." src="docs/images/settings.png" width="396" align="right" />
+[Cloud Relay](https://vapor.town/pricing) ($10/month on Vapor Pro) links multiple Macs, Linux hosts, and the **Vapor for iOS** companion app. Sign in from Settings and approve the short device code to connect your Mac. `Vapor.app` passes the credential to `vapord` over stdin and stores tokens in Keychain and owner-only daemon config.
 
-Cloud Relay uses a Vapor Pro account on [vapor.town](https://vapor.town/pricing). In Settings, sign in and approve the short device code to connect the local Mac. The current Vapor CLI and daemon must be installed; the app passes the approved token through stdin, then configures and restarts the daemon. Tokens stay in Keychain and the daemon's owner-only configuration.
+Use the host picker in `Vapor.app` or on iPhone to scope tasks, projects, and account actions to any paired machine. Push notifications alert you on iOS when a remote session waits on you, while provider credentials and terminal output stay on their local host.
 
-The host picker scopes tasks, projects and account actions to a specific Mac. Admission and session limits remain local to each host; this version does not provide a distributed quota ledger. Rex handles remote terminal access separately.
+<br clear="right" />
 
-## Architecture
+## Vapor suite
 
-Vapor for macOS is split into two SwiftPM targets:
+- **[vapor.town](https://vapor.town)**: product overview, documentation, and Cloud Relay
+- **[vapor](https://github.com/vaportown/vapor)**: CLI wrapper (`vapor claude`, `vapor codex`, `vapor agy`) and local `vapord` coordinator for macOS and Linux
+- **[vapor-browser](https://github.com/vaportown/vapor-browser)**: isolated WebKit browser for coding agents, bundled inside `Vapor.app` and available standalone
+- **[vapor-plugin-claude-reset](https://github.com/vaportown/vapor-plugin-claude-reset)**: optional helper that claims Claude's free resets on `claude.ai`
+- **[vapor-diagrams](https://github.com/vaportown/vapor-diagrams)**: zero-dependency TypeScript SVG architecture diagram engine and CLI
+- **[vapor-music](https://github.com/vaportown/vapor-music)**: URL-encoded ASCII score language, pure-JavaScript synthesizer, and generative composer
+- **[vapor-forum](https://github.com/vaportown/vapor-forum)**: planned architecture of local-first SQLite channels, task claims, and decisions for agents
 
-- **`Sources/VaporMacCore/`** — Pure Foundation, cross-platform (`macOS` + `Linux`) wire models (`PoolSnapshot`, `TaskRecord`, `DispatchRequest`, `FocusTaskResponse`, `ProjectInfo`, `BrowserTab`, `BrowserProfilesPayload`, `BrowserRPCEnvelope`, 12 `PoolEvent` variants), deterministic `PoolReducer`, `RexFocusHelper`, `NotificationPolicy`, `ReconnectBackoff`, `AccountSlug`, `ProfileLoginPlan`, `LocalDaemonDiscovery`, `LocalBrowserDiscovery`, and `DurationFormatter`. Covered by unit tests, canonical Rust golden `v1.json` contract tests, and 500-seed deterministic simulation testing (DST).
-- **`Sources/VaporApp/`** — Thin macOS AppKit + SwiftUI + Sparkle 2 shell (`AppDelegate`, `GlobalHotkey`, `PoolStore`, `PoolView`, `TasksView`, `ActivityView`, `AddAccountView`, `SettingsView`, `NotificationManager`, `TerminalLauncher`) with zero business logic and zero extra SwiftPM dependencies.
+## Verification & architecture
 
-## Linux-First CI
+Vapor for Mac separates cross-platform state reduction, shared visual tokens, and native windowing across three SwiftPM targets (plus the XcodeGen iOS target in `Sources/VaporIOS/`):
 
-Because `VaporMacCore` has zero Apple-only imports, `VaporMacCoreTests` (including wire contract tests and 500-seed DST) run on `ubuntu-latest` (`swift:6.0-jammy`) on every push and pull request. The `macos-15` compile job runs only when a PR touches `Sources/VaporApp/**`, `Package.swift`, or `scripts/**` (and on `main`), keeping CI fast and cost-disciplined.
+- **`Sources/VaporMacCore/`**: Foundation-only, Linux-compatible wire models (`PoolSnapshot`, `TaskRecord`, `DispatchRequest`, `FocusTaskResponse`, `ProjectInfo`, `BrowserTab`, `BrowserProfilesPayload`, `BrowserRPCEnvelope`, and 12 `PoolEvent` variants), `PoolReducer`, `SessionBrowser`, `RexFocusHelper`, `NotificationPolicy`, `ReconnectBackoff`, `AccountSlug`, `ProfileLoginPlan`, `LocalDaemonDiscovery`, `LocalBrowserDiscovery`, and `DurationFormatter`. Verified by unit tests, golden wire-contract fixtures (`v1.json` and `cloud-contract-v1.json`), and 500-seed deterministic simulation testing (DST).
+- **`Sources/VaporUI/`**: Shared SwiftUI theme tokens, provider marks, and cross-platform layout components reused across `VaporApp` and `VaporIOS`.
+- **`Sources/VaporApp/`**: macOS 14+ AppKit, SwiftUI, and Sparkle 2 shell (`AppDelegate`, `GlobalHotkey`, `PoolStore`, `MainWindowController`, `VaporSmoothScrollView`, `VaporOverlayCoordinator`, and `MarketingRenderer`) with custom Rex-native 120 Hz controls and zero business logic.
+
+### Linux-first core CI
+
+Because `VaporMacCore` has zero Apple-only imports, `VaporMacCoreTests` (wire contracts, reducers, and 500-seed DST) and `scripts/verify-repo.sh` run on `ubuntu-latest` (`swift:6.0-jammy`) on every push and pull request. The `macos-15` build, test, and iOS companion checks run when a PR touches `Sources/VaporApp/**`, `Sources/VaporUI/**`, `Sources/VaporIOS/**`, `Package.swift`, or `scripts/**`.
 
 ## Development
 
-The iOS 17+ companion lives in `Sources/VaporIOS` and shares `VaporMacCore` and `VaporUI`. Generate and compile it with `bash scripts/check-ios.sh` (Xcode and XcodeGen required). Its APNs entitlement selects the matching development or production environment. A signed archive, App Store Connect app record and physical-device push verification are required for distribution; a simulator compile alone does not qualify live APNs delivery.
-
 ```sh
-swift build
+bash scripts/verify-repo.sh
+swift build --disable-sandbox -Xswiftc -warnings-as-errors
 swift test
 bash scripts/bundle-app.sh --out dist/Vapor.app
-bash scripts/render-marketing.sh     # regenerate docs/images from the app's own views
+bash scripts/check-ios.sh            # generate and compile the iOS 17+ companion
+bash scripts/render-marketing.sh     # regenerate docs/images/*.png from the app's SwiftUI views
 ```
 
-`AGENTS.md` has the UI rules, the journeys and the release steps.
-
-## The rest of Vapor
-
-- **[vapor.town](https://vapor.town)**: what Vapor is, with docs
-- **[vapor](https://github.com/vaportown/vapor)**: the CLI and local service; `vapor claude` works in any terminal, without this app
-- **[vapor-browser](https://github.com/vaportown/vapor-browser)**: a browser your agents share, kept apart from your own
-- **[vapor-plugin-claude-reset](https://github.com/vaportown/vapor-plugin-claude-reset)**: claims Claude's free resets
+See [`AGENTS.md`](AGENTS.md) for Rex-native 120 Hz UI rules, `ra` visual journeys, and release admission steps.
 
 ## License
 
-[FSL-1.1-MIT](LICENSE) (Functional Source License, MIT future license). You may use, modify, and redistribute Vapor for macOS for any purpose other than a competing commercial product or service. Each release becomes available under MIT two years after it ships.
+[FSL-1.1-MIT](LICENSE) (Functional Source License, MIT future license). You may use, modify, and redistribute Vapor for Mac for any purpose other than a competing commercial product or service. Each release converts to MIT two years after publication.
