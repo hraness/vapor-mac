@@ -22,6 +22,8 @@ for wf in sorted(root.glob(".github/workflows/*.y*ml")):
             ref = m.group(1)
             if ref.startswith("./"):
                 continue
+            if ref.startswith("hraness/"):
+                errors.append(f"{wf}:{idx}: action `{ref}` uses legacy `hraness/` org; use `vaportown/`")
             if not re.search(r"@[0-9a-f]{40}$", ref):
                 errors.append(f"{wf}:{idx}: action `{ref}` is not pinned to a 40-char commit SHA")
 

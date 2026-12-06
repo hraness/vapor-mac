@@ -302,7 +302,7 @@ public enum LocalBrowserDiscovery {
 
     /// Matches `Resources/Builtins/browser-release.json` (checked by `scripts/verify-repo.sh`).
     public static let pinnedVersion = "0.4.3"
-    public static let installCommand = "curl -fsSL https://raw.githubusercontent.com/vaportown/vapor-browser/v\(pinnedVersion)/scripts/install.sh | sh -s -- --version \(pinnedVersion) --vapor-plugin && ~/.local/bin/vapor-browser service install"
+    public static let installCommand = "curl -fsSL https://raw.githubusercontent.com/vaportown/vapor-browser/v\(pinnedVersion)/scripts/install.sh | VAPOR_BROWSER_REPO=vaportown/vapor-browser sh -s -- --version \(pinnedVersion) --vapor-plugin && ~/.local/bin/vapor-browser service install"
 
     /// Ordered fixed candidate `.app` bundle paths for `VaporBrowser.app`.
     public static func candidateAppPaths(homeDir: String) -> [String] {
