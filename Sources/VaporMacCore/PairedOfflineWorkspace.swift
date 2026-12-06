@@ -135,7 +135,8 @@ public actor PairedOfflineWorkspace {
             do { result = try await native.synchronize(endpoint: origin.absoluteString, bearer: bearer) }
             catch {
                 if hadAccess, (try? native.status().lastSyncSecs) == 0 {
-                    NotificationCenter.default.post(name: .vaporPairedWorkspaceSuspended, object: self)
+                    NotificationCenter.default.post(name: .vaporPairedWorkspaceSuspended, object: self,
+                        userInfo: ["accessInvalidated": true])
                 }
                 throw error
             }
