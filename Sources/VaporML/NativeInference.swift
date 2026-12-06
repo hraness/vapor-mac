@@ -53,6 +53,10 @@ actor NativeInference {
     case bonsai(URL)
   }
   private var loaded: Loaded?
+  var loadedLanguageModel: String? {
+    if case .language(let id, _, _) = loaded { return id }
+    return nil
+  }
   private var eviction: Task<Void, Never>?
   private var busy = false
 
@@ -103,9 +107,7 @@ actor NativeInference {
   }
 
   func embed(_ request: MLEmbedRequest) async throws -> MLEmbedResponse {
-    guard request.dimensions == 256, (1...32).contains(request.inputs.count),
-      request.inputs.allSatisfy({ $0.utf8.count <= 32768 })
-    else { throw URLError(.badURL) }
+    let media = try EmbeddingMedia(request)
     try begin()
     defer { finish() }
     let model: EmbeddingGemma2Embedding
@@ -119,9 +121,11 @@ actor NativeInference {
       loaded = .embed(model)
     }
     let vectors = try await model.embed(
-      request.inputs.map { EmbeddingInput(text: $0) },
+      try media.inputs(),
       task: request.purpose == .query ? .searchQuery : .document, dimensions: 256)
-    return MLEmbedResponse(modelId: "embeddinggemma-2", embeddings: try vectors.map(Self.quantize))
+    return MLEmbedResponse(
+      modelId: "embeddinggemma-2", embeddings: try vectors.map(Self.quantize),
+      embeddedAttachmentIndices: request.attachments?.map(\.inputIndex).sorted())
   }
 
   static func quantize(_ vector: [Float]) throws -> MLEmbeddingItem {
@@ -194,6 +198,9 @@ actor NativeInference {
     } else {
       unload()
       let target = try directory(id)
+      guard LocalLLMRouter.canColdLoad(id, manifest: try NativeModelCatalog.manifest(id)) else {
+        throw LocalLLMRouter.insufficientMemory
+      }
       model = try await VLMModelFactory.shared.loadContainer(from: target, using: LocalTokenizerLoader())
       speculation = id == "inkling-2-mini" ? try await loadInklingDrafter(target: target) : nil
       loaded = .language(id, model, speculation)

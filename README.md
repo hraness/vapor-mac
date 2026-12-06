@@ -127,6 +127,13 @@ The Mac and iPhone apps share three Swift targets.
 - **VaporUI** renders the shared slot tree, workspace pages, provider icons, scroll views and custom controls. The Mac app owns its menu bar, windows and Sparkle updates. The iOS app owns its companion views and notification handling.
 - **VaporML** manages optional local models, verifies the downloaded files and runs supported inference on the device. The Mac app exposes its local model service to the daemon through an owner-only Unix socket.
 
+The local `POST /v1/ml/embed` endpoint accepts a JSON array of text strings in `inputs` and
+`dimensions: 256`. To embed a screenshot or sound with a caption, add an entry to
+`attachments` with its zero-based `input_index`, base64 `data`, and `format` set to
+`image` (PNG or JPEG) or `pcm_s16le_mono_16000` (mono signed 16-bit little-endian audio at 16 kHz).
+Use an empty caption for a media-only item. Each output stays in input order and contains
+the same 256-dimensional int8 vector and 256-bit signature used by local semantic search.
+
 ## Continuous integration
 
 Linux runs the cross-platform core tests, Rust wire fixtures and 500-seed simulations. Native changes also build and test the Swift package with warnings as errors on a macOS 26 runner, render synthetic app checkpoints, and build the iOS simulator app with its APNs configuration.

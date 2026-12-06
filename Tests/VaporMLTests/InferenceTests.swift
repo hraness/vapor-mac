@@ -28,10 +28,25 @@ final class InferenceTests: XCTestCase, @unchecked Sendable {
     } catch { XCTFail("Unexpected error: \(error)") }
   }
 
+  func testMediaAttachmentsKeepTextPositionsAndRejectInvalidInput() throws {
+    let legacy = try JSONDecoder().decode(MLEmbedRequest.self, from: Data(#"{"inputs":["old"],"dimensions":256}"#.utf8))
+    XCTAssertNil(legacy.attachments)
+    XCTAssertEqual(try EmbeddingMedia(legacy).inputs().count, 1)
+    let image = MLEmbedRequest.Attachment(inputIndex: 1, format: .image, data: Data("invalid image".utf8))
+    XCTAssertThrowsError(try EmbeddingMedia(.init(inputs: [""], attachments: [image])))
+    XCTAssertThrowsError(try EmbeddingMedia(.init(inputs: ["", ""], attachments: [image, image])))
+    XCTAssertThrowsError(try EmbeddingMedia(.init(inputs: ["", ""], attachments: [image])).inputs())
+    let truncated = MLEmbedRequest.Attachment(inputIndex: 0, format: .pcm16Mono16kHz, data: Data(count: 3201))
+    XCTAssertThrowsError(try EmbeddingMedia(.init(inputs: [""], attachments: [truncated])))
+  }
+
   func testLargerMacUsesInstalledSmallerModelWithoutSubstitutingAnExplicitChoice() throws {
     let large = LocalLLMRouter.selectModels(for: .init(physicalMemoryBytes: 36 << 30, isIOS: false))
     XCTAssertEqual(try LocalLLMRouter.completionModel(nil, selection: large) { $0 == "gemma-4-e4b" }, "gemma-4-e4b")
     XCTAssertEqual(try LocalLLMRouter.completionModel("inkling-2-mini", selection: large) { _ in false }, "inkling-2-mini")
+    XCTAssertEqual(try LocalLLMRouter.completionModel(nil, selection: large, canLoad: { $0 == "gemma-4-e4b" }) { _ in true }, "gemma-4-e4b")
+    XCTAssertThrowsError(try LocalLLMRouter.completionModel("inkling-2-mini", selection: large, canLoad: { _ in false }) { _ in true })
+    XCTAssertThrowsError(try LocalLLMRouter.completionModel(nil, selection: large, canLoad: { _ in false }) { _ in true })
     let phone = LocalLLMRouter.selectModels(for: .init(physicalMemoryBytes: 8 << 30, isIOS: true))
     XCTAssertThrowsError(try LocalLLMRouter.completionModel("gemma-4-26b-a4b", selection: phone) { _ in true })
   }
@@ -72,6 +87,18 @@ final class InferenceTests: XCTestCase, @unchecked Sendable {
       }
       XCTAssertEqual(vectors.count, 3)
       XCTAssertGreaterThan(cosine(vectors[0], vectors[2]), cosine(vectors[0], vectors[1]))
+    case "embeddinggemma-2-media":
+      // A synthetic two-color PNG and a one-second 440 Hz tone exercise both model encoders.
+      let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAAc0lEQVR42s3OsQ0AMAjAMJ/O54V+ESnZjXml+PdAgiBBkCBIECQIEgQJggRBgiBBkCBIECQIEgQJggRBgiBBkCBIECQIEgQJggRBgiBBkCBIECQIEgQJggRBgiBBkCBIECQIEgQJggRBgiBBkCBIECQIuhbqceQRImBXIQAAAABJRU5ErkJggg=="))
+      let samples = (0..<16000).map { Int16(16_384 * sin(Double($0) * 440 * 2 * .pi / 16000)).littleEndian }
+      let result = try await engine.embed(.init(inputs: ["", ""], attachments: [
+        .init(inputIndex: 0, format: .image, data: png),
+        .init(inputIndex: 1, format: .pcm16Mono16kHz, data: samples.withUnsafeBytes { Data($0) }),
+      ]))
+      XCTAssertEqual(result.embeddings.count, 2)
+      XCTAssertEqual(result.embeddedAttachmentIndices, [0, 1])
+      XCTAssertEqual(result.embeddings.map { $0.vecInt8.count }, [256, 256])
+      XCTAssertNotEqual(result.embeddings[0].vecBitsHex, result.embeddings[1].vecBitsHex)
     case "cerebellum-2b", "clef-flash-9b":
       let request = MLDecideRequest(
         taskKind: "Which team should handle this support ticket?",

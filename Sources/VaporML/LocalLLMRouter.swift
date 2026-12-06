@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import VaporMacCore
 
 #if canImport(FoundationNetworking)
@@ -166,22 +167,58 @@ public final class LocalLLMRouter: @unchecked Sendable {
 
   /// A larger machine can use an already-installed smaller model. Explicit choices are preserved.
   static func completionModel(_ requested: String?, selection: LocalModelSelection,
+                              canLoad: (String) -> Bool = { _ in true },
                               installed: (String) -> Bool) throws -> String {
     var supported = [selection.primaryLLM]
     if let alternate = selection.alternateLLM { supported.append(contentsOf: [alternate, "gemma-4-e4b"]) }
     if selection.primaryLLM != "gemma-4-e2b" { supported.append("gemma-4-e2b") }
     if let requested {
       guard supported.contains(requested) else { throw URLError(.badURL) }
+      guard canLoad(requested) else { throw Self.insufficientMemory }
       return requested
     }
-    return supported.first(where: installed) ?? selection.primaryLLM
+    let available = supported.filter(installed)
+    if let id = available.first(where: canLoad) { return id }
+    if !available.isEmpty { throw Self.insufficientMemory }
+    return selection.primaryLLM
+  }
+
+  static var insufficientMemory: ModelStoreError {
+    .unavailable("Insufficient available memory to load this model. Choose an installed smaller model or release memory and retry.")
+  }
+
+  /// A cold 26B model needs available unified memory even when the Mac meets its hardware tier.
+  /// Count free memory and inactive file cache, without relying on swap or evicting active apps.
+  private static func availableMemory() -> UInt64 {
+    let host = mach_host_self()
+    defer { mach_port_deallocate(mach_task_self_, host) }
+    var info = vm_statistics64()
+    var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.stride)
+    let result = withUnsafeMutablePointer(to: &info) {
+      $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+        host_statistics64(host, HOST_VM_INFO64, $0, &count)
+      }
+    }
+    guard result == KERN_SUCCESS else { return 0 }
+    return (UInt64(info.free_count) + UInt64(min(info.inactive_count, info.external_page_count))) * UInt64(getpagesize())
+  }
+
+  static func canColdLoad(_ id: String, manifest: ModelManifest) -> Bool {
+    guard id == "inkling-2-mini" || id == "gemma-4-26b-a4b" else { return true }
+    let weights = manifest.files.reduce(UInt64(0)) { $0 + UInt64($1.bytes) }
+    // Allow two GiB for prefill and Metal buffers, plus the separate Inkling drafter.
+    return availableMemory() >= weights + (id == "inkling-2-mini" ? 3 : 2) * gb
   }
 
   public func complete(_ request: MLCompleteRequest) async throws -> MLCompleteResponse {
     if endpointURL == nil {
       let catalog = try NativeModelCatalog.manifests()
       let store = ModelStore(root: ModelArtifactStore.shared.modelsRootURL)
-      let id = try Self.completionModel(request.modelId, selection: activeSelection) { id in
+      let resident = await NativeInference.shared.loadedLanguageModel
+      let id = try Self.completionModel(request.modelId, selection: activeSelection, canLoad: { id in
+        guard let manifest = catalog[id] else { return false }
+        return id == resident || Self.canColdLoad(id, manifest: manifest)
+      }) { id in
         guard let manifest = catalog[id] else { return false }
         return store.installedEntry(for: manifest) != nil
       }
@@ -195,6 +232,7 @@ public final class LocalLLMRouter: @unchecked Sendable {
     let result: MLEmbedResponse = try await infer("embed", request)
     guard request.dimensions == result.dimensions, result.dimensions == 256,
       result.embeddings.count == request.inputs.count,
+      (result.embeddedAttachmentIndices ?? []) == (request.attachments ?? []).map(\.inputIndex).sorted(),
       result.embeddings.allSatisfy({
         $0.vecInt8.count == 256 && $0.vecBitsHex.utf8.count == 64
           && $0.vecBitsHex.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }

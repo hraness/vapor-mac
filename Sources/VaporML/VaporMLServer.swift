@@ -198,7 +198,11 @@ public final class VaporMLServer: @unchecked Sendable {
                 ?? Data(#"{"error":"bad request"}"#.utf8)
             let status: Int
             if let transport = error as? URLError {
-                status = transport.code == .badURL ? 400 : 503
+                switch transport.code {
+                case .badURL, .cannotDecodeContentData: status = 400
+                case .dataLengthExceedsMaximum: status = 413
+                default: status = 503
+                }
             } else if error is ModelArtifactStore.ArtifactError || error is ModelStoreError {
                 status = 503
             } else {

@@ -54,14 +54,38 @@ public struct MLTranscribeResponse: Codable, Equatable, Hashable, Sendable {
 
 public struct MLEmbedRequest: Codable, Equatable, Hashable, Sendable {
     public enum Purpose: String, Codable, Sendable { case query, document }
+    /// One inline attachment for the text at inputIndex. The response keeps the input order.
+    public struct Attachment: Codable, Equatable, Hashable, Sendable {
+        public enum Format: String, Codable, Sendable {
+            case image
+            case pcm16Mono16kHz = "pcm_s16le_mono_16000"
+        }
+        public let inputIndex: Int
+        public let format: Format
+        public let data: Data
+
+        enum CodingKeys: String, CodingKey {
+            case inputIndex = "input_index"
+            case format, data
+        }
+
+        public init(inputIndex: Int, format: Format, data: Data) {
+            self.inputIndex = inputIndex
+            self.format = format
+            self.data = data
+        }
+    }
+
     public let purpose: Purpose?
     public let inputs: [String]
     public let dimensions: Int
+    public let attachments: [Attachment]?
 
-    public init(inputs: [String], dimensions: Int = 256, purpose: Purpose? = nil) {
+    public init(inputs: [String], dimensions: Int = 256, purpose: Purpose? = nil, attachments: [Attachment]? = nil) {
         self.purpose = purpose
         self.inputs = inputs
         self.dimensions = dimensions
+        self.attachments = attachments
     }
 }
 
@@ -86,17 +110,20 @@ public struct MLEmbedResponse: Codable, Equatable, Hashable, Sendable {
     public let modelId: String
     public let dimensions: Int
     public let embeddings: [MLEmbeddingItem]
+    public let embeddedAttachmentIndices: [Int]?
 
     enum CodingKeys: String, CodingKey {
         case modelId = "model_id"
         case dimensions
         case embeddings
+        case embeddedAttachmentIndices = "embedded_attachment_indices"
     }
 
-    public init(modelId: String, dimensions: Int = 256, embeddings: [MLEmbeddingItem]) {
+    public init(modelId: String, dimensions: Int = 256, embeddings: [MLEmbeddingItem], embeddedAttachmentIndices: [Int]? = nil) {
         self.modelId = modelId
         self.dimensions = dimensions
         self.embeddings = embeddings
+        self.embeddedAttachmentIndices = embeddedAttachmentIndices
     }
 }
 
