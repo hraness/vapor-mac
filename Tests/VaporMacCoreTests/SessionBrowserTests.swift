@@ -3,6 +3,12 @@ import XCTest
 @testable import VaporMacCore
 
 final class SessionBrowserTests: XCTestCase {
+    #if os(macOS)
+    func testShippedApplePackageLinksRustSurface() {
+        XCTAssertTrue(VaporAppCoreBridge.shared.isNativeRustCoreLoaded)
+    }
+    #endif
+
     private func task(
         _ id: String,
         state: TaskState = .working,
@@ -31,6 +37,17 @@ final class SessionBrowserTests: XCTestCase {
             attention: attention,
             origin: origin
         )
+    }
+
+    func testRepeatedTaskIDsOnTwoHostsKeepTheirOwnSelectionAndProjection() {
+        var a = task("same", state: .working)
+        var b = task("same", state: .waiting)
+        a.hostId = "studio"
+        b.hostId = "laptop"
+        let groups = VaporAppCoreBridge.shared.sessionGroups([a, b], query: "")
+        XCTAssertEqual(Set(groups.working.map(\.hostIdentity)), Set(["studio:same", "laptop:same"]))
+        XCTAssertEqual(SessionBrowser.resolveSelection(current: a.hostIdentity, previousOrder: [], ordered: [b, a]), a.hostIdentity)
+        XCTAssertEqual(SessionBrowser.move(selection: b.hostIdentity, by: 1, in: [b, a]), a.hostIdentity)
     }
 
     func testListOrderIsNeedsYouThenWorkingThenReadyThenRecent() {

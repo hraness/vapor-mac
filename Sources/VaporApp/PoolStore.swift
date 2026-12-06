@@ -203,7 +203,7 @@ final class PoolStore {
 
     private let session: URLSession
     private let openVerificationURL: (URL) -> Void
-    private let allowConnections: Bool
+    let allowConnections: Bool
     private let storeCloudToken: (String) throws -> Void
     private let clearCloudToken: () -> Void
     private let linkCloudHost: (String, DaemonEndpoint) async throws -> Void

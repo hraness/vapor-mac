@@ -12,6 +12,14 @@ public struct RegistryPackage: Decodable, Hashable, Sendable {
     public let sha256: String
     public let bytes: Int64
 
+    public func validate() throws {
+        func isHex(_ value: String) -> Bool {
+            value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        }
+        guard (1...524_288).contains(bytes), !id.isEmpty, id.utf8.count <= 160, !version.isEmpty, version.utf8.count <= 64,
+              isHex(sha256), isHex(publisher) else { throw RegistryError.mismatchedPackage }
+    }
+
     public func matches(_ preview: RegistryPreview) -> Bool {
         id == preview.id && version == preview.version && publisher == preview.publisher
             && sha256 == preview.sha256 && !preview.approvalToken.isEmpty

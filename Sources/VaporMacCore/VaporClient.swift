@@ -511,10 +511,41 @@ public struct VaporClient: Sendable {
         try await executeDecoded(buildMLIconRequest(payload))
     }
 
+    public func installedWorkspacePages(hostId: String? = nil) async throws -> [InstalledWorkspacePage] {
+        if mode.isCloudRelay && hostId?.isEmpty != false { throw VaporClientError.invalidURL }
+        let response: [InstalledWorkspacePage] = try await executeDecoded(buildRequest(method: "GET", path: "/v1/ui/pages", queryItems: hostQuery(hostId)))
+        return try InstalledWorkspacePage.checked(response)
+    }
+
+    public func workspacePage(_ id: String, hostId: String? = nil) async throws -> VaporViewNode {
+        guard InstalledWorkspacePage.validID(id), !mode.isCloudRelay || hostId?.isEmpty == false else { throw VaporClientError.invalidURL }
+        let wire: JSONValue = try await executeDecoded(buildRequest(method: "GET", path: "/v1/ui/pages/" + id, queryItems: hostQuery(hostId)))
+        guard let node = VaporAppCoreBridge.nativeSlot(wire, task: nil) else { throw WorkspacePageError.invalid }
+        return node
+    }
+
+    public func sessionSlots(ids: [String], slots: [VaporSlotId], hostId: String?) async throws -> [String: [String: JSONValue]] {
+        if mode.isCloudRelay && hostId?.isEmpty != false { throw VaporClientError.invalidURL }
+        let data = try JSONEncoder().encode(["ids": ids, "slots": slots.map(\.rawValue)])
+        return try await executeDecoded(buildRequest(method: "POST", path: "/v1/ui/session-slots", queryItems: hostQuery(hostId), body: data))
+    }
+
     public func registry(hostId: String?) async throws -> [RegistryPackage] {
         let index: RegistryIndex = try await executeDecoded(buildRequest(method: "GET", path: "/v1/registry", queryItems: hostQuery(hostId)))
         guard index.schema == 1 else { throw RegistryError.version }
         return index.packages
+    }
+
+    public func registryBlob(_ package: RegistryPackage, hostId: String?) async throws -> Data {
+        struct Blob: Decodable { let sha256: String; let bytes: Int64; let publisher: String; let encoding: String; let data: String }
+        try package.validate()
+        if mode.isCloudRelay && hostId == nil { throw RegistryError.mismatchedPackage }
+        let response: Blob = try await executeDecoded(buildRequest(method: "GET",
+            path: "/v1/registry/blobs/" + package.sha256 + ".vpkg", queryItems: hostQuery(hostId)))
+        guard response.sha256 == package.sha256, response.bytes == package.bytes, response.publisher == package.publisher,
+              response.encoding == "base64", response.data.utf8.count <= 699_052,
+              let bytes = Data(base64Encoded: response.data), bytes.count == package.bytes else { throw RegistryError.mismatchedPackage }
+        return bytes
     }
 
     public func previewPackage(_ package: RegistryPackage, hostId: String?) async throws -> RegistryPreview {

@@ -186,7 +186,8 @@ actor NativeInference {
     let session = ChatSession(
       model, instructions: request.systemPrompt,
       generateParameters: GenerateParameters(
-        maxTokens: request.maxTokens, temperature: Float(request.temperature)))
+        maxTokens: request.maxTokens, temperature: Float(request.temperature)),
+      additionalContext: id == "inkling-2-mini" ? ["reasoning_effort": "none"] : nil)
     let text = try await session.respond(to: request.prompt)
     let latency = (ContinuousClock.now - start).components
     return MLCompleteResponse(

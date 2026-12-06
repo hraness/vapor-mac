@@ -37,10 +37,11 @@ struct MainWindowView: View {
             alignment: .topLeading
         )
         .background(VaporTheme.panelBg)
-        .environment(\.vaporBlobSource, store.isConnected ? VaporBlobSource(client: store.client, hostId: store.state.selectedHostId) : nil)
+        .vaporSessionSlots(tasks: store.state.filteredTasks, client: store.allowConnections ? store.client : nil, hostId: store.state.selectedHostId)
+        .environment(\.vaporBlobSource, store.allowConnections && store.isConnected ? VaporBlobSource(client: store.client, hostId: store.state.selectedHostId) : nil)
         .ignoresSafeArea()
         .onAppear { model.syncSelection(store) }
-        .onChange(of: model.ordered(store).map(\.id)) { _, _ in
+        .onChange(of: model.ordered(store).map(\.hostIdentity)) { _, _ in
             model.syncSelection(store)
         }
         .onChange(of: model.filter) { _, _ in
@@ -207,106 +208,26 @@ struct MainWindowView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    /// Compact bottom Rex-native mode bar (`Sessions · Pool · Forum · Settings`).
     private var compactModeBar: some View {
-        let activeSessions = store.state.filteredTasks.filter { $0.state.isActive }.count
-        let needsYou = store.state.filteredTasks.filter(\.needsYou).count
-        let forumBadge = store.forumSnapshot.unansweredOwnerQuestions.count
-
-        return VStack(spacing: 0) {
-            VaporHairline(subtle: true)
-            HStack(spacing: 4) {
-                compactModeButton(
-                    id: "sessions",
-                    title: "Sessions",
-                    glyph: .terminal,
-                    badge: needsYou > 0 ? needsYou : activeSessions,
-                    badgeWarn: needsYou > 0,
-                    isSelected: model.pane == .sessions || model.pane == .newSession
-                ) {
-                    model.compactShowsDetail = false
-                    model.pane = .sessions
-                }
-
-                compactModeButton(
-                    id: "pool",
-                    title: "Pool",
-                    glyph: .pulse,
-                    badge: 0,
-                    badgeWarn: AccountsSummary.wantsAttention(accounts: store.state.filteredAccounts),
-                    isSelected: model.pane == .pool
-                ) {
-                    model.showPool()
-                }
-
-                compactModeButton(
-                    id: "forum",
-                    title: "Forum",
-                    glyph: .forum,
-                    badge: forumBadge,
-                    badgeWarn: forumBadge > 0,
-                    isSelected: model.pane == .forum
-                ) {
-                    model.showForum()
-                }
-
-                compactModeButton(
-                    id: "settings",
-                    title: "Settings",
-                    glyph: .gear,
-                    badge: 0,
-                    badgeWarn: false,
-                    isSelected: model.pane == .settings
-                ) {
-                    model.showSettings()
-                }
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 40)
-            .background(VaporTheme.footerBg)
+        let selected: VaporSurfaceTab = switch model.pane {
+        case .sessions, .newSession: .sessions
+        case .pool: .pool
+        case .forum: .forum
+        case .settings: .settings
         }
-        .accessibilityIdentifier("vapor.compact.modeBar")
-    }
-
-    private func compactModeButton(
-        id: String,
-        title: String,
-        glyph: VaporGlyph,
-        badge: Int,
-        badgeWarn: Bool,
-        isSelected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                VaporGlyphIcon(glyph: glyph, size: 12.5)
-                    .foregroundStyle(isSelected ? VaporTheme.ink : VaporTheme.inkMuted)
-                Text(title)
-                    .font(VaporFont.regular(11))
-                    .foregroundStyle(isSelected ? VaporTheme.ink : VaporTheme.inkMuted)
-                    .lineLimit(1)
-                if badge > 0 {
-                    Text(TaskPresentation.badgeText(count: badge))
-                        .font(VaporFont.regular(9.5))
-                        .monospacedDigit()
-                        .foregroundStyle(badgeWarn ? VaporTheme.panelBg : VaporTheme.inkMuted)
-                        .padding(.horizontal, 4.5)
-                        .padding(.vertical, 1)
-                        .background(
-                            Capsule().fill(badgeWarn ? VaporTheme.warn : VaporTheme.fieldBg)
-                        )
-                }
+        return VaporSurfaceTabBar(selected: selected,
+                                  sessions: store.state.filteredTasks.filter { $0.state.isActive }.count,
+                                  needsYou: store.state.filteredTasks.filter(\.needsYou).count,
+                                  questions: store.forumSnapshot.unansweredOwnerQuestions.count) { tab in
+            switch tab {
+            case .sessions:
+                model.compactShowsDetail = false
+                model.pane = .sessions
+            case .pool: model.showPool()
+            case .forum: model.showForum()
+            case .settings: model.showSettings()
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isSelected ? VaporTheme.tabActiveBg : Color.clear)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("vapor.compact.tab.\(id)")
     }
 
     // MARK: - Strip above the detail (shares the title bar)
@@ -391,6 +312,8 @@ struct MainWindowView: View {
                 snapshot: store.forumSnapshot,
                 selectedThreadId: $store.selectedForumThreadId,
                 filter: $store.forumFilter,
+                client: store.allowConnections ? store.client : nil,
+                hostId: store.state.selectedHostId,
                 onAnswerQuestion: { question, answer, keep in
                     await store.answerForumQuestion(question, answer: answer, keepDecision: keep)
                 },

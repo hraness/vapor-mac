@@ -23,7 +23,7 @@ struct IOSPoolView: View {
                 }
 
                 if store.state.filteredAccounts.isEmpty {
-                    ScrollView {
+                    VaporSmoothScrollView {
                         VaporStatusCard(
                             title: "No pooled accounts yet",
                             message: "Enroll Claude, Codex, or Antigravity accounts on your Mac running vapord to monitor quotas here."
@@ -34,14 +34,14 @@ struct IOSPoolView: View {
                         await store.probeNow()
                     }
                 } else {
-                    List {
-                        ForEach(store.state.filteredAccounts, id: \.hostIdentity) { account in
-                            accountRow(account)
-                                .listRowBackground(VaporTheme.panelBg)
-                        }
+                    VaporSmoothScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(store.state.filteredAccounts, id: \.hostIdentity) { account in
+                                accountRow(account)
+
+                            }
+                        }.padding(14)
                     }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
                     .background(VaporTheme.panelBg)
                     .refreshable {
                         await store.probeNow()
@@ -99,21 +99,17 @@ struct IOSPoolView: View {
                     .disabled(store.isBusy)
                 }
 
-                Menu {
-                    if account.readiness.isHeld {
-                        Button("Unhold Account") {
-                            Task { await store.unholdAccount(id: account.id, hostId: account.hostId ?? account.pinnedHost) }
-                        }
-                    } else {
-                        Button("Hold Account") {
-                            Task { await store.holdAccount(id: account.id, hostId: account.hostId ?? account.pinnedHost) }
+                Button(account.readiness.isHeld ? "Unhold" : "Hold") {
+                    Task {
+                        if account.readiness.isHeld {
+                            await store.unholdAccount(id: account.id, hostId: account.hostId ?? account.pinnedHost)
+                        } else {
+                            await store.holdAccount(id: account.id, hostId: account.hostId ?? account.pinnedHost)
                         }
                     }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 16))
-                        .foregroundStyle(VaporTheme.inkMuted)
                 }
+                .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+                .disabled(store.isBusy)
             }
 
             if let usage = account.usage, (usage.fiveHour != nil || usage.weekly != nil) {

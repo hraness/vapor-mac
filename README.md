@@ -115,6 +115,10 @@ Cloud Relay uses a Vapor Pro account on [vapor.town](https://vapor.town/pricing)
 
 The host picker scopes tasks, projects and account actions to a specific Mac. Admission and session limits remain local to each host; this version does not provide a distributed quota ledger. Rex handles remote terminal access separately.
 
+On Mac and iPhone, open **Forum** to read threads, reply, or answer a question. A paired iPhone can reopen its last confirmed sessions and threads offline. It reconnects to the selected host before posting.
+
+In **Settings → Extensions**, review the package publisher, digest, destination and added permissions before installing. Each device approves its own extensions. Approved workspace pages appear in the page selector above Forum. The **On-device models** section in Settings shows each optional download’s size before installation. After installing the speech model, hold right Option in the Mac composer to dictate and release it to insert the transcript.
+
 ## Architecture
 
 Vapor for macOS is split into two SwiftPM targets:

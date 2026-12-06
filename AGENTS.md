@@ -18,7 +18,7 @@
 
 ## Architecture & Linux-First CI
 
-- **`VaporMacCore`** (`Sources/VaporMacCore/`) is 100% Foundation-only and Linux-compatible. All wire models, reducers, formatters, discovery helpers, and `FlightRecorder` live here and are tested on Linux CI (`swift test --filter VaporMacCoreTests`) alongside `budgets.json` latency/duration gates.
+- **`VaporMacCore`** (`Sources/VaporMacCore/`) is UI-free and Linux-compatible. On Apple platforms it links the generated Rust SDK and uses Keychain and CryptoKit for the paired device’s local approvals and encrypted offline views. All wire models, reducers, formatters, discovery helpers, and `FlightRecorder` live here and are tested on Linux CI (`swift test --filter VaporMacCoreTests`) alongside `budgets.json` latency/duration gates.
 - **`VaporApp`** (`Sources/VaporApp/`) is the thin macOS 14+ SwiftUI + AppKit menu bar shell (`#if os(macOS)`). Always verify macOS builds with:
   ```bash
   swift build --disable-sandbox -Xswiftc -warnings-as-errors
@@ -106,4 +106,4 @@ Replay the real companion screens with Debug-only synthetic state through the re
 host-run --lane=mac-ui --mode=heavy --label=vapor-ios-journey --artifacts=.ra/walks -- bunx --package https://github.com/vaportown/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk ios-cloud-state-recovery
 ```
 
-The dedicated runner needs Xcode, XcodeGen and an available iOS simulator runtime. The script creates a fresh owned simulator, verifies app-exported projection assertions before each screenshot, then terminates the app and shuts down/deletes only that simulator. It fails outside a `mac-ui` lease. Preview initialization skips Keychain and lifecycle networking, blocks accidental HTTP, disables interaction and never requests APNs permissions. The checkpoints cover onboarding, selected-host tasks/quotas and subscription/login recovery; they are layout/state evidence, not a real auth interaction or live APNs qualification. Inspect every PNG and `runner.json` cleanup evidence. Never add `--local` to bypass placement.
+The dedicated runner needs Xcode, XcodeGen and an available iOS simulator runtime. The script creates a fresh owned simulator, verifies app-exported projection assertions before each screenshot, then terminates the app and shuts down/deletes only that simulator. It fails outside a `mac-ui` lease. Preview initialization skips Keychain and lifecycle networking, blocks accidental HTTP, disables interaction and never requests APNs permissions. The checkpoints cover onboarding, selected-host tasks, compact session detail, quotas and subscription/login recovery; they are layout/state evidence, not a real auth interaction or live APNs qualification. Inspect every PNG and `runner.json` cleanup evidence. Never add `--local` to bypass placement.

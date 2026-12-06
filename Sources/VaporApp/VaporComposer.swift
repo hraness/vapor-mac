@@ -1180,17 +1180,24 @@ struct VaporComposer: View {
                 .accessibilityIdentifier("vapor.dispatch.dictationPreview")
             }
 
-            if !attachments.isEmpty {
-                ComposerChipFlow(spacing: 4, lineSpacing: 4) {
-                    ForEach(attachments) { attachment in
-                        ComposerAttachmentChip(attachment: attachment, isEnabled: isEnabled) {
-                            attachments.removeAll { $0.id == attachment.id }
+            VaporSessionSlot(.composerTextTransforms, onAction: { action in
+                guard isEnabled, let transform = ComposerTextTransform(rawValue: action) else { return }
+                text = transform.apply(to: text)
+            })
+            VaporSessionSlot(.composerTools, task: nil)
+            VaporSessionSlot(.composerChips, task: nil) {
+                if !attachments.isEmpty {
+                    ComposerChipFlow(spacing: 4, lineSpacing: 4) {
+                        ForEach(attachments) { attachment in
+                            ComposerAttachmentChip(attachment: attachment, isEnabled: isEnabled) {
+                                attachments.removeAll { $0.id == attachment.id }
+                            }
                         }
                     }
+                    .opacity(isEnabled ? 1 : 0.45)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Attachments")
                 }
-                .opacity(isEnabled ? 1 : 0.45)
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Attachments")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

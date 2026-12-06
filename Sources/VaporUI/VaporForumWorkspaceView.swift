@@ -11,6 +11,16 @@ public struct VaporForumWorkspaceView: View {
     public var onAnswerQuestion: (@MainActor (ForumQuestion, String, Bool) async -> Bool)?
     public var onPostReply: (@MainActor (ForumThread, String) async -> Bool)?
 
+    private let client: VaporClient?
+    private let hostId: String?
+    private var mode: RelayConnectionMode? { client?.mode }
+    private struct ProjectionInput: Equatable, Sendable {
+        let mode: RelayConnectionMode?
+        let snapshot: ForumSnapshot
+        let filter: String
+    }
+    @State private var projection: (ProjectionInput, VaporViewNode)?
+
     @State private var answerDrafts: [String: String] = [:]
     @State private var keepDecisionFlags: [String: Bool] = [:]
     @State private var selectedQuestionId: String?
@@ -22,9 +32,13 @@ public struct VaporForumWorkspaceView: View {
         snapshot: ForumSnapshot,
         selectedThreadId: Binding<String?>,
         filter: Binding<String>,
+        client: VaporClient? = nil,
+        hostId: String? = nil,
         onAnswerQuestion: (@MainActor (ForumQuestion, String, Bool) async -> Bool)? = nil,
         onPostReply: (@MainActor (ForumThread, String) async -> Bool)? = nil
     ) {
+        self.client = client
+        self.hostId = hostId
         self.snapshot = snapshot
         self._selectedThreadId = selectedThreadId
         self._filter = filter
@@ -33,7 +47,12 @@ public struct VaporForumWorkspaceView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
+        VaporWorkspacePages(client: client, hostId: hostId, snapshot: snapshot) { forumContent }
+    }
+
+    private var forumContent: some View {
+        let input = ProjectionInput(mode: mode, snapshot: snapshot, filter: filter)
+        return VStack(spacing: 0) {
             headerBar
             VaporHairline(subtle: true)
 
@@ -45,14 +64,12 @@ public struct VaporForumWorkspaceView: View {
                        let thread = snapshot.threads.first(where: { $0.id == selectedId }) {
                         threadDetail(thread)
                     } else {
-                        let rootNode = VaporAppCoreBridge.shared.projectForumPage(
-                            snapshot: snapshot,
-                            selectedThreadId: nil,
-                            filter: filter
-                        )
-                        VaporSlotRenderer(node: rootNode) { actionId in
-                            handleNodeAction(actionId)
-                        }
+                        if let projection, projection.0 == input {
+                            VaporSlotRenderer(node: projection.1, onAction: handleNodeAction)
+                        } else if mode == nil {
+                            VaporSlotRenderer(node: VaporAppCoreBridge.shared.projectForumPage(snapshot: snapshot, filter: filter),
+                                              onAction: handleNodeAction)
+                        } else { ProgressView().controlSize(.small) }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -66,6 +83,14 @@ public struct VaporForumWorkspaceView: View {
         }
         .background(VaporTheme.panelBg)
         .accessibilityIdentifier("vapor.forum.workspace")
+        .task(id: input) {
+            guard input.mode != nil else { return }
+            let node = await Task.detached(priority: .userInitiated) {
+                let runtime = input.mode.flatMap { try? VaporAppCoreBridge.deviceRuntime(for: $0) } ?? .shared
+                return runtime.projectForumPage(snapshot: input.snapshot, filter: input.filter)
+            }.value
+            if !Task.isCancelled { projection = (input, node) }
+        }
     }
 
     private var headerBar: some View {

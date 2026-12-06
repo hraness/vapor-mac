@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import VaporMacCore
 @testable import VaporML
 
 final class SharedModelCacheTests: XCTestCase, @unchecked Sendable {
@@ -19,6 +20,21 @@ final class SharedModelCacheTests: XCTestCase, @unchecked Sendable {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try await body(ModelStore(root: root))
+    }
+
+    func testIdenticalIconDigestsAreIsolatedAcrossAccountsAndHosts() throws {
+        let origin = URL(string: "https://relay.example.test")!
+        let paired = RelayConnectionMode.cloudRelay(baseURL: origin, token: "first-device")
+        let other = RelayConnectionMode.cloudRelay(baseURL: origin, token: "second-device")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func cache(_ mode: RelayConnectionMode, host: String) -> ModelArtifactStore {
+            ModelArtifactStore(blobsRootURL: root.appendingPathComponent(VaporPrivateBlobScope.directoryName(mode: mode, hostId: host)))
+        }
+        let sha = try cache(paired, host: "first").storeBlob(data)
+        XCTAssertEqual(cache(paired, host: "first").loadBlob(sha256: sha), data)
+        XCTAssertNil(cache(other, host: "first").loadBlob(sha256: sha))
+        XCTAssertNil(cache(paired, host: "second").loadBlob(sha256: sha))
     }
 
     func testExistingReceiptRecoveryAndTamperDetection() async throws {

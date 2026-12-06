@@ -233,3 +233,22 @@ public final class ModelArtifactStore: @unchecked Sendable {
         return memoryCache.count
     }
 }
+
+
+/// Private icon bytes are scoped to the paired device credential, endpoint, and selected host.
+public enum VaporPrivateBlobScope {
+    public static func directoryName(mode: RelayConnectionMode, hostId: String?) -> String {
+        let fields: [String]
+        switch mode {
+        case .local(let endpoint): fields = ["local", endpoint.rawString, hostId ?? ""]
+        case .cloudRelay(let origin, let token): fields = ["relay", origin.absoluteString, token, hostId ?? ""]
+        }
+        var bytes = Data()
+        for field in fields {
+            var length = UInt64(field.utf8.count).bigEndian
+            withUnsafeBytes(of: &length) { bytes.append(contentsOf: $0) }
+            bytes.append(contentsOf: field.utf8)
+        }
+        return ModelArtifactStore.sha256Hex(bytes)
+    }
+}

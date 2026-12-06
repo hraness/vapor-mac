@@ -20,120 +20,126 @@ struct IOSSettingsView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section { LocalModelSettings() }
-                Section {
-                    SignedRegistryView(client: store.client, hostId: store.state.selectedHostId,
-                                       hostName: store.state.hostName(for: store.state.selectedHostId), enabled: store.isSignedIn && !store.isPreview)
-                        .id(ForumConnection(mode: store.client.mode, hostId: store.state.selectedHostId))
-                }
-                Section("Vapor Account") {
-                    HStack {
-                        Text("Email")
-                            .font(VaporFont.regular(13))
-                            .foregroundStyle(VaporTheme.inkMuted)
-                        Spacer()
-                        Text(store.billing?.email ?? "Signed in")
-                            .font(VaporFont.regular(13))
-                            .foregroundStyle(VaporTheme.ink)
+            VaporSmoothScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    VaporFormGroup {
+                        Button("Connected Macs") { store.selectedTab = .hosts }
+                            .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
                     }
-
-                    HStack {
-                        Text("Plan")
-                            .font(VaporFont.regular(13))
-                            .foregroundStyle(VaporTheme.inkMuted)
-                        Spacer()
-                        let isPro = store.billing?.isPro == true
-                        VaporMonoChip(
-                            text: isPro ? "Vapor Pro" : (store.billing?.plan.capitalized ?? "Free"),
-                            tint: isPro ? VaporTheme.ok : VaporTheme.warn
-                        )
+                    VaporFormGroup { LocalModelSettings() }
+                    VaporFormGroup {
+                        SignedRegistryView(client: store.client, hostId: store.state.selectedHostId,
+                                           hostName: store.state.hostName(for: store.state.selectedHostId), enabled: store.isSignedIn && !store.isPreview)
+                            .id(ForumConnection(mode: store.client.mode, hostId: store.state.selectedHostId))
                     }
-
-                    Link("Manage on vapor.town", destination: manageURL)
-                        .font(VaporFont.bold(13))
-                        .foregroundStyle(VaporTheme.accent)
-                }
-                .listRowBackground(VaporTheme.fieldBg)
-
-                Section("APNs Push Notifications") {
-                    HStack {
-                        Text("Status")
-                            .font(VaporFont.regular(13))
-                            .foregroundStyle(VaporTheme.inkMuted)
-                        Spacer()
-                        if let device = store.registeredDevice {
-                            Text("Registered (\(device.environment))")
-                                .font(VaporFont.regular(12.5))
-                                .foregroundStyle(VaporTheme.ok)
-                        } else if store.apnsTokenHex != nil {
-                            Text("Token Ready")
-                                .font(VaporFont.regular(12.5))
-                                .foregroundStyle(VaporTheme.warn)
-                        } else {
-                            Text("Not Registered")
-                                .font(VaporFont.regular(12.5))
-                                .foregroundStyle(VaporTheme.inkMuted)
-                        }
+                    VaporFormGroup {
+                        SignedRegistryView(client: store.client, hostId: store.state.selectedHostId,
+                                           hostName: nil, enabled: store.isSignedIn && !store.isPreview, onDevice: true)
+                            .id(ForumConnection(mode: store.client.mode, hostId: store.state.selectedHostId))
                     }
-
-                    if let tail = store.registeredDevice?.tokenTail ?? store.apnsTokenHex.map({ String($0.suffix(8)) }) {
+                    VaporFormGroup("Vapor Account") {
                         HStack {
-                            Text("Device Token")
+                            Text("Email")
                                 .font(VaporFont.regular(13))
                                 .foregroundStyle(VaporTheme.inkMuted)
                             Spacer()
-                            Text("…\(tail)")
-                                .font(VaporFont.regular(12.5))
-                                .monospacedDigit()
+                            Text(store.billing?.email ?? "Signed in")
+                                .font(VaporFont.regular(13))
                                 .foregroundStyle(VaporTheme.ink)
+                        }
+
+                        HStack {
+                            Text("Plan")
+                                .font(VaporFont.regular(13))
+                                .foregroundStyle(VaporTheme.inkMuted)
+                            Spacer()
+                            let isPro = store.billing?.isPro == true
+                            VaporMonoChip(
+                                text: isPro ? "Vapor Pro" : (store.billing?.plan.capitalized ?? "Free"),
+                                tint: isPro ? VaporTheme.ok : VaporTheme.warn
+                            )
+                        }
+
+                        Link("Manage on vapor.town", destination: manageURL)
+                            .font(VaporFont.bold(13))
+                            .foregroundStyle(VaporTheme.accent)
+                    }
+
+                    VaporFormGroup("APNs Push Notifications") {
+                        HStack {
+                            Text("Status")
+                                .font(VaporFont.regular(13))
+                                .foregroundStyle(VaporTheme.inkMuted)
+                            Spacer()
+                            if let device = store.registeredDevice {
+                                Text("Registered (\(device.environment))")
+                                    .font(VaporFont.regular(12.5))
+                                    .foregroundStyle(VaporTheme.ok)
+                            } else if store.apnsTokenHex != nil {
+                                Text("Token Ready")
+                                    .font(VaporFont.regular(12.5))
+                                    .foregroundStyle(VaporTheme.warn)
+                            } else {
+                                Text("Not Registered")
+                                    .font(VaporFont.regular(12.5))
+                                    .foregroundStyle(VaporTheme.inkMuted)
+                            }
+                        }
+
+                        if let tail = store.registeredDevice?.tokenTail ?? store.apnsTokenHex.map({ String($0.suffix(8)) }) {
+                            HStack {
+                                Text("Device Token")
+                                    .font(VaporFont.regular(13))
+                                    .foregroundStyle(VaporTheme.inkMuted)
+                                Spacer()
+                                Text("…\(tail)")
+                                    .font(VaporFont.regular(12.5))
+                                    .monospacedDigit()
+                                    .foregroundStyle(VaporTheme.ink)
+                            }
+                        }
+
+                        if let pushError = store.pushError {
+                            Text(pushError)
+                                .font(VaporFont.regular(12))
+                                .foregroundStyle(VaporTheme.err)
+                        }
+
+                        Button("Re-register Push") {
+                            onRequestPushRegister()
+                            Task { await store.registerPushTokenIfReady() }
+                        }
+                        .font(VaporFont.bold(13))
+                        .foregroundStyle(VaporTheme.ink)
+                    }
+
+                    VaporFormGroup("Diagnostics") {
+                        Button(copiedDiagnostics ? "Copied Diagnostics JSON" : "Copy Diagnostics") {
+                            UIPasteboard.general.string = store.diagnosticsJSON()
+                            copiedDiagnostics = true
+                        }
+                        .font(VaporFont.regular(13))
+                        .foregroundStyle(VaporTheme.ink)
+
+                        HStack {
+                            Text("Version")
+                                .font(VaporFont.regular(13))
+                                .foregroundStyle(VaporTheme.inkMuted)
+                            Spacer()
+                            Text("v\(VaporMacVersion.current) (\(VaporMacVersion.buildNumber))")
+                                .font(VaporFont.regular(12.5))
+                                .foregroundStyle(VaporTheme.inkMuted)
                         }
                     }
 
-                    if let pushError = store.pushError {
-                        Text(pushError)
-                            .font(VaporFont.regular(12))
-                            .foregroundStyle(VaporTheme.err)
+                    VaporFormGroup {
+                        Button("Sign Out", role: .destructive) {
+                            store.signOut()
+                        }
+                        .font(VaporFont.bold(13))
                     }
-
-                    Button("Re-register Push") {
-                        onRequestPushRegister()
-                        Task { await store.registerPushTokenIfReady() }
-                    }
-                    .font(VaporFont.bold(13))
-                    .foregroundStyle(VaporTheme.ink)
-                }
-                .listRowBackground(VaporTheme.fieldBg)
-
-                Section("Diagnostics") {
-                    Button(copiedDiagnostics ? "Copied Diagnostics JSON" : "Copy Diagnostics") {
-                        UIPasteboard.general.string = store.diagnosticsJSON()
-                        copiedDiagnostics = true
-                    }
-                    .font(VaporFont.regular(13))
-                    .foregroundStyle(VaporTheme.ink)
-
-                    HStack {
-                        Text("Version")
-                            .font(VaporFont.regular(13))
-                            .foregroundStyle(VaporTheme.inkMuted)
-                        Spacer()
-                        Text("v\(VaporMacVersion.current) (\(VaporMacVersion.buildNumber))")
-                            .font(VaporFont.regular(12.5))
-                            .foregroundStyle(VaporTheme.inkMuted)
-                    }
-                }
-                .listRowBackground(VaporTheme.fieldBg)
-
-                Section {
-                    Button("Sign Out", role: .destructive) {
-                        store.signOut()
-                    }
-                    .font(VaporFont.bold(13))
-                }
-                .listRowBackground(VaporTheme.fieldBg)
+                }.padding(14)
             }
-            .scrollContentBackground(.hidden)
             .background(VaporTheme.panelBg)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

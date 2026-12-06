@@ -370,6 +370,11 @@
           "image": "45-main-forum-recovery.png"
         },
         {
+          "action": "Review an update to an installed extension on this device before approving its added image generation access.",
+          "expect": "The exact publisher and package digest are visible. Image generation is marked New, existing session-row access is listed separately, and Cancel remains available.",
+          "image": "46-device-extension-approval.png"
+        },
+        {
           "action": "Draw the real window with its title bar.",
           "expect": "The window buttons sit centred in the title strip and clear of New session; the text file beside the image records the measured title bar height and that clicks in the strip reach the app's own controls, with the empty part moving the window.",
           "image": "42-main-window-chrome.png"
@@ -405,6 +410,11 @@
           "action": "Show work on the selected Mac Studio with another host offline.",
           "expect": "Two Studio tasks appear with host context; the other host remains available in the picker.",
           "image": "02-ios-multi-host-tasks.png"
+        },
+        {
+          "action": "Open the Mac Studio session from a notification.",
+          "expect": "Its prompt, selected Mac, Rex session, and Back to sessions action fit the compact detail page.",
+          "image": "07-ios-session-detail.png"
         },
         {
           "action": "Open Pool for Mac Studio when both hosts share a profile name.",

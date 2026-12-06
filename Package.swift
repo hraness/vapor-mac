@@ -1,12 +1,27 @@
 // swift-tools-version: 6.0
 import PackageDescription
+#if os(macOS)
+import Foundation
+#endif
 
 var dependencies: [Package.Dependency] = []
 var products: [Product] = [
     .library(name: "VaporMacCore", targets: ["VaporMacCore"]),
 ]
-var targets: [Target] = [
-    .target(name: "VaporMacCore"),
+var coreDependencies: [Target.Dependency] = []
+var nativeFrameworks: [Target] = []
+#if os(macOS)
+let sourceBuild = ".build/native/CVaporAppCore.xcframework"
+let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+if FileManager.default.fileExists(atPath: packageRoot.appendingPathComponent(sourceBuild).path) {
+    nativeFrameworks.append(.binaryTarget(name: "CVaporAppCore", path: sourceBuild))
+    nativeFrameworks.append(.target(name: "VaporCoreBindings", dependencies: ["CVaporAppCore"],
+                                    linkerSettings: [.linkedLibrary("sqlite3")]))
+    coreDependencies.append("VaporCoreBindings")
+}
+#endif
+var targets: [Target] = nativeFrameworks + [
+    .target(name: "VaporMacCore", dependencies: coreDependencies),
     .testTarget(
         name: "VaporMacCoreTests",
         dependencies: ["VaporMacCore"],

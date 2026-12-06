@@ -5,6 +5,7 @@ import VaporMacCore
 enum IOSPreviewScenario: String, CaseIterable {
     case onboarding
     case tasks
+    case sessionDetail = "session-detail"
     case pool
     case subscriptionExpired = "subscription-expired"
     case authExpired = "auth-expired"
@@ -52,6 +53,8 @@ enum IOSPreview {
             selectedHostId: "studio", metadata: ["preview": "synthetic"], lastSnapshotAtSecs: now
         )
         switch scenario {
+        case .sessionDetail:
+            store.pushTaskId = "studio-review"
         case .pool:
             store.selectedTab = .pool
         case .subscriptionExpired:
@@ -70,6 +73,8 @@ enum IOSPreview {
               let scenario = IOSPreviewScenario(rawValue: raw) else { return }
         let valid: Bool
         switch scenario {
+        case .sessionDetail:
+            valid = store.selectedTab == .tasks && store.inspectedTaskIdentity == "studio:studio-review" && store.pushTaskId == nil
         case .onboarding:
             valid = !store.isSignedIn && store.state.accounts.isEmpty && store.errorMessage == nil
         case .tasks:

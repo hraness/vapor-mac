@@ -8,17 +8,57 @@ import VaporUI
 struct IOSTasksView: View {
     let store: IOSPoolStore
     @State private var showNewTaskSheet = false
-    @State private var inspectedTask: TaskRecord?
+    private var inspectedTask: TaskRecord? {
+        visibleTasks.first { $0.hostIdentity == store.inspectedTaskIdentity }
+    }
 
     @State private var query = ""
+    @State private var menus = VaporOverlayCoordinator()
+    @Environment(\.vaporSessionSlotProjection) private var slots
 
     private var visibleTasks: [TaskRecord] {
         store.state.filteredTasks
     }
 
     var body: some View {
+        GeometryReader { geometry in
+            let regular = VaporAppCoreBridge.shared.viewportClass(widthPoints: Double(geometry.size.width)) == .regular
+            HStack(spacing: 0) {
+                if regular || (!showNewTaskSheet && inspectedTask == nil) {
+                    sessionList(width: regular ? CGFloat(VaporSurfaceTokens.sidebarPoints) : geometry.size.width)
+                        .frame(width: regular ? CGFloat(VaporSurfaceTokens.sidebarPoints) : geometry.size.width)
+                }
+                if regular { Rectangle().fill(VaporTheme.rule).frame(width: 1) }
+                if showNewTaskSheet {
+                    IOSNewTaskSheet(store: store) { showNewTaskSheet = false }
+                } else if let task = inspectedTask {
+                    IOSTaskDetailSheet(task: task, hostName: store.state.hostName(for: task.hostId),
+                                       nowSecs: store.nowSecs, onDismissTask: { Task { await store.dismissTask(task) } },
+                                       onClose: { store.inspectedTaskIdentity = nil })
+                } else if regular {
+                    Text("Select a session").font(VaporFont.regular(13)).foregroundStyle(VaporTheme.inkMuted)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }.background(VaporTheme.panelBg)
+        }
+        .environment(\.vaporBlobSource, store.isPreview ? nil : VaporBlobSource(client: store.client, hostId: store.state.selectedHostId))
+        .overlay { VaporMenuOverlayHost(coordinator: menus) }
+        .coordinateSpace(name: "vaporPanel")
+        .onChange(of: visibleTasks) { _, rows in
+            if let selected = store.inspectedTaskIdentity, !rows.contains(where: { $0.hostIdentity == selected }) { store.inspectedTaskIdentity = nil }
+            openPushedTaskIfReady()
+        }
+        .onChange(of: store.pushTaskId) { _, _ in openPushedTaskIfReady() }
+        .onAppear { openPushedTaskIfReady() }
+    }
+
+    private func sessionList(width: CGFloat) -> some View {
         NavigationStack {
             VStack(spacing: 0) {
+                if let confirmed = store.cachedSessionsAt {
+                    Text("Last saved " + Date(timeIntervalSince1970: TimeInterval(confirmed)).formatted(date: .abbreviated, time: .shortened))
+                        .font(VaporFont.regular(11)).foregroundStyle(VaporTheme.inkMuted)
+                }
                 if store.state.subscriptionRequired {
                     VaporUpgradeBanner(
                         upgradeURL: store.state.upgradeURL ?? RelayConnectionMode.defaultPricingURL
@@ -40,7 +80,7 @@ struct IOSTasksView: View {
                 if visibleTasks.isEmpty {
                     emptyState
                 } else {
-                    let groups = VaporAppCoreBridge.shared.sessionGroups(visibleTasks, query: query, width: 360)
+                    let groups = VaporAppCoreBridge.shared.sessionGroups(visibleTasks, query: query, width: Float(width))
                     VaporSmoothScrollView {
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(TaskSection.allCases, id: \.self) { section in
@@ -59,7 +99,6 @@ struct IOSTasksView: View {
                 }
             }
             .background(VaporTheme.panelBg)
-            .environment(\.vaporBlobSource, store.isPreview ? nil : VaporBlobSource(client: store.client, hostId: store.state.selectedHostId))
             .navigationTitle("Sessions")
             .searchable(text: $query, prompt: "Find sessions")
             .navigationBarTitleDisplayMode(.inline)
@@ -76,44 +115,51 @@ struct IOSTasksView: View {
                     }
                 }
             }
-            .sheet(isPresented: $showNewTaskSheet) {
-                IOSNewTaskSheet(store: store)
-            }
-            .sheet(item: $inspectedTask) { task in
-                IOSTaskDetailSheet(
-                    task: task,
-                    hostName: store.state.hostName(for: task.hostId),
-                    nowSecs: store.nowSecs,
-                    onDismissTask: {
-                        Task { await store.dismissTask(task) }
-                    }
-                )
-            }
-            .onChange(of: store.state.tasks) { _, _ in openPushedTaskIfReady() }
-            .onChange(of: store.pushTaskId) { _, _ in openPushedTaskIfReady() }
-            .onAppear { openPushedTaskIfReady() }
         }
     }
 
     private func openPushedTaskIfReady() {
-        guard let id = store.pushTaskId,
-              let task = store.state.filteredTasks.first(where: { $0.id == id }) else { return }
-        inspectedTask = task
+        guard let id = store.pushTaskId else { return }
+        let matches = visibleTasks.filter { $0.id == id }
+        guard matches.count == 1, let task = matches.first else { return }
+        showNewTaskSheet = false
+        store.inspectedTaskIdentity = task.hostIdentity
         store.pushTaskId = nil
+    }
+
+    private func perform(_ id: String, task: TaskRecord) {
+        switch id {
+        case "session.open":
+            showNewTaskSheet = false
+            store.inspectedTaskIdentity = task.hostIdentity
+        case "session.copy_prompt" where !task.prompt.isEmpty: UIPasteboard.general.string = task.prompt
+        default: break
+        }
     }
 
     private func taskRow(_ task: TaskRecord) -> some View {
         Button {
-            inspectedTask = task
+            showNewTaskSheet = false
+            store.inspectedTaskIdentity = task.hostIdentity
         } label: {
             VaporTaskRowContent(
                 task: task,
                 nowSecs: store.nowSecs,
-                hostName: store.state.hostName(for: task.hostId)
+                hostName: store.state.hostName(for: task.hostId),
+                onAction: { perform($0, task: task) }
             )
             .padding(.vertical, 4)
         }
         .buttonStyle(.plain)
+        .vaporContextMenu(id: task.hostIdentity, coordinator: menus) {
+            let defaults = [
+                VaporMenuItem(id: "session.open", title: "Open session") { perform("session.open", task: task) },
+                VaporMenuItem(id: "session.copy_prompt", title: "Copy prompt") { perform("session.copy_prompt", task: task) }
+            ]
+            return VaporSessionMenu.items(node: slots.node(.sessionRowContextMenu, task: task), defaults: defaults) {
+                perform($0, task: task)
+            }
+        }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button(role: .destructive) {
                 Task { await store.dismissTask(task) }
@@ -124,7 +170,7 @@ struct IOSTasksView: View {
     }
 
     private var emptyState: some View {
-        ScrollView {
+        VaporSmoothScrollView {
             VStack(spacing: 16) {
                 VaporStatusCard(
                     title: "No active tasks",
@@ -175,7 +221,7 @@ struct IOSTasksView: View {
 
 private struct IOSNewTaskSheet: View {
     let store: IOSPoolStore
-    @Environment(\.dismiss) private var dismiss
+    let onClose: () -> Void
     @State private var prompt = ""
     @State private var dictation = RealtimeDictationEngine()
     @State private var speechStatus = ""
@@ -194,53 +240,59 @@ private struct IOSNewTaskSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Prompt") {
-                    TextEditor(text: $prompt)
-                        .font(VaporFont.regular(14))
-                        .frame(minHeight: 110)
-                    if !dictation.uncommittedPreview.isEmpty { Text(dictation.uncommittedPreview).foregroundStyle(VaporTheme.inkMuted) }
-                    Button(modelAvailable ? (dictation.isRecording ? "Finish dictation" : "Dictate prompt") : "Download speech model (632 MB)") {
-                        Task { await toggleDictation() }
-                    }.disabled(installingSpeech || dictation.isFinishing)
-                    if !speechStatus.isEmpty { Text(speechStatus).font(VaporFont.regular(11)) }
-                }
+            VaporSmoothScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    VaporSessionSlot(.composerChips, task: nil)
+                    VaporSessionSlot(.composerTools, task: nil)
+                    VaporSessionSlot(.composerTextTransforms, onAction: { action in
+                        if let transform = ComposerTextTransform(rawValue: action) { prompt = transform.apply(to: prompt) }
+                    })
+                    VaporFormGroup("Prompt") {
+                        TextEditor(text: $prompt)
+                            .font(VaporFont.regular(14))
+                            .frame(minHeight: 110)
+                        if !dictation.uncommittedPreview.isEmpty { Text(dictation.uncommittedPreview).foregroundStyle(VaporTheme.inkMuted) }
+                        Button(modelAvailable ? (dictation.isRecording ? "Finish dictation" : "Dictate prompt") : "Download speech model (632 MB)") {
+                            Task { await toggleDictation() }
+                        }.disabled(installingSpeech || dictation.isFinishing)
+                        if !speechStatus.isEmpty { Text(speechStatus).font(VaporFont.regular(11)) }
+                    }
 
-                Section("Target") {
-                    if !store.state.hosts.isEmpty {
-                        chooser("Mac host", value: store.state.hostName(for: selectedHostId) ?? "Auto") {
-                            [VaporMenuItem(id: "auto", title: "Auto", isSelected: selectedHostId == nil) { selectedHostId = nil }] +
-                            store.state.hosts.map { host in
-                                VaporMenuItem(id: host.hostId, title: host.name, detail: host.online ? nil : "Offline", isSelected: selectedHostId == host.hostId) {
-                                    selectedHostId = host.hostId
+                    VaporFormGroup("Target") {
+                        if !store.state.hosts.isEmpty {
+                            chooser("Mac host", value: store.state.hostName(for: selectedHostId) ?? "Auto") {
+                                [VaporMenuItem(id: "auto", title: "Auto", isSelected: selectedHostId == nil) { selectedHostId = nil }] +
+                                store.state.hosts.map { host in
+                                    VaporMenuItem(id: host.hostId, title: host.name, detail: host.online ? nil : "Offline", isSelected: selectedHostId == host.hostId) {
+                                        selectedHostId = host.hostId
+                                    }
+                                }
+                            }
+                        }
+                        chooser("Project", value: selectedProject ?? "Auto") {
+                            [VaporMenuItem(id: "auto", title: "Auto", isSelected: selectedProject == nil) { selectedProject = nil }] +
+                            availableProjects.map { project in
+                                VaporMenuItem(id: project.id, title: project.name, detail: project.activeRexSession ? "Rex" : nil, isSelected: selectedProject == project.name) {
+                                    selectedProject = project.name
+                                }
+                            }
+                        }
+                        chooser("Provider", value: selectedProvider.displayName) {
+                            [ProviderKind.claude, .codex].map { provider in
+                                VaporMenuItem(id: provider.rawValue, title: provider.displayName, providerIcon: provider, isSelected: selectedProvider == provider) {
+                                    selectedProvider = provider
                                 }
                             }
                         }
                     }
-                    chooser("Project", value: selectedProject ?? "Auto") {
-                        [VaporMenuItem(id: "auto", title: "Auto", isSelected: selectedProject == nil) { selectedProject = nil }] +
-                        availableProjects.map { project in
-                            VaporMenuItem(id: project.id, title: project.name, detail: project.activeRexSession ? "Rex" : nil, isSelected: selectedProject == project.name) {
-                                selectedProject = project.name
-                            }
-                        }
-                    }
-                    chooser("Provider", value: selectedProvider.displayName) {
-                        [ProviderKind.claude, .codex].map { provider in
-                            VaporMenuItem(id: provider.rawValue, title: provider.displayName, providerIcon: provider, isSelected: selectedProvider == provider) {
-                                selectedProvider = provider
-                            }
-                        }
-                    }
-                }
+                }.padding(14)
             }
-            .scrollContentBackground(.hidden)
             .background(VaporTheme.panelBg)
             .navigationTitle("New Task")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") { onClose() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Dispatch") {
@@ -251,7 +303,7 @@ private struct IOSNewTaskSheet: View {
                                 hostId: selectedHostId,
                                 provider: selectedProvider
                             )
-                            if ok { dismiss() }
+                            if ok { onClose() }
                         }
                     }
                     .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.isBusy)
@@ -320,7 +372,7 @@ private struct IOSTaskDetailSheet: View {
     let nowSecs: UInt64
     let onDismissTask: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
+    let onClose: () -> Void
     @State private var copiedSession = false
 
     private var sessionSummary: String {
@@ -332,10 +384,12 @@ private struct IOSTaskDetailSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            VaporSmoothScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 12) {
-                        VaporProviderBadge(provider: task.provider)
+                        VaporSessionSlot(.sessionDetailHeaderVisual, task: task) {
+                            VaporProviderBadge(provider: task.provider)
+                        }
                         VStack(alignment: .leading, spacing: 4) {
                             Text(task.title)
                                 .font(VaporFont.bold(16))
@@ -349,22 +403,27 @@ private struct IOSTaskDetailSheet: View {
                         }
                     }
 
-                    if !task.headline.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Status")
-                                .font(VaporFont.bold(12))
-                                .foregroundStyle(VaporTheme.inkMuted)
-                            Text(task.headline)
-                                .font(VaporFont.regular(13.5))
-                                .foregroundStyle(VaporTheme.ink)
+                    VaporSessionSlot(.sessionDetailAttentionCard, task: task) {
+                        if !task.headline.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Status")
+                                    .font(VaporFont.bold(12))
+                                    .foregroundStyle(VaporTheme.inkMuted)
+                                Text(task.headline)
+                                    .font(VaporFont.regular(13.5))
+                                    .foregroundStyle(VaporTheme.ink)
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(VaporTheme.calloutBg)
+                            )
                         }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(VaporTheme.calloutBg)
-                        )
                     }
+                    VaporSessionSlot(.sessionDetailBodyCards, task: task, onAction: { id in
+                        if id == "session.copy_prompt" { UIPasteboard.general.string = task.prompt }
+                    })
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Prompt")
@@ -400,20 +459,23 @@ private struct IOSTaskDetailSheet: View {
 
                     VaporHairline()
 
+                    VaporSessionSlot(.sessionDetailFooter, task: task, onAction: { id in
+                        if id == "session.copy_prompt" { UIPasteboard.general.string = task.prompt }
+                    })
                     Button("Dismiss Task") {
                         onDismissTask()
-                        dismiss()
+                        onClose()
                     }
                     .buttonStyle(VaporActionButtonStyle(variant: .destructive))
                 }
                 .padding(16)
             }
             .background(VaporTheme.panelBg)
-            .navigationTitle("Task Details")
+            .navigationTitle("Session")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Back to sessions") { onClose() }
                 }
             }
         }

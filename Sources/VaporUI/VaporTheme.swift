@@ -5,8 +5,8 @@ import VaporMacCore
 // MARK: - Cross-Platform Monospace Font Registry (Zero AppKit/UIKit Imports)
 
 public enum VaporFontRegistry {
-    public static let regularPostScriptName = "OpenMonoNerd-Regular"
-    public static let boldPostScriptName = "OpenMonoNerd-Bold"
+    public static let regularPostScriptName = VaporSurfaceTokens.fontRegular
+    public static let boldPostScriptName = VaporSurfaceTokens.fontBold
 
     private struct AvailabilityState: Sendable {
         var hasRegular = false
@@ -115,28 +115,33 @@ public struct VaporGlyphIcon: View {
 // MARK: - vapor.town Warm-Neutral Swiss-Grid Obsidian Design Tokens
 
 public enum VaporTheme {
+    private static func color(_ rgb: UInt32) -> Color {
+        Color(.sRGB, red: Double((rgb >> 16) & 255) / 255,
+              green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
+    }
+
     // MARK: - Surface Palette (Aligned with vapor.town --black #121212 / --dark #232323)
 
     /// Primary panel surface (`#141414`)
-    public static let panelBg = Color(red: 0.078, green: 0.078, blue: 0.078)
+    public static let panelBg = color(VaporSurfaceTokens.panel)
     /// Footer bar deeper obsidian (`#101010`)
-    public static let footerBg = Color(red: 0.063, green: 0.063, blue: 0.063)
+    public static let footerBg = color(VaporSurfaceTokens.footer)
     /// Recessed search/dispatch input & control pill fill (`#1c1c1c`)
-    public static let fieldBg = Color(red: 0.110, green: 0.110, blue: 0.110)
+    public static let fieldBg = color(VaporSurfaceTokens.field)
     /// Recessed inset callout box (`#181818`)
-    public static let calloutBg = Color(red: 0.094, green: 0.094, blue: 0.094)
+    public static let calloutBg = color(VaporSurfaceTokens.callout)
     /// Flat row hover fill (`#222222`)
-    public static let rowHover = Color(red: 0.133, green: 0.133, blue: 0.133)
+    public static let rowHover = color(VaporSurfaceTokens.rowHover)
     /// Active tab / selected pill fill (`#252525`)
-    public static let tabActiveBg = Color(red: 0.145, green: 0.145, blue: 0.145)
+    public static let tabActiveBg = color(VaporSurfaceTokens.selection)
     /// Keycap fill (`#1d1d1d`)
-    public static let keycapBg = Color(red: 0.114, green: 0.114, blue: 0.114)
+    public static let keycapBg = color(VaporSurfaceTokens.keycap)
     /// Elevated floating custom menu surface (`#1b1b1b`)
-    public static let menuBg = Color(red: 0.106, green: 0.106, blue: 0.106)
+    public static let menuBg = color(VaporSurfaceTokens.menu)
 
     // MARK: - Warm Paper-White Structural Rules (`#f2f2f0` alpha ramp)
 
-    private static let paperWhite = Color(red: 0.949, green: 0.949, blue: 0.941)
+    private static let paperWhite = color(VaporSurfaceTokens.paper)
 
     public static let hoverFill = paperWhite.opacity(0.06)
     public static let pressFill = paperWhite.opacity(0.11)
@@ -164,31 +169,31 @@ public enum VaporTheme {
     // MARK: - Semantic & Provider Accents (100% vapor.town vapor.css)
 
     /// Rex status blue (`#3b82f6`)
-    public static let rexBlue = Color(red: 0.231, green: 0.510, blue: 0.965)
+    public static let rexBlue = color(VaporSurfaceTokens.rexBlue)
     /// Vapor terracotta accent (`#e85d2a`)
-    public static let accent = Color(red: 0.910, green: 0.365, blue: 0.165)
+    public static let accent = color(VaporSurfaceTokens.accent)
     /// Emerald OK (`#2fa36b`)
-    public static let ok = Color(red: 0.184, green: 0.639, blue: 0.420)
+    public static let ok = color(VaporSurfaceTokens.ok)
     /// Amber warn (`#d49b27`)
-    public static let warn = Color(red: 0.831, green: 0.608, blue: 0.153)
+    public static let warn = color(VaporSurfaceTokens.warn)
     /// Crimson error (`#d94b3d`)
-    public static let err = Color(red: 0.851, green: 0.294, blue: 0.239)
+    public static let err = color(VaporSurfaceTokens.error)
 
     // MARK: - 6-Slot Perceptual Provider Color Space (3 Active + 3 Reserved Future Slots)
     // Calibrated in perceptual OKLCH (~60° hue spacing on `#141414` obsidian, orthogonal to ok/warn/err).
 
     /// Slot 1 — Claude warm clay-terracotta (`#e57b4e`)
-    public static let claude = Color(red: 0.898, green: 0.482, blue: 0.306)
+    public static let claude = color(VaporSurfaceTokens.claude)
     /// Slot 2 — Codex glacier cyan-sky (`#38bdf8`, cleanly distinct from status emerald `#2fa36b`)
-    public static let codex = Color(red: 0.220, green: 0.741, blue: 0.973)
+    public static let codex = color(VaporSurfaceTokens.codex)
     /// Slot 3 — Antigravity cosmic iris-violet (`#9482ff`)
-    public static let antigravity = Color(red: 0.580, green: 0.510, blue: 1.000)
+    public static let antigravity = color(VaporSurfaceTokens.antigravity)
     /// Slot 4 (Reserved Future A) — Rose-orchid (`#e879d8`)
-    public static let providerSlot4 = Color(red: 0.910, green: 0.475, blue: 0.847)
+    public static let providerSlot4 = color(VaporSurfaceTokens.provider4)
     /// Slot 5 (Reserved Future B) — Citron-chartreuse (`#b8d84e`)
-    public static let providerSlot5 = Color(red: 0.722, green: 0.847, blue: 0.306)
+    public static let providerSlot5 = color(VaporSurfaceTokens.provider5)
     /// Slot 6 (Reserved Future C) — Seafoam aqua-teal (`#2dd4bf`)
-    public static let providerSlot6 = Color(red: 0.176, green: 0.831, blue: 0.749)
+    public static let providerSlot6 = color(VaporSurfaceTokens.provider6)
 
     // MARK: - Compact Raycast-Grade Panel Dimensions
 

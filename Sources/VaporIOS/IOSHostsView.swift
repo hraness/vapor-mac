@@ -9,7 +9,7 @@ struct IOSHostsView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if store.state.hosts.isEmpty {
-                    ScrollView {
+                    VaporSmoothScrollView {
                         VaporStatusCard(
                             title: "No Macs connected",
                             message: "On your Mac, run `vapor login`, then `vapor daemon install` and `vapor daemon restart` to connect your workstation.",
@@ -21,20 +21,20 @@ struct IOSHostsView: View {
                         store.refreshAll()
                     }
                 } else {
-                    List {
-                        ForEach(store.state.hosts) { host in
-                            Button {
-                                store.selectHost(host.hostId)
-                                store.selectedTab = .tasks
-                            } label: {
-                                hostRow(host)
+                    VaporSmoothScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(store.state.hosts) { host in
+                                Button {
+                                    store.selectHost(host.hostId)
+                                    store.selectedTab = .tasks
+                                } label: {
+                                    hostRow(host)
+                                }
+                                .buttonStyle(.plain)
+
                             }
-                            .buttonStyle(.plain)
-                            .listRowBackground(VaporTheme.panelBg)
-                        }
+                        }.padding(14)
                     }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
                     .background(VaporTheme.panelBg)
                     .refreshable {
                         store.refreshAll()

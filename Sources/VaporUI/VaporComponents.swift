@@ -198,6 +198,7 @@ public struct VaporTaskRowContent: View {
     public var hideTimestamp: Bool
     public var compact: Bool
     public var modelDescriptor: TaskModelDescriptor?
+    public var onAction: (@MainActor (String) -> Void)?
 
     public init(
         task: TaskRecord,
@@ -205,7 +206,8 @@ public struct VaporTaskRowContent: View {
         hostName: String? = nil,
         hideTimestamp: Bool = false,
         compact: Bool = false,
-        modelDescriptor: TaskModelDescriptor? = nil
+        modelDescriptor: TaskModelDescriptor? = nil,
+        onAction: (@MainActor (String) -> Void)? = nil
     ) {
         self.task = task
         self.nowSecs = nowSecs
@@ -213,43 +215,46 @@ public struct VaporTaskRowContent: View {
         self.hideTimestamp = hideTimestamp
         self.compact = compact
         self.modelDescriptor = modelDescriptor
+        self.onAction = onAction
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: compact ? 8 : 10) {
-                VaporSlotRenderer(
-                    node: VaporAppCoreBridge.shared.evaluateTaskSlot(.sessionRowLeadingVisual, task: task),
-                    fallbackSeed: task.id,
-                    providerSlot: ProviderPaletteSlot.slot(for: task.provider).rawValue
-                ) {
+                VaporSessionSlot(.sessionRowLeadingVisual, task: task,
+                                 providerSlot: ProviderPaletteSlot.slot(for: task.provider).rawValue) {
                     VaporProviderBadge(provider: task.provider, compact: compact)
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(task.title)
-                        .font(compact ? VaporFont.regular(12) : VaporFont.bold(13.5))
-                        .foregroundStyle(VaporTheme.ink)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    HStack(spacing: 6) {
-                        if let modelDescriptor {
-                            VaporModelTierBadge(descriptor: modelDescriptor, provider: task.provider)
-                        }
-                        Text(rexLocationSubtitle)
-                            .font(VaporFont.regular(compact ? 11 : 12))
-                            .foregroundStyle(VaporTheme.inkMuted)
+                    VaporSessionSlot(.sessionRowTitle, task: task) {
+                        Text(task.title)
+                            .font(compact ? VaporFont.regular(12) : VaporFont.bold(13.5))
+                            .foregroundStyle(VaporTheme.ink)
                             .lineLimit(1)
                             .truncationMode(.tail)
+                    }
+                    VaporSessionSlot(.sessionRowMeta, task: task) {
+                        HStack(spacing: 6) {
+                            if let modelDescriptor {
+                                VaporModelTierBadge(descriptor: modelDescriptor, provider: task.provider)
+                            }
+                            Text(rexLocationSubtitle)
+                                .font(VaporFont.regular(compact ? 11 : 12))
+                                .foregroundStyle(VaporTheme.inkMuted)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
 
-                        if let hostName, !hostName.isEmpty {
-                            VaporHostBadge(name: hostName)
+                            if let hostName, !hostName.isEmpty {
+                                VaporHostBadge(name: hostName)
+                            }
                         }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
+                VaporSessionSlot(.sessionRowBadges, task: task)
+                VaporSessionSlot(.sessionRowTrailingActions, task: task, onAction: onAction)
                 Text(VaporTheme.relativeTime(since: task.updatedAtSecs, nowSecs: nowSecs))
                     .font(VaporFont.regular(compact ? 11.5 : 12))
                     .monospacedDigit()
@@ -443,5 +448,27 @@ public extension VaporStatusCard where Actions == EmptyView {
         self.init(title: title, message: message, dotColor: dotColor) {
             EmptyView()
         }
+    }
+}
+
+
+/// Groups related controls in a scrolling native page, including iOS Settings and the composer.
+public struct VaporFormGroup<Content: View>: View {
+    private let title: String?
+    private let content: Content
+
+    public init(_ title: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let title { VaporSectionHeader(title) }
+            content
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(VaporTheme.fieldBg))
     }
 }

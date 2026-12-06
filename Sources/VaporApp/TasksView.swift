@@ -21,7 +21,7 @@ struct TasksView: View {
     }
 
     var body: some View {
-        let groups = TaskPresentation.groups(store.state.filteredTasks)
+        let groups = VaporAppCoreBridge.shared.sessionGroups(store.state.filteredTasks, query: "", width: 360)
         let visible = sections.filter { !groups.tasks(in: $0).isEmpty }
 
         if !visible.isEmpty {
@@ -76,6 +76,12 @@ private struct TaskRowView: View {
     let overlayCoordinator: VaporOverlayCoordinator
     @State private var isHovering = false
 
+    @Environment(\.vaporSessionSlotProjection) private var slots
+
+    private func handleSlotAction(_ id: String) {
+        SessionActions.handleSlotAction(id, task: task, store: store)
+    }
+
     private var mark: TaskMark { TaskPresentation.mark(for: task) }
 
     /// A session started outside Rex has no pane the daemon can bring forward.
@@ -103,33 +109,39 @@ private struct TaskRowView: View {
                 Task { await store.focusTask(task) }
             } label: {
                 HStack(alignment: .top, spacing: 8) {
-                    markView
-                        .frame(width: 14, height: 15, alignment: .center)
-
+                    VaporSessionSlot(.sessionRowLeadingVisual, task: task) {
+                        markView
+                            .frame(width: 14, height: 15, alignment: .center)
+                    }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(TaskPresentation.title(task))
-                            .font(VaporFont.regular(12))
-                            .foregroundStyle(VaporTheme.ink)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
+                        VaporSessionSlot(.sessionRowTitle, task: task) {
+                            Text(TaskPresentation.title(task))
+                                .font(VaporFont.regular(12))
+                                .foregroundStyle(VaporTheme.ink)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
                         HStack(spacing: 5) {
                             VaporProviderIcon(
                                 provider: task.provider,
                                 size: 10,
                                 tint: VaporTheme.providerColor(task.provider)
                             )
-                            Text(meta)
-                                .font(VaporFont.regular(10.5))
-                                .foregroundStyle(
-                                    mark == .needsYou ? VaporTheme.ink.opacity(0.86) : VaporTheme.inkMuted
-                                )
-                                .lineLimit(1)
-                                .truncationMode(.tail)
+                            VaporSessionSlot(.sessionRowMeta, task: task) {
+                                Text(meta)
+                                    .font(VaporFont.regular(10.5))
+                                    .foregroundStyle(
+                                        mark == .needsYou ? VaporTheme.ink.opacity(0.86) : VaporTheme.inkMuted
+                                    )
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
+                    VaporSessionSlot(.sessionRowBadges, task: task)
+                    VaporSessionSlot(.sessionRowTrailingActions, task: task, onAction: handleSlotAction)
                     LiveClock(store: store) { now in
                         Text(VaporTheme.relativeTime(since: since, nowSecs: now))
                             .font(VaporFont.regular(10.5))
@@ -190,7 +202,7 @@ private struct TaskRowView: View {
                     id: "details.\(task.id)",
                     title: "Show Details",
                     glyph: .window,
-                    action: { store.openMainWindow(selecting: task.id) }
+                    action: { store.openMainWindow(selecting: task.hostIdentity) }
                 )
             )
             if !task.prompt.isEmpty {
@@ -216,7 +228,7 @@ private struct TaskRowView: View {
                     action: { Task { await store.dismissTask(task) } }
                 )
             )
-            return items
+            return VaporSessionMenu.items(node: slots.node(.sessionRowContextMenu, task: task), defaults: items, onAction: handleSlotAction)
         }
     }
 

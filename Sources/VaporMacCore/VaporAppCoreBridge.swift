@@ -1,6 +1,6 @@
 import Foundation
-#if canImport(CVaporAppCore)
-import CVaporAppCore
+#if canImport(VaporCoreBindings)
+import VaporCoreBindings
 #endif
 #if canImport(Darwin)
 import Darwin
@@ -19,7 +19,7 @@ private final class NativeAppCore: @unchecked Sendable {
 
     typealias Project = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, Float) -> UnsafeMutablePointer<CChar>?
 
-    let library: UnsafeMutableRawPointer?
+    let library: UnsafeMutableRawPointer
     let project: Project
     let handle: OpaquePointer
     let free: Free
@@ -29,19 +29,6 @@ private final class NativeAppCore: @unchecked Sendable {
     let lock = NSLock()
 
     init?(path: String?) {
-        #if canImport(CVaporAppCore)
-        if path == nil {
-            guard let native = vapor_core_new(nil, "apple") else { return nil }
-            library = nil
-            handle = native
-            free = { vapor_core_free($0) }
-            stringFree = { vapor_core_string_free($0) }
-            slot = { vapor_core_evaluate_slot_json($0, $1, $2, $3) }
-            page = { vapor_core_evaluate_page_json($0, $1, $2) }
-            project = { vapor_core_project_sessions_json($0, $1, $2) }
-            return
-        }
-        #endif
         let resolved = path ?? Bundle.main.privateFrameworksURL?.appendingPathComponent("VaporAppCore.framework/VaporAppCore").path
         guard let resolved, let lib = dlopen(resolved, RTLD_NOW | RTLD_LOCAL) else { return nil }
         func symbol<T>(_ name: String, _: T.Type) -> T? {
@@ -65,7 +52,7 @@ private final class NativeAppCore: @unchecked Sendable {
 
     deinit {
         free(handle)
-        if let library { dlclose(library) }
+        dlclose(library)
     }
 
     func read(_ operation: () -> UnsafeMutablePointer<CChar>?) -> JSONValue? {
@@ -137,16 +124,33 @@ public final class VaporAppCoreBridge: @unchecked Sendable {
 
     private let lock = NSLock()
     private let nativeSymbols: NativeAppCore?
+    #if canImport(VaporCoreBindings)
+    let surface: SurfaceCore?
+    private let surfaceLock = NSLock()
+    #endif
     private var sessionCache: (tasks: [TaskRecord], query: String, width: Float, groups: TaskGroups)?
     private var customLenses: [VaporSlotLens] = []
 
     public init(explicitLibraryPath: String? = nil) {
-        self.nativeSymbols = NativeAppCore(path: explicitLibraryPath)
+        #if canImport(VaporCoreBindings)
+        surface = explicitLibraryPath == nil ? try? SurfaceCore.open(deviceId: "apple", path: nil) : nil
+        #endif
+        nativeSymbols = explicitLibraryPath.flatMap { NativeAppCore(path: $0) }
     }
+
+    #if canImport(VaporCoreBindings)
+    init(surface: SurfaceCore) {
+        self.surface = surface
+        nativeSymbols = nil
+    }
+    #endif
 
     /// True when `libvapor_app_core` C-ABI symbols are linked or dynamically loaded in this process.
     public var isNativeRustCoreLoaded: Bool {
-        nativeSymbols != nil
+        #if canImport(VaporCoreBindings)
+        if surface != nil { return true }
+        #endif
+        return nativeSymbols != nil
     }
 
     public func viewportClass(widthPoints: Double) -> VaporViewportClass {
@@ -170,10 +174,20 @@ public final class VaporAppCoreBridge: @unchecked Sendable {
     }
 
     private func projectedGroups(_ tasks: [TaskRecord], query: String, width: Float) -> TaskGroups? {
-        guard let core = nativeSymbols, let encoded = try? JSONEncoder().encode(tasks),
-              let json = String(data: encoded, encoding: .utf8),
-              let wire = core.read({ core.project(json, query, width) }),
-              let sections = wire["sections"]?.arrayValue else { return nil }
+        guard let encoded = try? JSONEncoder().encode(tasks), let json = String(data: encoded, encoding: .utf8) else { return nil }
+        let wire: JSONValue?
+        #if canImport(VaporCoreBindings)
+        if let surface {
+            wire = try? surfaceLock.withLock {
+                try surface.updateTasks(json: json)
+                surface.search(query: query)
+                return try JSONDecoder().decode(JSONValue.self, from: Data(surface.sessions(width: width).utf8))
+            }
+        } else { wire = nativeSymbols.flatMap { core in core.read { core.project(json, query, width) } } }
+        #else
+        wire = nativeSymbols.flatMap { core in core.read { core.project(json, query, width) } }
+        #endif
+        guard let sections = wire?["sections"]?.arrayValue else { return nil }
         var originals: [String: TaskRecord] = [:]
         for task in tasks { originals[task.hostIdentity] = task }
         var groups = TaskGroups()
@@ -292,11 +306,13 @@ public final class VaporAppCoreBridge: @unchecked Sendable {
     /// Evaluates a semantic UI slot by composing `:replace`, `:around`, and `:after` lenses
     /// around `.defaultSlot` (Emacs `defadvice` / CLIM presentation semantics).
     public func evaluateSlot(_ context: VaporSlotContext) -> VaporViewNode {
-        if let core = nativeSymbols, let task = context.task,
-           let data = try? JSONEncoder().encode(task), let json = String(data: data, encoding: .utf8),
-           let wire = core.read({ core.slot(core.handle, context.slot.rawValue, json, #"{"kind":"default_slot"}"#) }),
-           let node = Self.nativeSlot(wire, task: task) {
-            return applyCustomLenses(to: node, context: context)
+        if context.slot != .workspacePages {
+            let entity = context.task.flatMap { try? JSONEncoder().encode($0) }
+                .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            if let wire = projectSlot(context.slot.rawValue, entity: entity),
+               let node = Self.nativeSlot(wire, task: context.task) {
+                return applyCustomLenses(to: node, context: context)
+            }
         }
 
         let base: VaporViewNode
@@ -317,23 +333,123 @@ public final class VaporAppCoreBridge: @unchecked Sendable {
         return applyLenses(activeLenses(for: context.slot), base: base, context: context)
     }
 
-    private static func nativeSlot(_ wire: JSONValue, task: VaporTask) -> VaporViewNode? {
+    private func projectSlot(_ slot: String, entity: String) -> JSONValue? {
+        let base = #"{"kind":"default_slot"}"#
+        #if canImport(VaporCoreBindings)
+        if let surface, let json = try? surface.evaluateSlot(slot: slot, entityJson: entity, defaultJson: base) {
+            return try? JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+        }
+        #endif
+        return nativeSymbols.flatMap { core in core.read { core.slot(core.handle, slot, entity, base) } }
+    }
+
+    func workspacePageWire(_ page: String, state: String) -> JSONValue? {
+        #if canImport(VaporCoreBindings)
+        if let surface, let wire = try? surface.evaluatePage(page: page, stateJson: state), wire.utf8.count <= 262_144 {
+            return try? JSONDecoder().decode(JSONValue.self, from: Data(wire.utf8))
+        }
+        #endif
+        guard let core = nativeSymbols else { return nil }
+        return core.read { core.page(core.handle, page, state) }
+    }
+
+    public static func nativeSlot(_ wire: JSONValue, task: VaporTask?) -> VaporViewNode? {
+        // Apply one budget to the entire untrusted tree before constructing SwiftUI views.
+        var objectsLeft = 16384
+        var nodesLeft = 256
+        var commandsLeft = 2048
+        var bytesLeft = 128 * 1024
+        func accepts(_ value: JSONValue, depth: Int, textLimit: Int = 16_384) -> Bool {
+            objectsLeft -= 1
+            guard objectsLeft >= 0, depth <= 24 else { return false }
+            switch value {
+            case .object(let fields):
+                if fields["kind"] != nil { nodesLeft -= 1 }
+                if fields["op"] != nil { commandsLeft -= 1 }
+                guard nodesLeft >= 0, commandsLeft >= 0, fields.count <= 64 else { return false }
+                for (key, item) in fields {
+                    bytesLeft -= key.utf8.count
+                    let html = key == "html" && fields["kind"]?.stringValue == "isolated_web_surface"
+                    guard bytesLeft >= 0, accepts(item, depth: depth + 1, textLimit: html ? 32_768 : 16_384) else { return false }
+                }
+            case .array(let items):
+                guard items.count <= 2048 else { return false }
+                for item in items where !accepts(item, depth: depth + 1) { return false }
+            case .string(let text):
+                bytesLeft -= text.utf8.count
+                guard bytesLeft >= 0, text.utf8.count <= textLimit else { return false }
+            case .double(let number): return number.isFinite
+            default: break
+            }
+            return true
+        }
+        guard accepts(wire, depth: 0) else { return nil }
+        return decodeAdmittedSlot(wire, task: task)
+    }
+
+    private static func decodeAdmittedSlot(_ wire: JSONValue, task: VaporTask?) -> VaporViewNode? {
         switch wire["kind"]?.stringValue {
         case "default_slot": return .defaultSlot
         case "icon_tile":
             guard let hash = wire["icon_sha256"]?.stringValue else { return .defaultSlot }
             let wraps = wire["child"]?["kind"]?.stringValue == "default_slot"
             return .iconTile(sha256: hash, sizePt: min(128, max(1, wire["size_pt"]?.doubleValue ?? 18)),
-                             statusMark: wraps ? TaskPresentation.mark(for: task) : nil, wrapsDefaultSlot: wraps)
+                             statusMark: wraps ? task.map { TaskPresentation.mark(for: $0) } : nil, wrapsDefaultSlot: wraps)
         case "badge_pill": return wire["label"]?.stringValue.map { .badgePill(text: $0) }
         case "status_banner": return wire["message"]?.stringValue.map { .statusBanner(tone: .neutral, title: "", message: $0) }
         case "action_button":
             guard let id = wire["id"]?.stringValue, let label = wire["label"]?.stringValue else { return nil }
             return .actionButton(id: id, label: label)
+        case "key_value_card":
+            let rows = (wire["rows"]?.arrayValue ?? []).enumerated().compactMap { index, pair -> VaporKeyValueRow? in
+                guard let parts = pair.arrayValue, parts.count == 2, let key = parts[0].stringValue, let value = parts[1].stringValue else { return nil }
+                return VaporKeyValueRow(id: String(index), label: key, value: value)
+            }
+            return .keyValueCard(title: wire["title"]?.stringValue, rows: rows)
+        case "section_list":
+            let sections = (wire["sections"]?.arrayValue ?? []).compactMap { section -> VaporViewSection? in
+                guard let id = section["id"]?.stringValue, let title = section["title"]?.stringValue else { return nil }
+                let rows = (section["items"]?.arrayValue ?? []).compactMap { row -> VaporViewNode? in
+                    guard let label = row["title"]?.stringValue else { return nil }
+                    return .statusBanner(tone: .neutral, title: label, message: row["subtitle"]?.stringValue ?? "")
+                }
+                return VaporViewSection(id: id, title: title, rows: rows)
+            }
+            return .sectionList(sections: sections)
+        case "thread_view":
+            guard let id = wire["thread_id"]?.stringValue, let title = wire["title"]?.stringValue else { return nil }
+            let thread = ForumThread(id: id, project: task?.project ?? "", title: title, status: wire["status"]?.stringValue ?? "", authorLabel: "", createdAt: 0, updatedAt: 0)
+            let posts = (wire["posts"]?.arrayValue ?? []).compactMap { post -> ForumPost? in
+                guard let key = post["id"]?.stringValue, let body = post["body"]?.stringValue else { return nil }
+                return ForumPost(id: key, threadId: id, project: thread.project, authorLabel: post["author"]?.stringValue ?? "", bodyMd: body,
+                                createdAt: UInt64(exactly: post["created_at_secs"]?.doubleValue ?? 0) ?? 0)
+            }
+            return .threadView(thread: thread, posts: posts)
+        case "isolated_web_surface":
+            guard let id = wire["plugin_id"]?.stringValue, !id.isEmpty, id.utf8.count <= 256,
+                  let title = wire["title"]?.stringValue, !title.isEmpty, title.utf8.count <= 160,
+                  let html = wire["html"]?.stringValue, html.utf8.count <= 32_768,
+                  let height = wire["height_pt"]?.doubleValue, (64...600).contains(height) else { return nil }
+            return .isolatedWebSurface(pluginId: id, title: title, html: html, heightPt: height)
+        case "canvas2_d", "canvas2d":
+            let commands = (wire["commands"]?.arrayValue ?? []).prefix(2048).compactMap { item -> VaporCanvasCommand? in
+                func num(_ name: String) -> Double { min(4096, max(-4096, item[name]?.doubleValue ?? 0)) }
+                let color = item["color_hex"]?.stringValue ?? "#f2f2f0"
+                switch item["op"]?.stringValue {
+                case "clear": return .clear(hexColor: color)
+                case "fill_rect", "stroke_rect":
+                    let filled = item["op"]?.stringValue == "fill_rect"
+                    return .roundedRect(x: num("x"), y: num("y"), width: num("w"), height: num("h"), radius: num("radius"), fillHex: filled ? color : nil, strokeHex: filled ? nil : color)
+                case "circle": return .circle(cx: num("cx"), cy: num("cy"), radius: num("r"), fillHex: color, strokeHex: nil, lineWidth: 1)
+                case "line": return .line(x1: num("x1"), y1: num("y1"), x2: num("x2"), y2: num("y2"), strokeHex: color, lineWidth: num("width"))
+                default: return nil
+                }
+            }
+            return .canvas2D(widthPt: min(2048, max(1, wire["width"]?.doubleValue ?? 1)), heightPt: min(2048, max(1, wire["height"]?.doubleValue ?? 1)), commands: commands)
         case "stack":
             guard let axis = VaporStackAxis(rawValue: wire["axis"]?.stringValue ?? ""), let nodes = wire["children"]?.arrayValue else { return nil }
             return .stack(axis: axis, spacingPt: min(64, max(0, wire["gap_pt"]?.doubleValue ?? 0)),
-                          children: nodes.compactMap { nativeSlot($0, task: task) })
+                          children: nodes.compactMap { decodeAdmittedSlot($0, task: task) })
         default: return nil
         }
     }
@@ -424,10 +540,10 @@ public final class VaporAppCoreBridge: @unchecked Sendable {
             return .threadView(thread: thread, posts: posts, questions: questions, decisions: decisions)
         }
 
-        if let core = nativeSymbols, let data = try? JSONEncoder().encode(snapshot),
-           let json = String(data: data, encoding: .utf8),
-           let page = core.read({ core.page(core.handle, "forum", json) }),
-           let projected = page["sections"]?.arrayValue {
+        let state = (try? JSONEncoder().encode(snapshot)).flatMap { String(data: $0, encoding: .utf8) }
+        let projectedPage = state.flatMap { workspacePageWire("forum", state: $0) }
+        if let wire = projectedPage, let node = Self.nativeSlot(wire, task: nil) {
+            guard wire["kind"]?.stringValue == "section_list", let projected = wire["sections"]?.arrayValue else { return node }
             let matchedIds = Set(matchingThreads.map(\.id))
             var sections: [VaporViewSection] = []
             for section in projected {

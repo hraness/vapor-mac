@@ -229,7 +229,7 @@ struct MainSidebarView: View {
                     store: store,
                     model: model,
                     overlayCoordinator: overlayCoordinator,
-                    isSelected: !isCompact && model.pane == .sessions && model.selection == task.id,
+                    isSelected: !isCompact && model.pane == .sessions && model.selection == task.hostIdentity,
                     showHostBadge: showHostBadges,
                     isCompact: isCompact
                 )
@@ -370,6 +370,12 @@ private struct MainSessionRow: View {
     var isCompact: Bool = false
     @State private var isHovering = false
 
+    @Environment(\.vaporSessionSlotProjection) private var slots
+
+    private func handleSlotAction(_ id: String) {
+        SessionActions.handleSlotAction(id, task: task, store: store)
+    }
+
     private var mark: TaskMark { TaskPresentation.mark(for: task) }
 
     private var showsQuickOpen: Bool {
@@ -390,37 +396,29 @@ private struct MainSessionRow: View {
             .filter { !$0.isEmpty }
             .joined(separator: " · ")
         let since = (task.needsYou ? task.attention?.sinceSecs : nil) ?? task.updatedAtSecs
-        let leadingSlot = VaporAppCoreBridge.shared.evaluateTaskSlot(.sessionRowLeadingVisual, task: task)
-        let badgesSlot = VaporAppCoreBridge.shared.evaluateTaskSlot(.sessionRowBadges, task: task)
         let slotNum = ProviderPaletteSlot.slot(for: task.provider).rawValue
 
         Button {
-            model.select(task.id, store: store, pushCompactDetail: isCompact)
+            model.select(task.hostIdentity, store: store, pushCompactDetail: isCompact)
         } label: {
             HStack(alignment: .top, spacing: 8) {
-                VaporSlotRenderer(
-                    node: leadingSlot,
-                    fallbackSeed: "\(task.id):\(task.title)",
-                    providerSlot: slotNum
-                ) {
+                VaporSessionSlot(.sessionRowLeadingVisual, task: task, providerSlot: slotNum) {
                     SessionMarkView(mark: mark)
                         .frame(width: 14, height: 15, alignment: .center)
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(TaskPresentation.title(task))
-                            .font(VaporFont.regular(12))
-                            .foregroundStyle(VaporTheme.ink)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        if case .defaultSlot = badgesSlot {
-                            EmptyView()
-                        } else {
-                            VaporSlotRenderer(node: badgesSlot, providerSlot: slotNum)
+                        VaporSessionSlot(.sessionRowTitle, task: task) {
+                            Text(TaskPresentation.title(task))
+                                .font(VaporFont.regular(12))
+                                .foregroundStyle(VaporTheme.ink)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        VaporSessionSlot(.sessionRowBadges, task: task)
+                        VaporSessionSlot(.sessionRowTrailingActions, task: task, onAction: handleSlotAction)
 
                         Text(VaporTheme.relativeTime(since: since, nowSecs: store.nowSecs))
                             .font(VaporFont.regular(10.5))
@@ -435,11 +433,13 @@ private struct MainSessionRow: View {
                             size: 10,
                             tint: VaporTheme.providerColor(task.provider)
                         )
-                        Text(meta)
-                            .font(VaporFont.regular(10.5))
-                            .foregroundStyle(mark == .needsYou ? VaporTheme.ink.opacity(0.86) : VaporTheme.inkMuted)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                        VaporSessionSlot(.sessionRowMeta, task: task) {
+                            Text(meta)
+                                .font(VaporFont.regular(10.5))
+                                .foregroundStyle(mark == .needsYou ? VaporTheme.ink.opacity(0.86) : VaporTheme.inkMuted)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
                     }
                 }
             }
@@ -493,7 +493,9 @@ private struct MainSessionRow: View {
         .accessibilityLabel("\(TaskPresentation.title(task)), \(SessionMarkView.spokenState(mark)), \(meta)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .vaporContextMenu(id: "main.session.\(task.id)", coordinator: overlayCoordinator) {
-            SessionActions.menuItems(task: task, store: store, model: model)
+            VaporSessionMenu.items(node: slots.node(.sessionRowContextMenu, task: task),
+                                   defaults: SessionActions.menuItems(task: task, store: store, model: model),
+                                   onAction: handleSlotAction)
         }
     }
 
@@ -551,6 +553,16 @@ struct SessionMarkView: View {
 /// keyboard all offer the same things.
 @MainActor
 enum SessionActions {
+    static func handleSlotAction(_ id: String, task: TaskRecord, store: PoolStore) {
+        switch id {
+        case "session.open": store.openMainWindow(selecting: task.hostIdentity)
+        case "session.copy_prompt" where !task.prompt.isEmpty:
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(task.prompt, forType: .string)
+        default: break
+        }
+    }
+
     /// A session started outside Rex has no pane the daemon can bring forward.
     static func canOpenInRex(_ task: TaskRecord) -> Bool {
         !task.rexSession.isEmpty || !(task.rexBlock ?? "").isEmpty

@@ -70,40 +70,34 @@ struct VaporIOSApp: App {
     }
 
     private var mainTabView: some View {
-        let activeCount = store.state.tasks.filter { $0.state.isActive }.count
-        return TabView(selection: $store.selectedTab) {
-            IOSTasksView(store: store)
-                .tabItem {
-                    Label("Sessions", systemImage: "terminal")
+        let selected: VaporSurfaceTab = switch store.selectedTab {
+        case .tasks: .sessions
+        case .pool: .pool
+        case .forum: .forum
+        case .settings, .hosts: .settings
+        }
+        return VStack(spacing: 0) {
+            Group {
+                switch store.selectedTab {
+                case .tasks: IOSTasksView(store: store)
+                case .pool: IOSPoolView(store: store)
+                case .hosts: IOSHostsView(store: store)
+                case .forum: IOSForumPage(store: store).id(store.state.selectedHostId)
+                case .settings:
+                    IOSSettingsView(store: store, onRequestPushRegister: pushDelegate.requestAuthorizationAndRegister)
                 }
-                .badge(activeCount)
-                .tag(IOSTab.tasks)
-
-            IOSPoolView(store: store)
-                .tabItem {
-                    Label("Pool", systemImage: "gauge.with.dots.needle.67percent")
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            VaporSurfaceTabBar(selected: selected, sessions: store.state.filteredTasks.filter { $0.state.isActive }.count,
+                               needsYou: store.state.filteredTasks.filter(\.needsYou).count) { tab in
+                switch tab {
+                case .sessions: store.selectedTab = .tasks
+                case .pool: store.selectedTab = .pool
+                case .forum: store.selectedTab = .forum
+                case .settings: store.selectedTab = .settings
                 }
-                .tag(IOSTab.pool)
-
-            IOSHostsView(store: store)
-                .tabItem {
-                    Label("Hosts", systemImage: "desktopcomputer")
-                }
-                .tag(IOSTab.hosts)
-
-            IOSForumPage(store: store)
-                .id(store.state.selectedHostId)
-                .tabItem { Label("Forum", systemImage: "text.bubble") }
-                .tag(IOSTab.forum)
-
-            IOSSettingsView(store: store, onRequestPushRegister: {
-                pushDelegate.requestAuthorizationAndRegister()
-            })
-            .tabItem {
-                Label("Settings", systemImage: "gearshape")
             }
-            .tag(IOSTab.settings)
         }
         .background(VaporTheme.panelBg)
+        .vaporSessionSlots(tasks: store.state.filteredTasks, client: store.isPreview ? nil : store.client, hostId: store.state.selectedHostId)
     }
 }

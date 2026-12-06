@@ -16,8 +16,21 @@ enum IOSTab: String, CaseIterable, Hashable, Sendable {
 final class IOSPoolStore {
     /// The shown error, when it came from the relay being unreachable.
     private var connectionErrorMessage: String?
+    private struct SavedSessions: Codable, Sendable {
+        let tasks: [TaskRecord]
+        let projects: [ProjectInfo]
+        let hosts: [HostSummary]
+        let confirmedAt: UInt64
+    }
     var state = PoolState()
+    var cachedSessionsAt: UInt64?
+    private var liveSessionsReceived = false
+    private var saveViewsTask: Task<Void, Never>?
+    var confirmedCache: PairedDeviceCache? {
+        isPreview || state.subscriptionRequired ? nil : PairedDeviceCache(mode: client.mode)
+    }
     var selectedTab: IOSTab = .tasks
+    var inspectedTaskIdentity: String?
     var pushTaskId: String?
     var nowSecs: UInt64 = UInt64(Date().timeIntervalSince1970)
     var isBusy = false
@@ -75,6 +88,17 @@ final class IOSPoolStore {
         self.session = URLSession(configuration: config)
         self.recorder = FlightRecorder(logFileURL: FlightRecorder.defaultLogFileURL())
         self.cloudToken = KeychainTokenStore().load()
+        let expectedToken = self.cloudToken
+        if let cache = self.confirmedCache {
+            Task { [weak self] in
+                guard let rows = await cache.load(SavedSessions.self, name: "sessions"), let self,
+                      self.cloudToken == expectedToken, !self.liveSessionsReceived, !self.state.subscriptionRequired else { return }
+                self.state.tasks = rows.tasks
+                self.state.hosts = rows.hosts
+                self.state.projects = rows.projects
+                self.cachedSessionsAt = rows.confirmedAt
+            }
+        }
         self.recorder.record(level: .info, event: "ios_app_initialized", detail: "signedIn=\(self.cloudToken != nil)")
     }
 
@@ -182,7 +206,29 @@ final class IOSPoolStore {
         deviceAuth = nil
     }
 
+    private func clearConfirmedViews() {
+        saveViewsTask?.cancel()
+        if !isPreview { PairedDeviceCache(mode: client.mode)?.clear() }
+        cachedSessionsAt = nil
+        liveSessionsReceived = false
+    }
+
+    private func confirmSessions() {
+        guard let cache = confirmedCache else { return }
+        liveSessionsReceived = true
+        cachedSessionsAt = nil
+        saveViewsTask?.cancel()
+        let saved = SavedSessions(tasks: state.tasks, projects: state.projects, hosts: state.hosts, confirmedAt: nowSecs)
+        saveViewsTask = Task {
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            cache.save(saved, name: "sessions")
+        }
+    }
+
     func signOut() {
+        clearConfirmedViews()
+        inspectedTaskIdentity = nil
+        pushTaskId = nil
         guard !isPreview else {
             cloudToken = nil
             billing = nil
@@ -223,6 +269,7 @@ final class IOSPoolStore {
             guard cloudToken == token, !Task.isCancelled else { return }
             billing = status
             if status.subscriptionRequired {
+                clearConfirmedViews()
                 let url = status.upgradeUrl.flatMap(URL.init(string:)) ?? RelayConnectionMode.defaultPricingURL
                 PoolReducer.markSubscriptionRequired(state: &state, upgradeURL: url)
             } else {
@@ -391,7 +438,12 @@ final class IOSPoolStore {
                         }
                         let now = UInt64(Date().timeIntervalSince1970)
                         let eventHost = PoolEventOrigin.hostId(in: data)
+                        guard !state.subscriptionRequired else { continue }
                         _ = PoolReducer.reduce(state: &state, event: event, nowSecs: now, hostId: eventHost)
+                        switch event {
+                        case .snapshot, .taskUpdated, .taskRemoved: confirmSessions()
+                        default: break
+                        }
                         if shouldRefresh {
                             refreshAll()
                         }
@@ -440,14 +492,20 @@ final class IOSPoolStore {
             let (snap, tasks, projects, hosts) = await (snapshotRes, tasksRes, projectsRes, hostsRes)
             guard !Task.isCancelled else { return }
 
-            for err in [snap.failureError, tasks.failureError, projects.failureError, hosts.failureError].compactMap({ $0 }) {
-                if case VaporClientError.subscriptionRequired(let upgradeURL, _) = err {
-                    PoolReducer.markSubscriptionRequired(state: &self.state, upgradeURL: upgradeURL)
-                } else if case VaporClientError.unauthorized = err {
-                    self.signOut()
+            guard self.client.mode == activeClient.mode else { return }
+            let errors = [snap.failureError, tasks.failureError, projects.failureError, hosts.failureError].compactMap { $0 }
+            if errors.contains(where: { if case VaporClientError.unauthorized = $0 { true } else { false } }) {
+                self.signOut()
+                return
+            }
+            for err in errors {
+                if case VaporClientError.subscriptionRequired(let url, _) = err {
+                    self.clearConfirmedViews()
+                    PoolReducer.markSubscriptionRequired(state: &self.state, upgradeURL: url)
                     return
                 }
             }
+            guard !self.state.subscriptionRequired else { return }
 
             if case .success(let snapshot) = snap {
                 let now = UInt64(Date().timeIntervalSince1970)
@@ -462,6 +520,7 @@ final class IOSPoolStore {
             if case .success(let list) = hosts {
                 PoolReducer.setHosts(state: &self.state, hosts: list)
             }
+            if case .success = tasks, self.taskMutationGeneration == startGeneration { self.confirmSessions() }
         }
     }
 
@@ -622,8 +681,19 @@ final class IOSPoolStore {
         isBusy = inFlightCount > 0
     }
 
+    @discardableResult
+    func handleReadAccessError(_ error: Error) -> Bool {
+        switch error {
+        case VaporClientError.subscriptionRequired, VaporClientError.unauthorized:
+            handleActionError(error)
+            return true
+        default: return false
+        }
+    }
+
     private func handleActionError(_ error: Error) {
         if case VaporClientError.subscriptionRequired(let upgradeURL, let message) = error {
+            clearConfirmedViews()
             PoolReducer.markSubscriptionRequired(state: &state, upgradeURL: upgradeURL)
             errorMessage = message ?? error.localizedDescription
         } else if case VaporClientError.unauthorized = error {

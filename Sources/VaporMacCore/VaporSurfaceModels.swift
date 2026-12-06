@@ -134,9 +134,9 @@ public enum VaporViewportClass: String, Codable, CaseIterable, Equatable, Hashab
     case regular
 
     /// Breakpoint below which macOS main window collapses seamlessly into the iOS single-column stack.
-    public static let compactBreakpointPoints: Double = 620.0
+    public static let compactBreakpointPoints = Double(VaporSurfaceTokens.regularMinPoints)
     /// Terminal column threshold matching `vapor-tui` (`< 100 cols` -> compact).
-    public static let compactBreakpointColumns: Int = 100
+    public static let compactBreakpointColumns = VaporSurfaceTokens.regularMinColumns
 
     public static func resolve(widthPoints: Double) -> VaporViewportClass {
         widthPoints < compactBreakpointPoints ? .compact : .regular
@@ -145,17 +145,6 @@ public enum VaporViewportClass: String, Codable, CaseIterable, Equatable, Hashab
     public static func resolve(terminalColumns: Int) -> VaporViewportClass {
         terminalColumns < compactBreakpointColumns ? .compact : .regular
     }
-}
-
-/// Named semantic UI extension points exposed across `VaporApp`, `VaporIOS`, and `vapor-tui`.
-public enum VaporSlotId: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
-    case sessionRowLeadingVisual = "session.row.leading_visual"
-    case sessionRowBadges = "session.row.badges"
-    case sessionRowTrailingActions = "session.row.trailing_actions"
-    case sessionDetailHeaderVisual = "session.detail.header_visual"
-    case sessionDetailBodyCards = "session.detail.body_cards"
-    case composerTools = "composer.tools"
-    case workspacePages = "workspace.pages"
 }
 
 /// Emacs `defadvice`-style composition combinator for malleable UI slots.

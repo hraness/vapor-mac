@@ -23,9 +23,11 @@ private struct VaporScrollHeightKey: PreferenceKey {
 private struct VaporScrollDocument<Content: View>: View {
     let content: Content
     let relay: VaporScrollHeightRelay
+    let environment: EnvironmentValues
 
     var body: some View {
         content
+            .environment(\.self, environment)
             .background(
                 GeometryReader { proxy in
                     Color.clear.preference(key: VaporScrollHeightKey.self, value: proxy.size.height)
@@ -98,9 +100,9 @@ private final class VaporHostingScrollView<Content: View>: NSScrollView {
     private var lastScrollResetToken: Int = 0
     private let heightRelay = VaporScrollHeightRelay()
 
-    init(rootView: Content) {
+    init(rootView: Content, environment: EnvironmentValues) {
         self.hostingController = NSHostingController(
-            rootView: VaporScrollDocument(content: rootView, relay: heightRelay)
+            rootView: VaporScrollDocument(content: rootView, relay: heightRelay, environment: environment)
         )
         super.init(frame: .zero)
         heightRelay.onChange = { [weak self] in
@@ -141,8 +143,8 @@ private final class VaporHostingScrollView<Content: View>: NSScrollView {
         set { super.scrollerStyle = .overlay }
     }
 
-    func update(rootView: Content, scrollToTopTrigger: Int) {
-        hostingController.rootView = VaporScrollDocument(content: rootView, relay: heightRelay)
+    func update(rootView: Content, scrollToTopTrigger: Int, environment: EnvironmentValues) {
+        hostingController.rootView = VaporScrollDocument(content: rootView, relay: heightRelay, environment: environment)
         syncDocumentFrame()
 
         if scrollToTopTrigger != lastScrollResetToken {
@@ -188,10 +190,12 @@ private final class VaporIOSHostingScrollView<Content: View>: UIScrollView, UISc
     private let heightRelay = VaporScrollHeightRelay()
     private let indicatorThumbLayer = CALayer()
     private var hideIndicatorWorkItem: DispatchWorkItem?
+    private var measuredWidth: CGFloat?
+    private var refreshAction: RefreshAction?
 
-    init(rootView: Content) {
+    init(rootView: Content, environment: EnvironmentValues) {
         self.hostingController = UIHostingController(
-            rootView: VaporScrollDocument(content: rootView, relay: heightRelay)
+            rootView: VaporScrollDocument(content: rootView, relay: heightRelay, environment: environment)
         )
         super.init(frame: .zero)
 
@@ -222,6 +226,7 @@ private final class VaporIOSHostingScrollView<Content: View>: UIScrollView, UISc
         layer.addSublayer(indicatorThumbLayer)
 
         heightRelay.onChange = { [weak self] in
+            self?.measuredWidth = nil
             self?.setNeedsLayout()
         }
     }
@@ -231,9 +236,21 @@ private final class VaporIOSHostingScrollView<Content: View>: UIScrollView, UISc
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(rootView: Content, scrollToTopTrigger: Int) {
-        hostingController.rootView = VaporScrollDocument(content: rootView, relay: heightRelay)
-        syncDocumentFrame()
+    func update(rootView: Content, scrollToTopTrigger: Int, environment: EnvironmentValues) {
+        hostingController.rootView = VaporScrollDocument(content: rootView, relay: heightRelay, environment: environment)
+        refreshAction = environment.refresh
+        if refreshAction != nil && refreshControl == nil {
+            let control = UIRefreshControl()
+            control.addAction(UIAction { [weak self] _ in
+                Task { @MainActor in
+                    await self?.refreshAction?()
+                    self?.refreshControl?.endRefreshing()
+                }
+            }, for: .valueChanged)
+            refreshControl = control
+        } else if refreshAction == nil { refreshControl = nil }
+        measuredWidth = nil
+        setNeedsLayout()
 
         if scrollToTopTrigger != lastScrollResetToken {
             lastScrollResetToken = scrollToTopTrigger
@@ -249,7 +266,8 @@ private final class VaporIOSHostingScrollView<Content: View>: UIScrollView, UISc
 
     private func syncDocumentFrame() {
         let viewportWidth = bounds.width
-        guard viewportWidth > 0 else { return }
+        guard viewportWidth > 0, measuredWidth != viewportWidth else { return }
+        measuredWidth = viewportWidth
 
         let fitted = hostingController.sizeThatFits(
             in: CGSize(width: viewportWidth, height: .greatestFiniteMagnitude)
@@ -412,16 +430,16 @@ public struct VaporSmoothScrollView<Content: View>: NSViewRepresentable {
 
     public func makeNSView(context: Context) -> NSScrollView {
         let root = content()
-        let scrollView = VaporHostingScrollView(rootView: root)
+        let scrollView = VaporHostingScrollView(rootView: root, environment: context.environment)
         controller?.scrollView = scrollView
-        scrollView.update(rootView: root, scrollToTopTrigger: scrollToTopTrigger)
+        scrollView.update(rootView: root, scrollToTopTrigger: scrollToTopTrigger, environment: context.environment)
         return scrollView
     }
 
     public func updateNSView(_ nsView: NSScrollView, context: Context) {
         guard let scrollView = nsView as? VaporHostingScrollView<Content> else { return }
         controller?.scrollView = scrollView
-        scrollView.update(rootView: content(), scrollToTopTrigger: scrollToTopTrigger)
+        scrollView.update(rootView: content(), scrollToTopTrigger: scrollToTopTrigger, environment: context.environment)
     }
 }
 #elseif os(iOS)
@@ -442,16 +460,16 @@ public struct VaporSmoothScrollView<Content: View>: UIViewRepresentable {
 
     public func makeUIView(context: Context) -> UIScrollView {
         let root = content()
-        let scrollView = VaporIOSHostingScrollView(rootView: root)
+        let scrollView = VaporIOSHostingScrollView(rootView: root, environment: context.environment)
         controller?.scrollView = scrollView
-        scrollView.update(rootView: root, scrollToTopTrigger: scrollToTopTrigger)
+        scrollView.update(rootView: root, scrollToTopTrigger: scrollToTopTrigger, environment: context.environment)
         return scrollView
     }
 
     public func updateUIView(_ uiView: UIScrollView, context: Context) {
         guard let scrollView = uiView as? VaporIOSHostingScrollView<Content> else { return }
         controller?.scrollView = scrollView
-        scrollView.update(rootView: content(), scrollToTopTrigger: scrollToTopTrigger)
+        scrollView.update(rootView: content(), scrollToTopTrigger: scrollToTopTrigger, environment: context.environment)
     }
 }
 #endif

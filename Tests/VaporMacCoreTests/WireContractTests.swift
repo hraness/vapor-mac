@@ -15,6 +15,23 @@ final class WireContractTests: XCTestCase {
         )
     }
 
+    func testSlotWireBudgetsApplyToTheWholeTree() throws {
+        let badge: JSONValue = .object(["kind": .string("badge_pill"), "label": .string("A")])
+        func stack(_ children: [JSONValue]) -> JSONValue { .object(["kind": .string("stack"), "axis": .string("horizontal"), "children": .array(children)]) }
+        XCTAssertNotNil(VaporAppCoreBridge.nativeSlot(stack([badge]), task: nil))
+        var nested = badge
+        for _ in 0..<24 { nested = stack([nested]) }
+        XCTAssertNil(VaporAppCoreBridge.nativeSlot(nested, task: nil))
+        XCTAssertNil(VaporAppCoreBridge.nativeSlot(stack(Array(repeating: badge, count: 256)), task: nil))
+        let cmd: JSONValue = .object(["op": .string("clear"), "color_hex": .string("#ffffff")])
+        func canvas(_ count: Int) -> JSONValue {
+            .object(["kind": .string("canvas2_d"), "commands": .array(Array(repeating: cmd, count: count))])
+        }
+        XCTAssertNil(VaporAppCoreBridge.nativeSlot(stack([canvas(1024), canvas(1025)]), task: nil))
+        XCTAssertNil(VaporAppCoreBridge.nativeSlot(.object(["kind": .string("canvas2_d"), "width": .double(.infinity)]), task: nil))
+        XCTAssertNil(VaporAppCoreBridge.nativeSlot(.object(["kind": .string("badge_pill"), "label": .string(String(repeating: "a", count: 16385))]), task: nil))
+    }
+
     func testSixSlotProviderPaletteSeparation() {
         XCTAssertEqual(ProviderPaletteSlot.allCases.count, 6)
         XCTAssertEqual(ProviderPaletteSlot.slot(for: .claude), .slot1Claude)

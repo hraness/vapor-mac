@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 import ImageIO
 import os
@@ -32,13 +33,17 @@ private actor VaporBlobImageCache {
 
     func image(hash: String, source: VaporBlobSource?) async -> CGImage? {
         let digest = hash.hasPrefix("sha256:") ? String(hash.dropFirst(7)) : hash
-        guard digest.utf8.count == 64, digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
-        if let hit = images.object(forKey: digest as NSString) { return hit }
-        let store = ModelArtifactStore.shared
+        guard digest.utf8.count == 64, digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              let source else { return nil }
+        let scope = VaporPrivateBlobScope.directoryName(mode: source.client.mode, hostId: source.hostId)
+        let key = (scope + "/" + digest) as NSString
+        if let hit = images.object(forKey: key) { return hit }
+        let store = ModelArtifactStore(blobsRootURL: ModelArtifactStore.shared.blobsRootURL
+            .appendingPathComponent("private-icons", isDirectory: true).appendingPathComponent(scope, isDirectory: true))
         let bytes: Data
         if let local = store.loadBlob(sha256: digest) {
             bytes = local
-        } else if let source, let remote = try? await source.client.fetchBlob(sha256: digest, hostId: source.hostId),
+        } else if let remote = try? await source.client.fetchBlob(sha256: digest, hostId: source.hostId),
                   remote.count <= 1_048_576, ModelArtifactStore.sha256Hex(remote) == digest {
             bytes = remote
             _ = try? store.storeBlob(remote, expectedSha256: digest)
@@ -49,7 +54,7 @@ private actor VaporBlobImageCache {
                 kCGImageSourceThumbnailMaxPixelSize: 256,
                 kCGImageSourceShouldCacheImmediately: true
               ] as CFDictionary) else { return nil }
-        images.setObject(result, forKey: digest as NSString)
+        images.setObject(result, forKey: key)
         return result
     }
 }
@@ -109,7 +114,9 @@ public struct VaporTaskMarkView: View {
 
 public struct VaporIconTileView: View {
     @Environment(\.vaporBlobSource) private var source
+    private struct ImageRequest: Hashable { let hash: String; let mode: RelayConnectionMode?; let host: String? }
     @State private var image: CGImage?
+    @State private var loadedRequest: ImageRequest?
     public let sha256: String
     public var sizePt: CGFloat = 18
     public var cornerRadiusPt: CGFloat = 4.5
@@ -134,9 +141,10 @@ public struct VaporIconTileView: View {
     }
 
     public var body: some View {
+        let request = ImageRequest(hash: sha256, mode: source?.client.mode, host: source?.hostId)
         let shape = RoundedRectangle(cornerRadius: cornerRadiusPt, style: .continuous)
         ZStack(alignment: .bottomTrailing) {
-            if let cgImg = image {
+            if loadedRequest == request, let cgImg = image {
                 Image(decorative: cgImg, scale: 2.0)
                     .resizable()
                     .interpolation(.high)
@@ -163,10 +171,13 @@ public struct VaporIconTileView: View {
             }
         }
         .frame(width: sizePt, height: sizePt)
-        .task(id: sha256) {
+        .task(id: request) {
             image = nil
             let loaded = await VaporBlobImageCache.shared.image(hash: sha256, source: source)
-            if !Task.isCancelled { image = loaded }
+            if !Task.isCancelled {
+                loadedRequest = request
+                image = loaded
+            }
         }
     }
 }
@@ -555,25 +566,52 @@ private struct VaporCanvas2DView: View {
 
 // MARK: - Tier-3 Isolated `WKWebView` (`WKWebsiteDataStore.nonPersistent()` + `vapor-plugin://` + `connect-src 'none'`)
 
-public final class VaporPluginSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Sendable {
+@MainActor
+public final class VaporPluginSchemeHandler: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelegate {
     public static let scheme = "vapor-plugin"
-    public static let strictCSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data: vapor-plugin:; script-src 'unsafe-inline'; connect-src 'none'; frame-src 'none'"
+    public static let strictCSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts"
 
-    private let lock = NSLock()
-    private var documents: [String: String] = [:]
+    private var documentURL: URL?
+    private var documentID: String?
+    private var body: String?
 
-    public func setDocument(_ html: String, forPlugin pluginId: String) {
-        lock.lock()
-        documents[pluginId] = html
-        lock.unlock()
+    func load(_ html: String, id: String, in webView: WKWebView) {
+        guard documentID != id || body != html else { return }
+        let digest = { (string: String) in
+            SHA256.hash(data: Data(string.utf8)).map { String(format: "%02x", $0) }.joined()
+        }
+        var components = URLComponents()
+        components.scheme = Self.scheme
+        components.host = "p-" + digest(id)
+        components.path = "/" + digest(html) + ".html"
+        guard let url = components.url else { return }
+        webView.stopLoading()
+        documentURL = url
+        documentID = id
+        body = html
+        webView.load(URLRequest(url: url))
     }
 
-    public func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
-        let host = urlSchemeTask.request.url?.host ?? "plugin"
-        lock.lock()
-        let rawBody = documents[host] ?? ""
-        lock.unlock()
+    public func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        VaporPluginNavigation.permits(document: documentURL, target: action.request.url, method: action.request.httpMethod,
+                                      mainFrame: action.targetFrame?.isMainFrame == true) ? .allow : .cancel
+    }
 
+    public func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        VaporPluginNavigation.permits(document: documentURL, target: response.response.url, method: "GET",
+                                      mainFrame: response.isForMainFrame) ? .allow : .cancel
+    }
+
+    public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                        for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
+
+    public func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
+        let request = urlSchemeTask.request
+        guard let url = request.url, let rawBody = body,
+              VaporPluginNavigation.permits(document: documentURL, target: url, method: request.httpMethod, mainFrame: true) else {
+            urlSchemeTask.didFailWithError(URLError(.unsupportedURL))
+            return
+        }
         let wrapped = """
         <!doctype html>
         <html>
@@ -589,7 +627,6 @@ public final class VaporPluginSchemeHandler: NSObject, WKURLSchemeHandler, @unch
         </html>
         """
         let data = Data(wrapped.utf8)
-        let url = urlSchemeTask.request.url ?? URL(string: "vapor-plugin://\(host)/index.html")!
         let response = HTTPURLResponse(
             url: url,
             statusCode: 200,
@@ -607,61 +644,186 @@ public final class VaporPluginSchemeHandler: NSObject, WKURLSchemeHandler, @unch
     public func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {}
 }
 
+@MainActor
+private func isolatedPluginView(_ handler: VaporPluginSchemeHandler) -> WKWebView {
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    config.preferences.javaScriptCanOpenWindowsAutomatically = false
+    config.setURLSchemeHandler(handler, forURLScheme: VaporPluginSchemeHandler.scheme)
+    let webView = WKWebView(frame: .zero, configuration: config)
+    webView.navigationDelegate = handler
+    webView.uiDelegate = handler
+    return webView
+}
+
 #if os(macOS)
 private struct VaporIsolatedPluginWebView: NSViewRepresentable {
     let pluginId: String
     let html: String
-
-    func makeCoordinator() -> VaporPluginSchemeHandler {
-        VaporPluginSchemeHandler()
-    }
-
+    func makeCoordinator() -> VaporPluginSchemeHandler { VaporPluginSchemeHandler() }
     func makeNSView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        config.setURLSchemeHandler(context.coordinator, forURLScheme: VaporPluginSchemeHandler.scheme)
-        let webView = WKWebView(frame: .zero, configuration: config)
-        webView.setValue(false, forKey: "drawsBackground")
-        let safeHost = pluginId.replacingOccurrences(of: "[^a-zA-Z0-9.-]", with: "-", options: .regularExpression)
-        context.coordinator.setDocument(html, forPlugin: safeHost)
-        if let url = URL(string: "\(VaporPluginSchemeHandler.scheme)://\(safeHost)/index.html") {
-            webView.load(URLRequest(url: url))
-        }
-        return webView
+        let view = isolatedPluginView(context.coordinator)
+        view.setValue(false, forKey: "drawsBackground")
+        return view
     }
-
-    func updateNSView(_ nsView: WKWebView, context: Context) {
-        let safeHost = pluginId.replacingOccurrences(of: "[^a-zA-Z0-9.-]", with: "-", options: .regularExpression)
-        context.coordinator.setDocument(html, forPlugin: safeHost)
-    }
+    func updateNSView(_ view: WKWebView, context: Context) { context.coordinator.load(html, id: pluginId, in: view) }
 }
 #elseif os(iOS)
 private struct VaporIsolatedPluginWebView: UIViewRepresentable {
     let pluginId: String
     let html: String
-
-    func makeCoordinator() -> VaporPluginSchemeHandler {
-        VaporPluginSchemeHandler()
-    }
-
+    func makeCoordinator() -> VaporPluginSchemeHandler { VaporPluginSchemeHandler() }
     func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        config.setURLSchemeHandler(context.coordinator, forURLScheme: VaporPluginSchemeHandler.scheme)
-        let webView = WKWebView(frame: .zero, configuration: config)
-        webView.isOpaque = false
-        webView.backgroundColor = .clear
-        let safeHost = pluginId.replacingOccurrences(of: "[^a-zA-Z0-9.-]", with: "-", options: .regularExpression)
-        context.coordinator.setDocument(html, forPlugin: safeHost)
-        if let url = URL(string: "\(VaporPluginSchemeHandler.scheme)://\(safeHost)/index.html") {
-            webView.load(URLRequest(url: url))
-        }
-        return webView
+        let view = isolatedPluginView(context.coordinator)
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        return view
     }
-
-    func updateUIView(_ uiView: WKWebView, context: Context) {
-        let safeHost = pluginId.replacingOccurrences(of: "[^a-zA-Z0-9.-]", with: "-", options: .regularExpression)
-        context.coordinator.setDocument(html, forPlugin: safeHost)
-    }
+    func updateUIView(_ view: WKWebView, context: Context) { context.coordinator.load(html, id: pluginId, in: view) }
 }
 #endif
+
+/// The resolved projections for one workspace and account. Keys include host identity
+/// because different hosts may use the same task ID.
+public struct VaporSessionSlotProjection: Equatable, Sendable {
+    fileprivate var sessions: [String: [VaporSlotId: VaporViewNode]] = [:]
+
+    public func node(_ slot: VaporSlotId, task: VaporTask?) -> VaporViewNode {
+        sessions[task?.hostIdentity ?? ""]?[slot] ?? .defaultSlot
+    }
+
+    @concurrent fileprivate static func load(tasks: [VaporTask], client: VaporClient?, hostId: String?) async -> Self {
+        let slots = VaporSlotId.allCases.filter { $0 != .workspacePages }
+        var result = Self()
+        let runtime = client.flatMap { try? VaporAppCoreBridge.deviceRuntime(for: $0.mode) } ?? .shared
+        let remote = client?.mode.isCloudRelay == true
+        var groups = Dictionary(grouping: tasks, by: { remote ? ($0.hostId ?? hostId ?? "") : (hostId ?? "") })
+        if groups.isEmpty { groups[hostId ?? ""] = [] }
+        for host in groups.keys.sorted() {
+            guard let records = groups[host], !Task.isCancelled else { return result }
+            for start in stride(from: 0, to: max(1, records.count), by: 128) {
+                let batch = records[start..<min(start + 128, records.count)]
+                let target = host.isEmpty ? nil : host
+                let response: [String: [String: JSONValue]]?
+                // Only a loopback daemon may project its own device-approved runtime. A phone or
+                // another Mac evaluates synchronized offers locally after its own review.
+                #if os(macOS)
+                if let client, client.mode.isLocalLoopback {
+                    response = try? await client.sessionSlots(ids: batch.map(\.id), slots: slots, hostId: target)
+                } else { response = nil }
+                #else
+                response = nil
+                #endif
+                guard !Task.isCancelled else { return result }
+                for task in batch {
+                    var row: [VaporSlotId: VaporViewNode] = [:]
+                    if let wire = response?[task.id] {
+                        for (name, value) in wire {
+                            if let slot = VaporSlotId(rawValue: name), let node = VaporAppCoreBridge.nativeSlot(value, task: task) {
+                                row[slot] = node
+                            }
+                        }
+                    } else {
+                        for slot in slots {
+                            let node = runtime.evaluateTaskSlot(slot, task: task)
+                            if node != .defaultSlot { row[slot] = node }
+                        }
+                    }
+                    result.sessions[task.hostIdentity] = row
+                }
+                if start == 0, !remote || target == hostId || (hostId == nil && groups.count == 1) {
+                    result.sessions[""] = [VaporSlotId.composerChips, .composerTools, .composerTextTransforms].reduce(into: [:]) { row, slot in
+                        let wire = response?[""]?[slot.rawValue]
+                        row[slot] = wire.flatMap { VaporAppCoreBridge.nativeSlot($0, task: nil) }
+                            ?? runtime.evaluateSlot(VaporSlotContext(slot: slot))
+                    }
+                }
+            }
+        }
+        return result
+    }
+}
+
+private struct SessionProjectionKey: EnvironmentKey {
+    static let defaultValue = VaporSessionSlotProjection()
+}
+public extension EnvironmentValues {
+    var vaporSessionSlotProjection: VaporSessionSlotProjection {
+        get { self[SessionProjectionKey.self] }
+        set { self[SessionProjectionKey.self] = newValue }
+    }
+}
+
+private struct SessionSlotLoader: ViewModifier {
+    struct Input: Equatable {
+        let records: [VaporTask]
+        let mode: RelayConnectionMode?
+        let host: String?
+    }
+    let client: VaporClient?
+    let input: Input
+    @State private var projection = VaporSessionSlotProjection()
+    @State private var loaded: Input?
+    @State private var grantsRevision = 0
+    private struct Request: Equatable { let input: Input; let grants: Int }
+    func body(content: Content) -> some View {
+        content
+            .environment(\.vaporSessionSlotProjection, loaded?.mode == input.mode && loaded?.host == input.host ? projection : .init())
+            .onReceive(NotificationCenter.default.publisher(for: .vaporDeviceExtensionsChanged)) { _ in grantsRevision &+= 1 }
+            .task(id: Request(input: input, grants: grantsRevision)) {
+                repeat {
+                    let value = await VaporSessionSlotProjection.load(tasks: input.records, client: client, hostId: input.host)
+                    guard !Task.isCancelled else { return }
+                    if value != projection { projection = value }
+                    loaded = input
+                    #if os(macOS)
+                    guard client?.mode.isLocalLoopback == true else { return }
+                    do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                    #else
+                    break
+                    #endif
+                } while !Task.isCancelled
+            }
+    }
+}
+
+public extension View {
+    func vaporSessionSlots(tasks: [VaporTask], client: VaporClient?, hostId: String? = nil) -> some View {
+        modifier(SessionSlotLoader(client: client, input: .init(records: tasks, mode: client?.mode, host: hostId)))
+    }
+}
+
+public struct VaporSessionSlot<Content: View>: View {
+    @Environment(\.vaporSessionSlotProjection) private var projection
+    let slot: VaporSlotId
+    let task: VaporTask?
+    let providerSlot: Int
+    let action: (@MainActor (String) -> Void)?
+    let content: () -> Content
+
+    public init(_ slot: VaporSlotId, task: VaporTask? = nil, providerSlot: Int = 1,
+                onAction: (@MainActor (String) -> Void)? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.slot = slot
+        self.task = task
+        self.providerSlot = providerSlot
+        self.action = onAction
+        self.content = content
+    }
+
+    public var body: some View {
+        VaporSlotRenderer(node: projection.node(slot, task: task), fallbackSeed: task?.id,
+                          providerSlot: providerSlot, onAction: action, defaultContent: content)
+            .transformEnvironment(\.vaporBlobSource) { source in
+                if let client = source?.client, let host = task?.hostId {
+                    source = VaporBlobSource(client: client, hostId: host)
+                }
+            }
+    }
+}
+
+public extension VaporSessionSlot where Content == EmptyView {
+    init(_ slot: VaporSlotId, task: VaporTask? = nil, providerSlot: Int = 1,
+         onAction: (@MainActor (String) -> Void)? = nil) {
+        self.init(slot, task: task, providerSlot: providerSlot, onAction: onAction) { EmptyView() }
+    }
+}

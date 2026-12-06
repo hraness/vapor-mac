@@ -39,11 +39,11 @@ public enum SessionBrowser {
     /// and up the last. The selection stops at either end.
     public static func move(selection: String?, by delta: Int, in ordered: [TaskRecord]) -> String? {
         guard !ordered.isEmpty else { return nil }
-        guard let selection, let index = ordered.firstIndex(where: { $0.id == selection }) else {
-            return delta >= 0 ? ordered.first?.id : ordered.last?.id
+        guard let selection, let index = ordered.firstIndex(where: { $0.hostIdentity == selection }) else {
+            return delta >= 0 ? ordered.first?.hostIdentity : ordered.last?.hostIdentity
         }
         let next = min(max(index + delta, 0), ordered.count - 1)
-        return ordered[next].id
+        return ordered[next].hostIdentity
     }
 
     /// The selection to show for the current list. A selection that is still listed stays,
@@ -59,16 +59,16 @@ public enum SessionBrowser {
         queryChanged: Bool = false
     ) -> String? {
         guard !ordered.isEmpty else { return nil }
-        if let current, ordered.contains(where: { $0.id == current }) {
+        if let current, ordered.contains(where: { $0.hostIdentity == current }) {
             return current
         }
         if queryChanged {
-            return ordered.first?.id
+            return ordered.first?.hostIdentity
         }
         if let current, let oldIndex = previousOrder.firstIndex(of: current) {
-            return ordered[min(oldIndex, ordered.count - 1)].id
+            return ordered[min(oldIndex, ordered.count - 1)].hostIdentity
         }
-        return ordered.first?.id
+        return ordered.first?.hostIdentity
     }
 }
 

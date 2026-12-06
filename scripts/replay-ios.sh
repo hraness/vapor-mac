@@ -96,6 +96,7 @@ CHECKPOINT="$APP_DATA/Documents/preview-checkpoint.json"
 for pair in \
     'onboarding:01-ios-onboarding' \
     'tasks:02-ios-multi-host-tasks' \
+    'session-detail:07-ios-session-detail' \
     'pool:03-ios-selected-host-pool' \
     'subscription-expired:04-ios-subscription-recovery' \
     'auth-expired:05-ios-sign-in-recovery' \

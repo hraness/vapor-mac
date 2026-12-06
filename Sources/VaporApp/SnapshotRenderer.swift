@@ -714,6 +714,21 @@ enum SnapshotRenderer {
                     s.forumFilter = "archived migration"
                 }
             }),
+            ("46-device-extension-approval.png", MainWindowMetrics.minimumSize, {
+                let permissions: [String: Any] = ["storage": false, "facets_read": [], "facets_write": [],
+                    "ml": ["image.icon"], "network": [], "ui_slots": ["session.row.leading_visual"]]
+                let added: [String: Any] = ["added_storage": false, "added_facets_read": [], "added_facets_write": [],
+                    "added_ml": ["image.icon"], "added_network": [], "added_ui_slots": []]
+                let draft: [String: Any] = ["id": "sample/session-art", "version": "1.1.0", "publisher": String(repeating: "a3", count: 32),
+                    "sha256": String(repeating: "d7", count: 32), "approval_token": "fixture-only",
+                    "requested_permissions": permissions, "added_permissions": added]
+                guard let data = try? JSONSerialization.data(withJSONObject: draft),
+                      let preview = try? JSONDecoder().decode(RegistryPreview.self, from: data),
+                      let grants = try? preview.grants() else { preconditionFailure("Invalid signed package visual fixture") }
+                return AnyView(RegistryApprovalCard(preview: preview, grants: grants, destination: "this device", onApprove: {}, onCancel: {})
+                    .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(VaporTheme.panelBg).preferredColorScheme(.dark))
+            }),
             ("40-main-session-menu.png", size, {
                 let s = store(mainWindowTasks(nowSecs: baseNow))
                 return makeMainWindow(store: s) { model, coordinator in

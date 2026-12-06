@@ -63,6 +63,20 @@ for swift_file in sorted((root / "Sources").rglob("*.swift")):
     if "raw.githubusercontent.com/vaportown/" in swift_file.read_text(encoding="utf-8") and "/main/scripts/" in swift_file.read_text(encoding="utf-8"):
         errors.append(f"{swift_file}: installs from the mutable main branch; use a release tag")
 
+# Core screens use the same Rex interaction primitives on every Apple surface.
+screens = list((root / "Sources/VaporApp/MainWindow").glob("*View.swift"))
+screens += list((root / "Sources/VaporIOS").glob("*.swift"))
+screens += [root / "Sources/VaporUI/VaporForumWorkspaceView.swift"]
+stock_control = re.compile(r"\b(Menu|NSMenu|NSPopover|Picker|NSPopUpButton|TabView|List|Form|ScrollView)\s*[({]|\.contextMenu\b")
+for swift_file in screens:
+    for number, line in enumerate(swift_file.read_text().splitlines(), 1):
+        code = line.split("//", 1)[0]
+        if stock_control.search(code):
+            errors.append(f"{swift_file}:{number}: use the shared Vapor control or scroller")
+        # Sign-in presents Apple's authentication browser for the system cookie session.
+        if ".sheet(" in code and swift_file.name != "OnboardingSignInView.swift":
+            errors.append(f"{swift_file}:{number}: retain navigation in the responsive surface")
+
 if errors:
     print("verify-repo FAILED:", file=sys.stderr)
     for err in errors:
