@@ -96,6 +96,8 @@ host-run --lane=mac-ui --mode=heavy --label=vapor-compose --artifacts=.ra/walks 
 host-run --lane=mac-ui --mode=heavy --label=vapor-main-window --artifacts=.ra/walks -- bunx --package https://github.com/vaportown/ra/releases/download/v0.4.1/hraness-ra-0.4.1.tgz ra walk main-window-sessions
 ```
 
+The Accounts Settings checkpoint (`35-main-settings-accounts.png`) includes a measured Trail range, a reset-first estimate, and an account without an estimate. `TrailRunwaysTests` checks missing and malformed facets, stale readings, and changed enrollments.
+
 The `main-window-sessions` journey draws the main window (`Sources/VaporApp/MainWindow/`) at its default and minimum sizes with synthetic sessions, and once as the `NSWindow` with its title bar. `42-main-window-chrome.txt` beside that image records the measured title bar height and which view a click in the title strip reaches: the app's controls must be `content:` and the empty strip `content:DragView`. `SessionBrowserTests` (filter, selection, and facts) and `MainWindowKeysTests` (which key means what, and when a text field keeps it) run on Linux. To open the window in the scenario harness, launch with `VAPOR_MAC_MAIN_WINDOW=1`.
 
 `scripts/smoke-main-window.sh` opens the shipping window against the scenario server for a few seconds, has the app draw itself (title bar and window buttons included) to `main-window.png`, checks the facts it wrote beside it (visible, key, regular activation policy, app menu, connected, and sessions listed), and quits. On its own it sends no clicks or keys. It needs no Accessibility grant, though it puts a window on screen, so it runs in the `mac-ui` lane:

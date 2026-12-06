@@ -242,6 +242,11 @@ public struct VaporClient: Sendable {
         try await sendDecoded(method: "GET", path: "/v1/snapshot")
     }
 
+    public func fetchLocalTrailRunways() async throws -> TrailRunways {
+        guard mode.isLocalLoopback else { return TrailRunways() }
+        return try await sendDecoded(method: "GET", path: "/v1/snapshot")
+    }
+
     public func fetchTasks() async throws -> [TaskRecord] {
         try await sendDecoded(method: "GET", path: "/v1/tasks")
     }

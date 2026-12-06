@@ -48,6 +48,20 @@ private final class UsageSyncProtocol: URLProtocol, @unchecked Sendable {
 
 final class UsageSyncTests: XCTestCase {
     @MainActor
+    func testTrailReadsOneCachedLoopbackSnapshotAndSkipsRelay() async throws {
+        UsageSyncProtocol.fixture.reset(body: Data(#"{"accounts":[]}"#.utf8))
+        let (remote, relaySession) = makeStore()
+        let (local, localSession) = makeStore(mode: .local(.defaultLocal))
+        defer { relaySession.invalidateAndCancel(); localSession.invalidateAndCancel() }
+        _ = try await remote.client.fetchLocalTrailRunways()
+        XCTAssertTrue(UsageSyncProtocol.fixture.recorded().isEmpty)
+        _ = try await local.client.fetchLocalTrailRunways()
+        let requests = UsageSyncProtocol.fixture.recorded()
+        XCTAssertEqual(requests.map(\.httpMethod), ["GET"])
+        XCTAssertEqual(requests.map { $0.url?.path }, ["/v1/snapshot"])
+    }
+
+    @MainActor
     func testCloudSyncTargetsExplicitHostWithoutReplacingAggregatedAccounts() async throws {
         let localReply = PoolSnapshot(generatedAtSecs: 1, accounts: [account("reply", host: nil)])
         UsageSyncProtocol.fixture.reset(body: try JSONEncoder().encode(localReply))

@@ -656,7 +656,15 @@ enum SnapshotRenderer {
                 return makeMainWindow(store: s)
             }),
             ("35-main-settings-accounts.png", size, {
-                makeMainWindow(store: store(mainWindowTasks(nowSecs: baseNow))) { model, _ in
+                let s = store(mainWindowTasks(nowSecs: baseNow))
+                let accounts = s.state.accounts
+                s.trailRunways = TrailRunways([
+                    (accounts[0], TrailRunway(bucket: .weekly, hours: [2.1, 4.8], observedAt: baseNow - 15,
+                                              resetsAt: baseNow + 291_600, resetFirst: false)),
+                    (accounts[1], TrailRunway(bucket: .primary, hours: [1, 1.5], observedAt: baseNow - 42,
+                                              resetsAt: baseNow + 2_640, resetFirst: true))
+                ])
+                return makeMainWindow(store: s) { model, _ in
                     model.showSettings(.accounts)
                 }
             }),

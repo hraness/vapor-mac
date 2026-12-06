@@ -341,7 +341,7 @@
         },
         {
           "action": "Open Settings from the cog or the status line in the sidebar footer.",
-          "expect": "Accounts with their five-hour and weekly usage meters, Claim Reset and Add account are the first tab; Browser, Extensions, Activity and General follow. The app version is in the title strip.",
+          "expect": "Accounts with their five-hour and weekly usage meters, Claim Reset and Add account are the first tab; Browser, Extensions, Activity and General follow. The app version is in the title strip. Trail shows the weekly estimate in hours, a primary quota that should reset first, and an unavailable estimate alongside the third account.",
           "image": "35-main-settings-accounts.png"
         },
         {

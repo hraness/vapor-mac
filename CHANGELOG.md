@@ -2,6 +2,10 @@
 
 All notable changes to Vapor for Mac are documented in this file.
 
+## 0.10.2
+
+- Open Settings → Accounts to see how long a quota would last at its recent pace and whether it should reset first. Vapor reads the local Trail estimate when you open Accounts or refresh usage.
+
 ## 0.10.1
 
 - **Bundle Vapor Browser `v0.4.4`**: Replaces `v0.4.3` with the hardened `v0.4.4` browser helper (admitted by source commit, SHA-256, Developer ID signature, and notarization). Web pages can no longer send a tab to `file:` or `data:` URLs, minimized and handoff windows are protected from idle and memory cleanup, `⌘Q` hides browser windows instead of stopping the daemon, failed `open` calls close their tab instead of leaving a blank entry, screenshots are written only on the client side, and the embedded copy keeps Sparkle disabled so the parent app's code signature stays intact. Run `vapor-browser service install` once (or log out and back in) if an older daemon is running.

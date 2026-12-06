@@ -220,6 +220,8 @@ final class PoolStore {
     var cloudExpiryConfirmDelay: Duration = .seconds(3)
     private var syncUsageTask: Task<Void, Never>?
     private var lastUsageSyncAttemptSecs: UInt64 = 0
+    var trailRunways = TrailRunways()
+    private var trailRead: UUID?
     private var usageSyncOperation: UUID?
     private var browserRefreshGeneration: UInt64 = 0
     private var taskMutationGeneration: UInt64 = 0
@@ -491,6 +493,8 @@ final class PoolStore {
         syncUsageTask?.cancel()
         syncUsageTask = nil
         usageSyncOperation = nil
+        trailRead = nil
+        trailRunways = TrailRunways()
         isSyncingUsage = false
         taskMutationGeneration &+= 1
         state.tasks = []
@@ -1226,6 +1230,17 @@ final class PoolStore {
         syncUsageTask = Task { [weak self] in
             await self?.syncUsage(userInitiated: false)
         }
+    }
+
+    /// Settings reads a cached local projection on demand; provider usage follows its own refresh schedule.
+    func refreshTrailRunways() async {
+        guard allowConnections, connectionMode.isLocalLoopback else { return }
+        let operation = UUID()
+        trailRead = operation
+        let activeClient = client
+        let result = try? await activeClient.fetchLocalTrailRunways()
+        guard !Task.isCancelled, trailRead == operation, connectionMode == activeClient.mode else { return }
+        trailRunways = result ?? TrailRunways()
     }
 
     func probeNow(hostId: String? = nil) async {

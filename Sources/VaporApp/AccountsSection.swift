@@ -38,7 +38,10 @@ struct AccountsSection: View {
                                     .foregroundStyle(VaporTheme.inkSubtle)
 
                                 Button {
-                                    Task { await store.syncUsage(userInitiated: true) }
+                                    Task {
+                                        await store.syncUsage(userInitiated: true)
+                                        if detailed { await store.refreshTrailRunways() }
+                                    }
                                 } label: {
                                     Text(freshness)
                                         .font(VaporFont.regular(10.5))
@@ -70,6 +73,9 @@ struct AccountsSection: View {
                 }
                 .padding(.horizontal, VaporTheme.horizontalMargin)
             }
+        }
+        .task(id: store.connectionMode) {
+            if detailed { await store.refreshTrailRunways() }
         }
     }
 
@@ -205,12 +211,20 @@ struct AccountsSection: View {
 
             if detailed, let usage = account.usage, hasUsage {
                 LiveClock(store: store) { now in
-                    VStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 6) {
                         if let fiveHour = usage.fiveHour {
                             VaporPrecisionMeter(title: "5h", window: fiveHour, nowSecs: now)
                         }
                         if let weekly = usage.weekly {
                             VaporPrecisionMeter(title: "7d", window: weekly, nowSecs: now)
+                        }
+                        if store.connectionMode.isLocalLoopback {
+                            let estimate = store.trailRunways.description(for: account, at: now)
+                            Text(estimate.map { "Trail · " + $0 } ?? "Trail estimate unavailable")
+                                .font(VaporFont.regular(10.5))
+                                .foregroundStyle(VaporTheme.inkMuted)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .help("Trail estimates quota from observed usage. Reopen Accounts or sync usage to refresh the estimate.")
                         }
                     }
                     .padding(.leading, 21)
