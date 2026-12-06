@@ -86,6 +86,15 @@ jobs:
       - name: Build Vapor (warnings-as-errors) and run native tests
         run: bash scripts/check-apple.sh
 
+      - name: Assemble and verify the app from the CI-built products
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source scripts/apple-toolchain.sh
+          products="$(vapor_swift_build -c debug --show-bin-path)"
+          bash scripts/release-bundle-app.sh --binary "$products/Vapor" --out "$RUNNER_TEMP/packaging/Vapor.app"
+
       - name: Render synthetic Home, Cloud, and Browser visual checkpoints
         env:
           RA_WALK_DIR: ${{ runner.temp }}/home-preview

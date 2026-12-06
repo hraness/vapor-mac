@@ -171,6 +171,65 @@ final class UsageSyncTests: XCTestCase {
     }
 
     @MainActor
+    func testAccountSyncCoalescesAnImportAndAppliesOneProbe() async throws {
+        let reply = Data(#"{"imported":[],"skipped":[],"inventory":[],"generated_at_secs":5,"accounts":[],"leases":[]}"#.utf8)
+        UsageSyncProtocol.fixture.reset(body: reply, hold: true)
+        let (store, session) = makeStore(mode: .local(.defaultLocal))
+        defer { session.invalidateAndCancel() }
+        let work = Task { await store.importLocalAccounts() }
+        try await waitForRequests(1)
+        await store.importLocalAccounts()
+        XCTAssertEqual(UsageSyncProtocol.fixture.recorded().count, 1)
+        UsageSyncProtocol.fixture.release()
+        _ = await work.value
+        XCTAssertEqual(UsageSyncProtocol.fixture.recorded().map { $0.url?.path }, ["/v1/accounts/import", "/v1/probe"])
+        XCTAssertNotNil(store.accountInventory)
+        XCTAssertNil(store.accountSyncOperation)
+    }
+
+    @MainActor
+    func testModernDiscoveryUsesTheDaemonsScheduledProbe() async throws {
+        let reply = Data(#"{"imported":[],"skipped":[],"inventory":[]}"#.utf8)
+        UsageSyncProtocol.fixture.reset(body: reply)
+        let (store, session) = makeStore(mode: .local(.defaultLocal))
+        defer { session.invalidateAndCancel() }
+        store.daemonVersion = "0.6.6"
+        _ = await store.importLocalAccounts()
+        XCTAssertEqual(UsageSyncProtocol.fixture.recorded().map { $0.url?.path }, ["/v1/accounts/import"])
+    }
+
+    @MainActor
+    func testOnlyLocalExpiredManagedSeatCanVerifyAndConflictShowsRecovery() async throws {
+        let id = "codex:managed:" + String(repeating: "a", count: 64)
+        let account = AccountRecord(id: id, label: "Test", provider: .codex, readiness: .limited(resetsAtSecs: nil, reason: "Managed profile: qualification_expired"))
+        let (store, localSession) = makeStore(mode: .local(.defaultLocal))
+        let (relay, relaySession) = makeStore()
+        defer { localSession.invalidateAndCancel(); relaySession.invalidateAndCancel() }
+        store.daemonVersion = "0.6.4"
+        XCTAssertFalse(store.canQualifyAccount(account))
+        store.daemonVersion = "0.6.6"
+        relay.daemonVersion = store.daemonVersion
+        XCTAssertTrue(store.canQualifyAccount(account))
+        XCTAssertFalse(relay.canQualifyAccount(account))
+        var elsewhere = account
+        elsewhere.hostId = "another-host"
+        XCTAssertFalse(store.canQualifyAccount(elsewhere))
+        UsageSyncProtocol.fixture.reset(status: 409, body: Data("{}".utf8), hold: true)
+        let verify = Task { await store.qualifyAccount(account) }
+        try await waitForRequests(1)
+        await store.qualifyAccount(account)
+        let request = try XCTUnwrap(UsageSyncProtocol.fixture.recorded().first)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.path, "/v1/accounts/\(id)/qualify")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        UsageSyncProtocol.fixture.release()
+        await verify.value
+        XCTAssertEqual(UsageSyncProtocol.fixture.recorded().count, 1)
+        XCTAssertNil(store.verifyingAccount)
+        XCTAssertEqual(store.notice?.primaryAction?.label, "Sync accounts")
+    }
+
+    @MainActor
     private func makeStore(mode: RelayConnectionMode? = nil, allowConnections: Bool = false) -> (PoolStore, URLSession) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [UsageSyncProtocol.self]

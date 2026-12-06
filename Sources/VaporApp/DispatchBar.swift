@@ -6,6 +6,7 @@ import VaporUI
 /// The prompt, the project and client pickers, attach and send: where a new session starts.
 /// Shared by the menu bar panel and the main window, over the one draft in the store.
 struct DispatchBar: View {
+    static let providers: [ProviderKind] = [.claude, .codex, .antigravity]
     @Bindable var store: PoolStore
     let overlayCoordinator: VaporOverlayCoordinator
     var placeholder: String = "Dispatch a task to Rex..."
@@ -138,7 +139,7 @@ struct DispatchBar: View {
                             alignment: .leading,
                             accessibilityId: "vapor.dispatch.provider",
                             items: {
-                                [ProviderKind.claude, .codex].map { provider in
+                                Self.providers.map { provider in
                                     VaporMenuItem(
                                         id: "provider.\(provider.rawValue)",
                                         title: provider.displayName,

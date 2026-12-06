@@ -14,6 +14,7 @@ struct AccountsSection: View {
     private struct RunwayRead: Equatable {
         let endpoint: DaemonEndpoint
         let meters: Set<TrailRunways.Meter>
+        let discovery: Int
         let refresh: Int
     }
     @State private var refresh = 0
@@ -21,10 +22,10 @@ struct AccountsSection: View {
 
     var body: some View {
         let accounts = store.state.filteredAccounts
-        let read: RunwayRead? = if detailed, case .local(let endpoint) = store.connectionMode, endpoint.isLocalLoopback {
-            RunwayRead(endpoint: endpoint, meters: TrailRunways.meters(in: accounts), refresh: refresh)
+        let read: RunwayRead? = if (detailed || accounts.contains(where: { $0.provider == .antigravity || $0.provider == .codex })), case .local(let endpoint) = store.connectionMode, endpoint.isLocalLoopback {
+            RunwayRead(endpoint: endpoint, meters: TrailRunways.meters(in: accounts), discovery: store.accountDiscoveryRevision, refresh: refresh)
         } else { nil }
-        let readyCount = accounts.filter { $0.readiness.isReady }.count
+        let readyCount = accounts.filter { $0.readiness.isReady && !AccountAvailability.ordinaryQuotaExhausted($0, now: store.nowSecs) }.count
 
         VStack(alignment: .leading, spacing: 0) {
             VaporSectionHeader("Accounts") {
@@ -70,6 +71,10 @@ struct AccountsSection: View {
             }
             .padding(.horizontal, VaporTheme.horizontalMargin)
 
+            if store.connectionMode.isLocalLoopback {
+                discoveryStatus
+                    .padding(.horizontal, VaporTheme.horizontalMargin)
+            }
             if accounts.isEmpty {
                 emptyPoolView
                     .padding(.horizontal, VaporTheme.horizontalMargin)
@@ -90,7 +95,11 @@ struct AccountsSection: View {
 
     private func accountRow(_ account: AccountRecord) -> some View {
         let hasUsage = account.usage?.fiveHour != nil || account.usage?.weekly != nil
-        let cleanTitle = AccountDisplayFormatter.cleanLabel(account.label)
+        let login = store.connectionMode.isLocalLoopback ? store.trailRunways.nativeLogin(for: account, at: store.nowSecs) : nil
+        let generic = ["Antigravity (local)", "Codex (default)", "Codex (env)", "Codex (local)"].contains(account.label)
+        let managed = store.connectionMode.isLocalLoopback ? store.trailRunways.managedLabel(for: account, at: store.nowSecs) : nil
+        let title = managed ?? (generic ? (login?.email ?? account.label) : account.label)
+        let cleanTitle = AccountDisplayFormatter.cleanLabel(title)
         let isSystemSource = AccountDisplayFormatter.isSystemLogin(account.label)
 
         return VStack(alignment: .leading, spacing: 3) {
@@ -123,7 +132,14 @@ struct AccountsSection: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .help(account.label)
 
-                if account.usage?.earnedResetAvailable == true {
+                if store.canQualifyAccount(account) {
+                    Button(store.verifyingAccount == account.id ? "Verifying…" : "Verify account") {
+                        Task { await store.qualifyAccount(account) }
+                    }
+                    .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
+                    .disabled(store.verifyingAccount != nil || store.accountSyncOperation != nil)
+                    .accessibilityIdentifier("vapor.account.verify.\(account.hostIdentity)")
+                } else if account.usage?.earnedResetAvailable == true {
                     HStack(spacing: 6) {
                         if !detailed, let usage = account.usage, let window = usage.weekly ?? usage.fiveHour {
                             LiveClock(store: store) { now in
@@ -170,6 +186,16 @@ struct AccountsSection: View {
                     accessibilityId: "vapor.account.menu.\(account.hostIdentity)",
                     items: {
                         var menuItems: [VaporMenuItem] = []
+                        if account.readiness.isReady, !AccountAvailability.ordinaryQuotaExhausted(account, now: store.nowSecs),
+                           DispatchBar.providers.contains(account.provider) {
+                            menuItems.append(VaporMenuItem(id: "compose.\(account.hostIdentity)",
+                                title: "New \(account.provider.displayName) session", subtitle: "Vapor picks an eligible account.",
+                                glyph: .play, action: {
+                                    store.selectedProvider = account.provider
+                                    if store.connectionMode.isCloudRelay, let host = account.hostId { store.selectHost(host) }
+                                    store.openMainWindow(pane: .newSession)
+                                }))
+                        }
                         let accountHostId = account.hostId ?? account.pinnedHost
                         let isWeeklyExhausted = (account.usage?.weekly?.used ?? 0) >= 9_800
                         if account.provider == .claude
@@ -276,6 +302,24 @@ struct AccountsSection: View {
                 .fixedSize()
             }
 
+            if detailed {
+                let groups = account.usage?.groups.count ?? 0
+                let notes = [
+                    login?.plan,
+                    account.provider == .antigravity && groups > 0
+                        ? (groups == 1 ? "1 quota group" : "\(groups) quota groups") : nil,
+                    store.canQualifyAccount(account) ? "Verify this seat to allow new sessions."
+                        : AccountAvailability.recovery(for: account, now: store.nowSecs)
+                ].compactMap { $0 }
+                if !notes.isEmpty {
+                    Text(notes.joined(separator: " · "))
+                        .font(VaporFont.regular(10.5))
+                        .foregroundStyle(VaporTheme.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 21)
+                }
+            }
+
             if detailed, let usage = account.usage, hasUsage {
                 LiveClock(store: store) { now in
                     VStack(alignment: .leading, spacing: 6) {
@@ -350,7 +394,7 @@ struct AccountsSection: View {
             case .signedOut:
                 return "signed out"
             case .unknown:
-                return nil
+                return "unverified"
             }
         }
 
@@ -372,11 +416,38 @@ struct AccountsSection: View {
         }
     }
 
+    @ViewBuilder
+    private var discoveryStatus: some View {
+        if LocalDaemonDiscovery.needsAccountDiscoveryUpdate(store.daemonVersion) {
+            HStack(alignment: .top, spacing: 8) {
+                Text("Managed logins need vapord \(LocalDaemonDiscovery.pinnedRelease). After updating, restart vapord when sessions finish.")
+                    .font(VaporFont.regular(11))
+                    .foregroundStyle(VaporTheme.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 2)
+                Button("Update daemon") { store.installLocalDaemon() }
+                    .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+            }
+            .padding(.bottom, 5)
+        }
+        if let receipt = store.accountInventory {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(receipt.summary)
+                ForEach(receipt.recoveryNotes, id: \.self) { note in Text(note) }
+            }
+            .font(VaporFont.regular(10.5))
+            .foregroundStyle(VaporTheme.inkMuted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 4)
+            .accessibilityIdentifier("vapor.accounts.discoveryResult")
+        }
+    }
+
     private var emptyPoolView: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !store.isInlineAddExpanded {
                 Text(store.connectionMode.isLocalLoopback
-                     ? "Sync existing CLI logins on this Mac or add a new isolated account."
+                     ? "Find Claude Code, Codex, and Antigravity logins on this Mac."
                      : "Add accounts on the Mac that owns them. Copy a setup command to run there.")
                     .font(VaporFont.regular(12))
                     .foregroundStyle(VaporTheme.inkMuted)
@@ -384,14 +455,15 @@ struct AccountsSection: View {
 
                 HStack(spacing: 8) {
                     if store.connectionMode.isLocalLoopback {
-                        Button("Sync Local Logins") {
+                        Button(store.accountSyncOperation == nil ? "Sync accounts" : "Syncing accounts…") {
                             Task { await store.importLocalAccounts() }
                         }
                         .buttonStyle(VaporActionButtonStyle(variant: .inverted, compact: true))
-                        .disabled(store.isBusy)
+                        .disabled(store.accountSyncOperation != nil || store.verifyingAccount != nil)
+                        .accessibilityIdentifier("vapor.accounts.syncLocal")
                     }
 
-                    Button("Add Account") {
+                    Button("Add account") {
                         store.isInlineAddExpanded = true
                     }
                     .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))

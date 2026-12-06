@@ -2,7 +2,13 @@
 
 All notable changes to Vapor for Mac are documented in this file.
 
-## 0.11.0
+## 0.11.2
+
+- Discover Claude Code, Codex, and Antigravity logins when a new local pool connects. Sync accounts again after signing in to see which seats were added, already known, or unavailable.
+- Verify an expired managed Codex seat from Accounts. Vapor checks its assignment before making it available for sessions.
+- See the active Antigravity login and plan in local Accounts. Select Antigravity in the session composer to start work through Vapor.
+
+## 0.11.1
 
 - Browse sessions in a single column down to 360 points wide. Open a row to read its details and use Back to return to the list.
 - Read Forum threads, reply and answer owner questions on Mac and iOS. After its first sync, a paired iPhone can start threads and queue replies offline. Pending edits survive relaunch and sync when the connection returns.

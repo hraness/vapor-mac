@@ -9,6 +9,7 @@ struct AddAccountView: View {
     @State private var label: String
     @State private var statusMessage: String?
     @State private var copied = false
+    @State private var loginOperation = UUID()
     @FocusState private var isLabelFocused: Bool
 
     init(store: PoolStore, initialProvider: ProviderKind = .claude, initialLabel: String = "") {
@@ -30,7 +31,7 @@ struct AddAccountView: View {
             provider: provider,
             label: label.isEmpty ? "account" : label,
             homeDirectory: NSHomeDirectory(),
-            existingIds: existingIds
+            existingIds: existingIds, operation: loginOperation
         )
     }
 
@@ -40,139 +41,10 @@ struct AddAccountView: View {
 
             VaporSmoothScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Text("PROVIDER")
-                                .font(VaporFont.regular(10))
-                                .tracking(0.8)
-                                .foregroundStyle(VaporTheme.inkSubtle)
-                            Spacer()
-                            VaporMiniSegmented(
-                                selection: $provider,
-                                options: [
-                                    VaporMiniSegmentedOption(id: .claude, label: "Claude", provider: .claude),
-                                    VaporMiniSegmentedOption(id: .codex, label: "Codex", provider: .codex),
-                                ]
-                            )
-                        }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("ACCOUNT LABEL")
-                                .font(VaporFont.regular(10))
-                                .tracking(0.8)
-                                .foregroundStyle(VaporTheme.inkSubtle)
-
-                            TextField("work or personal@example.com", text: $label)
-                                .textFieldStyle(.plain)
-                                .font(VaporFont.regular(13.5))
-                                .foregroundStyle(VaporTheme.ink)
-                                .focused($isLabelFocused)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 9)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(VaporTheme.fieldBg)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(
-                                            isLabelFocused ? VaporTheme.focusRing : Color.white.opacity(0.06),
-                                            lineWidth: isLabelFocused ? 1 : 0.5
-                                        )
-                                )
-                        }
-                    }
-
-                    if let plan = loginPlan {
-                        VaporHairline()
-
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("ISOLATED PROFILE")
-                                .font(VaporFont.regular(10))
-                                .tracking(0.8)
-                                .foregroundStyle(VaporTheme.inkSubtle)
-
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(spacing: 8) {
-                                    Text("ID")
-                                        .font(VaporFont.bold(12))
-                                        .foregroundStyle(VaporTheme.inkMuted)
-                                        .frame(width: 30, alignment: .leading)
-                                    VaporMonoChip(
-                                        text: plan.accountId,
-                                        tint: VaporTheme.providerColor(plan.provider)
-                                    )
-                                }
-
-                                HStack(alignment: .top, spacing: 8) {
-                                    Text("Dir")
-                                        .font(VaporFont.bold(12))
-                                        .foregroundStyle(VaporTheme.inkMuted)
-                                        .frame(width: 30, alignment: .leading)
-                                    Text(plan.profileDir)
-                                        .font(VaporFont.regular(12))
-                                        .foregroundStyle(VaporTheme.inkMuted)
-                                        .lineLimit(2)
-                                        .truncationMode(.middle)
-                                }
-                            }
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(VaporTheme.calloutBg)
-                            )
-
-                            if !store.connectionMode.isLocalLoopback {
-                                let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
-                                let cmd = "vapor pool add --provider \(plan.provider.rawValue) --id \(ProfileLoginPlan.shellSingleQuote(plan.accountId)) --label \(ProfileLoginPlan.shellSingleQuote(trimmed.isEmpty ? plan.slug : trimmed))"
-                                Text("Remote daemon detected. Run on the daemon host:")
-                                    .font(VaporFont.regular(12))
-                                    .foregroundStyle(VaporTheme.inkMuted)
-                                Text(cmd)
-                                    .font(VaporFont.regular(11.5))
-                                    .foregroundStyle(VaporTheme.inkMuted)
-                                    .padding(10)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .fill(VaporTheme.calloutBg)
-                                    )
-                                Button(copied ? "Copied" : "Copy Command") {
-                                    copyToClipboard(cmd)
-                                }
-                                .buttonStyle(VaporActionButtonStyle(variant: .inverted))
-                                .disabled(isLabelEmpty)
-                            } else {
-                                let inlineCmd = "mkdir -p \(ProfileLoginPlan.shellSingleQuote(plan.profileDir)) && \(plan.envVarName)=\(ProfileLoginPlan.shellSingleQuote(plan.profileDir)) \(plan.loginCommand)"
-
-                                HStack(spacing: 8) {
-                                    Button("Open Terminal to Sign In") {
-                                        guard store.connectionMode.isLocalLoopback else { return }
-                                        do {
-                                            try TerminalLauncher.launch(plan: plan)
-                                            statusMessage = "Complete sign-in in Terminal, then click Verify & Add."
-                                        } catch {
-                                            statusMessage = error.localizedDescription
-                                        }
-                                    }
-                                    .buttonStyle(VaporActionButtonStyle(variant: .inverted))
-                                    .disabled(isLabelEmpty)
-
-                                    Button(copied ? "Copied" : "Copy Cmd") {
-                                        copyToClipboard(inlineCmd)
-                                    }
-                                    .buttonStyle(VaporActionButtonStyle(variant: .secondary))
-                                    .disabled(isLabelEmpty)
-                                }
-
-                                Button("Verify & Add to Pool") {
-                                    Task { await verifyAndAdd(plan: plan) }
-                                }
-                                .buttonStyle(VaporActionButtonStyle(variant: .accent))
-                                .disabled(store.isBusy || isLabelEmpty)
-                            }
-                        }
+                    if store.connectionMode.isLocalLoopback {
+                        localProfileSetup
+                    } else {
+                        RemoteAccountImportView()
                     }
 
                     if let statusMessage {
@@ -198,6 +70,122 @@ struct AddAccountView: View {
             }
         }
         .background(VaporTheme.panelBg)
+    }
+
+    @ViewBuilder
+    private var localProfileSetup: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("PROVIDER")
+                    .font(VaporFont.regular(10))
+                    .tracking(0.8)
+                    .foregroundStyle(VaporTheme.inkSubtle)
+                Spacer()
+                VaporMiniSegmented(
+                    selection: $provider,
+                    options: [
+                        VaporMiniSegmentedOption(id: .claude, label: "Claude", provider: .claude),
+                        VaporMiniSegmentedOption(id: .codex, label: "Codex", provider: .codex),
+                    ]
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("ACCOUNT LABEL")
+                    .font(VaporFont.regular(10))
+                    .tracking(0.8)
+                    .foregroundStyle(VaporTheme.inkSubtle)
+
+                TextField("work or personal@example.com", text: $label)
+                    .textFieldStyle(.plain)
+                    .font(VaporFont.regular(13.5))
+                    .foregroundStyle(VaporTheme.ink)
+                    .focused($isLabelFocused)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(VaporTheme.fieldBg)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(
+                                isLabelFocused ? VaporTheme.focusRing : Color.white.opacity(0.06),
+                                lineWidth: isLabelFocused ? 1 : 0.5
+                            )
+                    )
+            }
+        }
+
+        if let plan = loginPlan {
+            VaporHairline()
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("ISOLATED PROFILE")
+                    .font(VaporFont.regular(10))
+                    .tracking(0.8)
+                    .foregroundStyle(VaporTheme.inkSubtle)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text("ID")
+                            .font(VaporFont.bold(12))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                            .frame(width: 30, alignment: .leading)
+                        VaporMonoChip(
+                            text: plan.accountId,
+                            tint: VaporTheme.providerColor(plan.provider)
+                        )
+                    }
+
+                    HStack(alignment: .top, spacing: 8) {
+                        Text("Dir")
+                            .font(VaporFont.bold(12))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                            .frame(width: 30, alignment: .leading)
+                        Text(plan.profileDir)
+                            .font(VaporFont.regular(12))
+                            .foregroundStyle(VaporTheme.inkMuted)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(VaporTheme.calloutBg)
+                )
+
+                let inlineCmd = plan.terminalCommand
+
+                HStack(spacing: 8) {
+                    Button("Open Terminal to Sign In") {
+                        guard store.connectionMode.isLocalLoopback else { return }
+                        do {
+                            try TerminalLauncher.launch(plan: plan)
+                            statusMessage = "Complete sign-in in Terminal, then click Verify & Add."
+                        } catch {
+                            statusMessage = error.localizedDescription
+                        }
+                    }
+                    .buttonStyle(VaporActionButtonStyle(variant: .inverted))
+                    .disabled(isLabelEmpty)
+
+                    Button(copied ? "Copied" : "Copy Cmd") {
+                        copyToClipboard(inlineCmd)
+                    }
+                    .buttonStyle(VaporActionButtonStyle(variant: .secondary))
+                    .disabled(isLabelEmpty)
+                }
+
+                Button("Verify & Add to Pool") {
+                    Task { await verifyAndAdd(plan: plan) }
+                }
+                .buttonStyle(VaporActionButtonStyle(variant: .accent))
+                .disabled(store.isBusy || isLabelEmpty)
+            }
+        }
     }
 
     private var subpageHeader: some View {
@@ -230,24 +218,15 @@ struct AddAccountView: View {
             statusMessage = "Complete account setup on the Mac that owns it."
             return
         }
-        let fm = FileManager.default
-        let dirExists = fm.fileExists(atPath: plan.profileDir)
-        let contents = (try? fm.contentsOfDirectory(atPath: plan.profileDir)) ?? []
-        if !dirExists || contents.isEmpty {
-            statusMessage = "Profile directory is empty. Finish signing in via Terminal first."
+        guard plan.hasCompletedLogin else {
+            statusMessage = "Finish signing in with the Terminal command, then verify the account."
             return
         }
 
-        let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        let record = AccountRecord(
-            id: plan.accountId,
-            label: trimmedLabel.isEmpty ? plan.slug : trimmedLabel,
-            provider: plan.provider,
-            configDir: plan.profileDir,
-            readiness: .ready
-        )
-        if await store.addAccount(record: record) {
+        if await store.finishLocalSignIn(plan) != nil {
             store.page = .pool
+        } else {
+            statusMessage = store.errorMessage ?? "Check the account sync result, then retry."
         }
     }
 
@@ -255,5 +234,27 @@ struct AddAccountView: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         copied = true
+    }
+}
+
+struct RemoteAccountImportView: View {
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Sign in to your provider on the Mac that runs your sessions. Run this command there to sync its accounts.")
+                .font(VaporFont.regular(12))
+                .foregroundStyle(VaporTheme.inkMuted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                VaporMonoChip(text: "vapor pool import", tint: VaporTheme.inkMuted)
+                Button(copied ? "Copied" : "Copy command") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString("vapor pool import", forType: .string)
+                    copied = true
+                }
+                .buttonStyle(VaporActionButtonStyle(variant: .secondary, compact: true))
+            }
+        }
     }
 }
