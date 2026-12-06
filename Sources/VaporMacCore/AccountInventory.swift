@@ -76,6 +76,7 @@ public enum AccountAvailability {
         case "quota_limited": return "Wait for the provider quota to reset."
         case "authority_offline": return "Start the account manager, then sync accounts."
         case "duplicate": return "Use the existing seat for this login."
+        case "identity_unverified": return "Sync accounts again so Vapor can distinguish this login from the other Codex seats."
         case "reserve_held": return "Choose another provider or wait for the account manager to release its reserve."
         case "signed_out": return "Sign in with the provider, then sync accounts."
         default: return "Check the login on its owning Mac, then sync accounts."
@@ -103,6 +104,7 @@ public enum AccountAvailability {
         case .signedOut: return guidance(for: "signed_out")
         case .held(let reason), .limited(_, let reason):
             if reason == "Local login unavailable" { return guidance(for: "signed_out") }
+            if reason == "Local seat identity unavailable" { return guidance(for: "identity_unverified") }
             if reason == "Duplicate provider seat" || reason == "Managed profile: duplicate" {
                 return guidance(for: "duplicate")
             }

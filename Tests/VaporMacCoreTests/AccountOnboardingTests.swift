@@ -13,6 +13,10 @@ final class AccountOnboardingTests: XCTestCase {
         XCTAssertFalse((result.summary + result.recoveryNotes.joined()).contains("private"))
         let old = try JSONDecoder().decode(ImportAccountsResponse.self, from: Data(#"{"imported":[],"skipped":[]}"#.utf8))
         XCTAssertNil(old.inventory)
+        let unresolved = AccountRecord(id: "codex:fixture", label: "Work", provider: .codex,
+                                       readiness: .limited(resetsAtSecs: nil, reason: "Local seat identity unavailable"))
+        XCTAssertEqual(AccountAvailability.recovery(for: unresolved, now: 10),
+                       AccountAvailability.guidance(for: "identity_unverified"))
     }
 
     func testTargetedQualificationCanFindAnExistingCanonicalSeat() throws {
