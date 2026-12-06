@@ -92,6 +92,7 @@ final class PoolStore {
     }
     var notice: VaporNotice?
     var accountInventory: ImportAccountsResponse?
+    var accountDiscoveryRevision = 0
     var accountSyncOperation: UUID?
     var verifyingAccount: String?
     private var verificationOperation: UUID?
@@ -1612,6 +1613,7 @@ final class PoolStore {
             let response = try await targetClient.importLocalAccounts()
             guard accountSyncOperation == operation, connectionMode == targetClient.mode else { return nil }
             accountInventory = response
+            accountDiscoveryRevision &+= 1
             if !hasDaemonURLEnvOverride { UserDefaults.standard.set(true, forKey: discoveryDefaultsKey) }
             activeConnection?.refresh()
             recorder.record(level: .info, event: "import_local_accounts",
@@ -1634,6 +1636,10 @@ final class PoolStore {
         guard connectionMode.isLocalLoopback, plan.hasCompletedLogin else { return nil }
         let targetClient = client
         guard let receipt = await importLocalAccounts(), targetClient.mode == connectionMode else { return nil }
+        if let issue = receipt.profileRegistrationIssue(provider: plan.provider, accountId: plan.accountId) {
+            errorMessage = issue
+            return nil
+        }
         func match(_ rows: [AccountRecord]) -> String? {
             rows.first { $0.id == plan.accountId && $0.provider == plan.provider && $0.configDir == plan.profileDir }?.label
         }
@@ -1642,7 +1648,7 @@ final class PoolStore {
             let snapshot = try await targetClient.fetchSnapshot()
             guard targetClient.mode == connectionMode, plan.hasCompletedLogin else { return nil }
             if let label = match(snapshot.accounts) { return label }
-            errorMessage = "The signed-in profile was not enrolled. Sync accounts to check its reported status."
+            errorMessage = "Check the account sync results to see which logins are available."
         } catch {
             guard targetClient.mode == connectionMode else { return nil }
             errorMessage = "Could not confirm the enrolled profile. Sync accounts to check its status."
@@ -1677,6 +1683,7 @@ final class PoolStore {
             let receipt = try await targetClient.qualifyLocalAccount(id: account.id)
             guard verificationOperation == operation, connectionMode == targetClient.mode else { return }
             accountInventory = accountInventory?.replacingReceipt(for: account.id, with: receipt) ?? receipt
+            accountDiscoveryRevision &+= 1
             activeConnection?.refresh()
         } catch {
             guard verificationOperation == operation, connectionMode == targetClient.mode else { return }

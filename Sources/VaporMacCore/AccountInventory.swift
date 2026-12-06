@@ -34,6 +34,22 @@ public extension ImportAccountsResponse {
         return parts.isEmpty ? "Account discovery completed." : parts.joined(separator: " · ")
     }
 
+    /// Receipts identify aliases by their canonical account. An alias for the same
+    /// provider alone cannot prove which profile was just signed in.
+    func profileRegistrationIssue(provider: ProviderKind, accountId: String) -> String? {
+        guard let inventory else { return nil }
+        let profiles = inventory.filter { $0.provider == provider && $0.source == "vapor_profile" }
+        let exact = profiles.filter { $0.accountId == accountId }
+        if let blocked = exact.first(where: { $0.status == "unavailable" }) {
+            return "This login is unavailable. " + AccountAvailability.guidance(for: blocked.reason)
+        }
+        if exact.contains(where: { ["existing", "imported"].contains($0.status) }) { return nil }
+        if profiles.contains(where: { $0.status == "alias" }) {
+            return "Sync found a duplicate login. Check the existing account in your pool."
+        }
+        return "Check the account sync results to see which logins are available."
+    }
+
     var recoveryNotes: [String] {
         let notes = (inventory ?? []).filter { $0.status == "unavailable" }.map { row in
             "\(row.provider.displayName) · \(AccountAvailability.guidance(for: row.reason))"
@@ -51,6 +67,8 @@ public enum AccountAvailability {
         case "needs_reconciliation": return "Reconcile this seat in the account manager, then sync accounts."
         case "quota_limited": return "Wait for the provider quota to reset."
         case "authority_offline": return "Start the account manager, then sync accounts."
+        case "duplicate": return "Use the existing seat for this login."
+        case "reserve_held": return "Choose another provider or wait for the account manager to release its reserve."
         case "signed_out": return "Sign in with the provider, then sync accounts."
         default: return "Check the login on its owning Mac, then sync accounts."
         }
@@ -77,7 +95,7 @@ public enum AccountAvailability {
         case .signedOut: return guidance(for: "signed_out")
         case .held(let reason), .limited(_, let reason):
             if reason == "Local login unavailable" { return guidance(for: "signed_out") }
-            if reason.localizedCaseInsensitiveContains("managed alias") || reason.localizedCaseInsensitiveContains("managed profile alias") {
+            if reason == "Duplicate provider seat" || reason == "Managed profile: duplicate" {
                 return "Use the managed Codex seat for this login."
             }
             if ["other_machine", "busy", "qualification_expired", "needs_reconciliation", "quota_limited", "authority_offline", "unavailable"].contains(reason) {

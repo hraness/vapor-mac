@@ -15,6 +15,15 @@ final class AccountOnboardingTests: XCTestCase {
         XCTAssertNil(old.inventory)
     }
 
+    func testIsolatedSignInHonorsTheSourceSpecificImportReceipt() throws {
+        let raw = #"{"imported":[],"skipped":[],"inventory":[{"provider":"codex","source":"vapor_profile","account_id":"blocked","status":"unavailable","reason":"signed_out"},{"provider":"codex","source":"vapor_profile","account_id":"canonical","status":"alias","reason":"duplicate"},{"provider":"codex","source":"vapor_profile","account_id":"ready","status":"existing"}]}"#
+        let receipt = try JSONDecoder().decode(ImportAccountsResponse.self, from: Data(raw.utf8))
+        XCTAssertTrue(receipt.profileRegistrationIssue(provider: .codex, accountId: "blocked")?.contains("Sign in") == true)
+        XCTAssertTrue(receipt.profileRegistrationIssue(provider: .codex, accountId: "other")?.contains("duplicate") == true)
+        XCTAssertNil(receipt.profileRegistrationIssue(provider: .codex, accountId: "ready"))
+        XCTAssertFalse(receipt.profileRegistrationIssue(provider: .claude, accountId: "other")?.contains("duplicate") == true)
+    }
+
     func testOnlyCanonicalFreshAntigravityMeterGetsItsLocalNativeIdentity() throws {
         let raw = #"{"accounts":[{"id":"antigravity:local","provider":"antigravity","label":"Antigravity (local)","readiness":"ready","supports_images":false,"active_sessions":0,"active_frontier_sessions":0,"usage":{"observed_at_secs":100,"groups":[],"earned_reset_available":false},"facets":{"vapor-native-login":{"email":"fixture@example.test","plan":"Google AI Ultra","observed_at_secs":96}}}]}"#
         let projection = try JSONDecoder().decode(TrailRunways.self, from: Data(raw.utf8))
@@ -33,6 +42,21 @@ final class AccountOnboardingTests: XCTestCase {
         other.usage = nil
         XCTAssertEqual(projection.nativeLogin(for: other, at: 106)?.email, "fixture@example.test")
         XCTAssertEqual(TrailRunways.meters(in: [other]).count, 1)
+    }
+
+    func testDeclaredManagedLabelIsScopedAndPreservesCustomNames() throws {
+        let id = "codex:managed:" + String(repeating: "a", count: 64)
+        let raw = #"{"accounts":[{"id":"ID","provider":"codex","label":"fixture@example.test","readiness":"ready","supports_images":false,"active_sessions":0,"active_frontier_sessions":0,"facets":{"vapor-managed-display":{"label":"fixture@example.test","observed_at_secs":90}}}]}"#.replacingOccurrences(of: "ID", with: id)
+        let projection = try JSONDecoder().decode(TrailRunways.self, from: Data(raw.utf8))
+        var row = AccountRecord(id: id, label: "Codex work aaaaaaaa", provider: .codex, readiness: .ready)
+        XCTAssertEqual(projection.managedLabel(for: row, at: 100), "fixture@example.test")
+        XCTAssertNil(projection.nativeLogin(for: row, at: 100))
+        XCTAssertNil(projection.managedLabel(for: row, at: 995))
+        row.hostId = "another-host"
+        XCTAssertNil(projection.managedLabel(for: row, at: 100))
+        row.hostId = nil
+        row.label = "My preferred label"
+        XCTAssertNil(projection.managedLabel(for: row, at: 100))
     }
 
     func testExhaustionUsesCurrentOrdinaryProviderMetersAndInstallerNeverRestartsActiveService() {

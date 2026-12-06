@@ -14,6 +14,7 @@ struct AccountsSection: View {
     private struct RunwayRead: Equatable {
         let endpoint: DaemonEndpoint
         let meters: Set<TrailRunways.Meter>
+        let discovery: Int
         let refresh: Int
     }
     @State private var refresh = 0
@@ -22,7 +23,7 @@ struct AccountsSection: View {
     var body: some View {
         let accounts = store.state.filteredAccounts
         let read: RunwayRead? = if (detailed || accounts.contains(where: { $0.provider == .antigravity || $0.provider == .codex })), case .local(let endpoint) = store.connectionMode, endpoint.isLocalLoopback {
-            RunwayRead(endpoint: endpoint, meters: TrailRunways.meters(in: accounts), refresh: refresh)
+            RunwayRead(endpoint: endpoint, meters: TrailRunways.meters(in: accounts), discovery: store.accountDiscoveryRevision, refresh: refresh)
         } else { nil }
         let readyCount = accounts.filter { $0.readiness.isReady && !AccountAvailability.ordinaryQuotaExhausted($0, now: store.nowSecs) }.count
 
@@ -96,7 +97,8 @@ struct AccountsSection: View {
         let hasUsage = account.usage?.fiveHour != nil || account.usage?.weekly != nil
         let login = store.connectionMode.isLocalLoopback ? store.trailRunways.nativeLogin(for: account, at: store.nowSecs) : nil
         let generic = ["Antigravity (local)", "Codex (default)", "Codex (env)", "Codex (local)"].contains(account.label)
-        let title = generic ? (login?.email ?? account.label) : account.label
+        let managed = store.connectionMode.isLocalLoopback ? store.trailRunways.managedLabel(for: account, at: store.nowSecs) : nil
+        let title = managed ?? (generic ? (login?.email ?? account.label) : account.label)
         let cleanTitle = AccountDisplayFormatter.cleanLabel(title)
         let isSystemSource = AccountDisplayFormatter.isSystemLogin(account.label)
 

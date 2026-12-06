@@ -188,6 +188,17 @@ final class UsageSyncTests: XCTestCase {
     }
 
     @MainActor
+    func testModernDiscoveryUsesTheDaemonsScheduledProbe() async throws {
+        let reply = Data(#"{"imported":[],"skipped":[],"inventory":[]}"#.utf8)
+        UsageSyncProtocol.fixture.reset(body: reply)
+        let (store, session) = makeStore(mode: .local(.defaultLocal))
+        defer { session.invalidateAndCancel() }
+        store.daemonVersion = "0.6.5"
+        _ = await store.importLocalAccounts()
+        XCTAssertEqual(UsageSyncProtocol.fixture.recorded().map { $0.url?.path }, ["/v1/accounts/import"])
+    }
+
+    @MainActor
     func testOnlyLocalExpiredManagedSeatCanVerifyAndConflictShowsRecovery() async throws {
         let id = "codex:managed:" + String(repeating: "a", count: 64)
         let account = AccountRecord(id: id, label: "Test", provider: .codex, readiness: .limited(resetsAtSecs: nil, reason: "Managed profile: qualification_expired"))

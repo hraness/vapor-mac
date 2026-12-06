@@ -347,7 +347,7 @@ struct InlineAddAccountSection: View {
             store.showNotice(
                 VaporNotice(
                     tone: .success,
-                    message: "Added \(finalLabel) to your pool."
+                    message: "\(finalLabel) is in your pool."
                 )
             )
         } else {

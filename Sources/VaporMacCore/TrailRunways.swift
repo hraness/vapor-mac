@@ -45,14 +45,32 @@ public struct TrailRunways: Decodable, Sendable {
             || (account.provider == .codex && !account.id.hasPrefix("codex:managed:"))
     }
 
+    private static func managedPlaceholder(_ account: AccountRecord) -> String? {
+        let prefix = "codex:managed:"
+        guard account.provider == .codex, account.configDir == nil, account.id.hasPrefix(prefix) else { return nil }
+        let key = account.id.dropFirst(prefix.count).utf8
+        guard key.count == 64, key.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        return "Codex work " + String(decoding: key.prefix(8), as: UTF8.self)
+    }
+
+    private struct ManagedDisplay: Decodable, Sendable {
+        let label: String
+        let observedAt: UInt64
+        enum CodingKeys: String, CodingKey {
+            case label
+            case observedAt = "observed_at_secs"
+        }
+    }
+
     private struct Row: Decodable {
         let account: AccountRecord
         let runway: TrailRunway?
         let login: NativeLogin?
+        let managed: ManagedDisplay?
 
         enum Keys: String, CodingKey { case facets }
         enum Facet: String, CodingKey {
-            case runway = "vapor-trail-runway", login = "vapor-native-login"
+            case runway = "vapor-trail-runway", login = "vapor-native-login", managed = "vapor-managed-display"
         }
 
         init(from decoder: Decoder) throws {
@@ -61,6 +79,7 @@ public struct TrailRunways: Decodable, Sendable {
             let facets = try? container.nestedContainer(keyedBy: Facet.self, forKey: .facets)
             runway = try? facets?.decode(TrailRunway.self, forKey: .runway)
             login = try? facets?.decode(NativeLogin.self, forKey: .login)
+            managed = try? facets?.decode(ManagedDisplay.self, forKey: .managed)
         }
     }
 
@@ -73,6 +92,7 @@ public struct TrailRunways: Decodable, Sendable {
             case observedAt = "observed_at_secs"
         }
     }
+    private var managedDisplays: [Enrollment: ManagedDisplay] = [:]
     private var logins: [Enrollment: NativeLogin] = [:]
     private var values: [Meter: TrailRunway] = [:]
 
@@ -91,15 +111,24 @@ public struct TrailRunways: Decodable, Sendable {
             let scope = Meter(row.account)
             let unique = seen.insert(scope).inserted
             values[scope] = unique ? row.runway : nil
+            let enrollment = Enrollment(row.account)
+            let uniqueEnrollment = seenEnrollments.insert(enrollment).inserted
             if Self.supportsNativeLogin(row.account) {
-                let enrollment = Enrollment(row.account)
-                logins[enrollment] = seenEnrollments.insert(enrollment).inserted ? row.login : nil
+                logins[enrollment] = uniqueEnrollment ? row.login : nil
+            } else if Self.managedPlaceholder(row.account) != nil {
+                managedDisplays[enrollment] = uniqueEnrollment ? row.managed : nil
             }
         }
     }
 
     public static func meters(in accounts: [AccountRecord]) -> Set<Meter> {
-        Set(accounts.filter { $0.usage?.fiveHour != nil || $0.usage?.weekly != nil || supportsNativeLogin($0) }.map(Meter.init))
+        Set(accounts.filter { $0.usage?.fiveHour != nil || $0.usage?.weekly != nil || supportsNativeLogin($0) || managedPlaceholder($0) != nil }.map(Meter.init))
+    }
+
+    public func managedLabel(for account: AccountRecord, at now: UInt64) -> String? {
+        guard Self.managedPlaceholder(account) == account.label, let value = managedDisplays[Enrollment(account)],
+              !value.label.isEmpty, value.observedAt <= now, now - value.observedAt <= 900 else { return nil }
+        return value.label
     }
 
     public func nativeLogin(for account: AccountRecord, at now: UInt64) -> NativeLogin? {
