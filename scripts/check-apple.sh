@@ -7,7 +7,7 @@ source scripts/apple-toolchain.sh
 configuration="${1:-debug}"
 case "$configuration" in debug|release) ;; *) echo "Expected debug or release." >&2; exit 2 ;; esac
 vapor_swift_build -c "$configuration" --build-tests --disable-sandbox -Xswiftc -enable-testing
-products="$(vapor_swift_build -c "$configuration" --show-bin-path)"
+products="$(vapor_development_products -c "$configuration")"
 test -s "$products/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib"
 if [[ -n "${2:-}" ]]; then
   suite="${2%%.*}"

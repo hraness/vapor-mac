@@ -31,7 +31,7 @@ trap cleanup EXIT
 
 source "$ROOT_DIR/scripts/apple-toolchain.sh"
 vapor_swift_build --package-path "$ROOT_DIR" --disable-sandbox >/dev/null
-PRODUCT_DIR="$(vapor_swift_build --package-path "$ROOT_DIR" --show-bin-path)"
+PRODUCT_DIR="$(vapor_development_products --package-path "$ROOT_DIR")"
 
 python3 "$ROOT_DIR/scripts/scenario-server.py" --scenario "$SCENARIO" --port "$PORT" --browser-port "$BROWSER_PORT" \
   >"$OUT_DIR/scenario-server.log" 2>&1 &

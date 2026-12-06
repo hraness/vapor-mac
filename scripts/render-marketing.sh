@@ -10,7 +10,7 @@ trap 'rm -rf "$LOG_DIR"' EXIT
 mkdir -p "$OUT_DIR"
 source "$ROOT_DIR/scripts/apple-toolchain.sh"
 vapor_swift_build --package-path "$ROOT_DIR" --disable-sandbox
-PRODUCT_DIR="$(vapor_swift_build --package-path "$ROOT_DIR" --show-bin-path)"
+PRODUCT_DIR="$(vapor_development_products --package-path "$ROOT_DIR")"
 VAPOR_MAC_LOG_PATH="$LOG_DIR/vapor-mac.jsonl" \
 VAPOR_MAC_STATE_PATH="$LOG_DIR/vapor-mac-state.json" \
   "$PRODUCT_DIR/Vapor" --render-marketing "$OUT_DIR"

@@ -35,3 +35,32 @@ vapor_swift_build() {
     xcrun swift build --build-system swiftbuild "$@"
   fi
 }
+
+# SwiftBuild processes the binary framework for linking, but Xcode versions
+# differ on whether a bare XCTest or executable can find it at launch. Populate
+# its existing development rpath from the same SwiftPM artifact as the app.
+vapor_development_products() {
+  local products sparkle framework
+  products="$(vapor_swift_build "$@" --show-bin-path)" || return 1
+  sparkle="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+  framework="$products/PackageFrameworks/Sparkle.framework"
+  if [[ ! -f "$sparkle/Versions/B/Sparkle" ]]; then
+    echo "SwiftPM did not resolve the pinned Sparkle.framework." >&2
+    return 1
+  fi
+  mkdir -p "$products/PackageFrameworks" || return 1
+  # The relative link survives hosted cache restores. A concurrent process or
+  # SwiftBuild can have already installed the framework in this directory.
+  python3 - "$sparkle" "$framework" <<'PYTHON' || return 1
+import os
+import sys
+
+source, destination = sys.argv[1:]
+try:
+    os.symlink(os.path.relpath(source, os.path.dirname(destination)), destination)
+except FileExistsError:
+    pass
+PYTHON
+  cmp "$sparkle/Versions/B/Sparkle" "$framework/Versions/B/Sparkle" >&2 || return 1
+  echo "$products"
+}

@@ -71,7 +71,7 @@ if [[ -z "$APP_BIN" ]]; then
   echo "==> Building Vapor executable..."
   source "$ROOT_DIR/scripts/apple-toolchain.sh"
   vapor_swift_build --package-path "$ROOT_DIR" --disable-sandbox --product Vapor
-  APP_BIN="$(vapor_swift_build --package-path "$ROOT_DIR" --show-bin-path)/Vapor"
+  APP_BIN="$(vapor_development_products --package-path "$ROOT_DIR")/Vapor"
 fi
 
 if [[ -d "$APP_BIN" && -x "$APP_BIN/Contents/MacOS/Vapor" ]]; then
