@@ -227,6 +227,13 @@ public struct VaporClient: Sendable {
         return request
     }
 
+    public func buildWorkspacePageRequest(_ page: InstalledWorkspacePage, hostId: String? = nil) throws -> URLRequest {
+        _ = try InstalledWorkspacePage.checked([page])
+        guard !mode.isCloudRelay || hostId?.isEmpty == false else { throw VaporClientError.invalidURL }
+        return try buildRequest(method: "GET", path: "/v1/ui/pages/" + page.id,
+            queryItems: hostQuery(hostId) + [URLQueryItem(name: "plugin_id", value: page.pluginId)])
+    }
+
     public func buildForumSnapshotRequest(project: String? = nil, hostId: String? = nil) throws -> URLRequest {
         var query = hostQuery(hostId)
         if let project, !project.isEmpty {
@@ -517,9 +524,8 @@ public struct VaporClient: Sendable {
         return try InstalledWorkspacePage.checked(response)
     }
 
-    public func workspacePage(_ id: String, hostId: String? = nil) async throws -> VaporViewNode {
-        guard InstalledWorkspacePage.validID(id), !mode.isCloudRelay || hostId?.isEmpty == false else { throw VaporClientError.invalidURL }
-        let wire: JSONValue = try await executeDecoded(buildRequest(method: "GET", path: "/v1/ui/pages/" + id, queryItems: hostQuery(hostId)))
+    public func workspacePage(_ page: InstalledWorkspacePage, hostId: String? = nil) async throws -> VaporViewNode {
+        let wire: JSONValue = try await executeDecoded(buildWorkspacePageRequest(page, hostId: hostId))
         guard let node = VaporAppCoreBridge.nativeSlot(wire, task: nil) else { throw WorkspacePageError.invalid }
         return node
     }

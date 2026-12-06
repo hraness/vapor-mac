@@ -47,7 +47,7 @@ public struct VaporForumWorkspaceView: View {
     }
 
     public var body: some View {
-        VaporWorkspacePages(client: client, hostId: hostId, snapshot: snapshot) { forumContent }
+        VaporWorkspacePages(client: client, hostId: hostId) { forumContent }
     }
 
     private var forumContent: some View {
@@ -86,8 +86,7 @@ public struct VaporForumWorkspaceView: View {
         .task(id: input) {
             guard input.mode != nil else { return }
             let node = await Task.detached(priority: .userInitiated) {
-                let runtime = input.mode.flatMap { try? VaporAppCoreBridge.deviceRuntime(for: $0) } ?? .shared
-                return runtime.projectForumPage(snapshot: input.snapshot, filter: input.filter)
+                return VaporAppCoreBridge.shared.projectForumPage(snapshot: input.snapshot, filter: input.filter)
             }.value
             if !Task.isCancelled { projection = (input, node) }
         }

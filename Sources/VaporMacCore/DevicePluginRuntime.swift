@@ -139,7 +139,9 @@ public extension VaporAppCoreBridge {
         #if canImport(VaporCoreBindings)
         guard let surface else { throw DevicePluginRuntimeError.unavailable }
         _ = try approved.grants()
-        let json = try surface.installSignedPackage(id: approved.id, sha256: approved.sha256, approvalToken: approved.approvalToken)
+        let json = try surfaceLock.withLock {
+            try surface.installSignedPackage(id: approved.id, sha256: approved.sha256, approvalToken: approved.approvalToken)
+        }
         let installed = try JSONDecoder().decode(RegistryPreview.self, from: Data(json.utf8))
         guard installed.sha256 == approved.sha256, installed.id == approved.id,
               installed.publisher == approved.publisher, installed.version == approved.version else { throw RegistryError.mismatchedPackage }

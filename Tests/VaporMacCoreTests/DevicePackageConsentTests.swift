@@ -16,7 +16,7 @@ final class DevicePackageConsentTests: XCTestCase {
         let key = Curve25519.Signing.PrivateKey()
         let publisher = key.publicKey.rawRepresentation.map { String(format: "%02x", $0) }.joined()
         let permissions = #"{"storage":false,"facets_read":[],"facets_write":[],"ml":[],"network":[],"ui_slots":["workspace.pages"]}"#
-        let source = #"export default definePlugin({id:"example/page",pages:{sample:{title:"Sample page",render(){return {kind:"badge_pill",label:"Custom",accent_hex:'#ffffff'};}}}});"#
+        let source = #"export default definePlugin({id:"example/page",pages:{sample:{title:"Sample page",render(state){return {kind:"badge_pill",label:Object.keys(state).sort().join(",")+":"+state.page_id,accent_hex:'#ffffff'};}}}});"#
         let coder = JSONEncoder()
         coder.outputFormatting = [.withoutEscapingSlashes]
         let quoted = String(decoding: try coder.encode(source), as: UTF8.self)
@@ -37,9 +37,12 @@ final class DevicePackageConsentTests: XCTestCase {
         try first.installReviewedLocalPackage(approved)
         let reopened = try device("mac")
         XCTAssertTrue(try reopened.previewLocalPackage(record).grants().allSatisfy { !$0.added })
-        XCTAssertEqual(try reopened.installedWorkspacePages().first { $0.id == "sample" }?.title, "Sample page")
-        XCTAssertEqual(try reopened.renderWorkspacePage(id: "sample", snapshot: .init()), .badgePill(text: "Custom"))
-        XCTAssertThrowsError(try phone.renderWorkspacePage(id: "sample", snapshot: .init()))
+        let page = try XCTUnwrap(reopened.installedWorkspacePages().first { $0.id == "sample" })
+        XCTAssertEqual(page.title, "Sample page")
+        let other = InstalledWorkspacePage(id: page.id, title: page.title, pluginId: "other/notes")
+        XCTAssertThrowsError(try reopened.renderWorkspacePage(other))
+        XCTAssertEqual(try reopened.renderWorkspacePage(page), .badgePill(text: "page_id:sample"))
+        XCTAssertThrowsError(try phone.renderWorkspacePage(page))
         let own = try phone.previewLocalPackage(record)
         XCTAssertTrue(try own.grants().contains { $0.added })
         try phone.installReviewedLocalPackage(own)

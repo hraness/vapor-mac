@@ -53,10 +53,40 @@ public extension VaporAppCoreBridge {
         #endif
     }
 
-    func renderWorkspacePage(id: String, snapshot: ForumSnapshot) throws -> VaporViewNode {
-        let state = String(decoding: try JSONEncoder().encode(snapshot), as: UTF8.self)
-        guard let wire = workspacePageWire(id, state: state) else { throw WorkspacePageError.unavailable }
-        guard let node = Self.nativeSlot(wire, task: nil) else { throw WorkspacePageError.invalid }
-        return node
+    func renderWorkspacePage(_ page: InstalledWorkspacePage) throws -> VaporViewNode {
+        try surfaceLock.withLock {
+            // Local installs take the same lock. An updated extension cannot replace the reviewed
+            // owner between catalog validation and evaluation on this engine instance.
+            guard try installedWorkspacePages().contains(page) else { throw WorkspacePageError.unavailable }
+            let state = String(decoding: try JSONEncoder().encode(["page_id": page.id]), as: UTF8.self)
+            guard let wire = workspacePageWire(page.id, state: state) else { throw WorkspacePageError.unavailable }
+            guard let node = Self.nativeSlot(wire, task: nil) else { throw WorkspacePageError.invalid }
+            return node
+        }
+    }
+}
+
+/// A selected page renders from the same runtime that advertised it, including after a connection change.
+public struct WorkspacePageCatalog: Equatable, Sendable {
+    public enum Origin: Equatable, Sendable { case loopback, device }
+    public let pages: [InstalledWorkspacePage]
+    public let origin: Origin
+
+    public static let bundled = Self(pages: [.forum], origin: .device)
+
+    public static func load(host: (@Sendable () async throws -> [InstalledWorkspacePage])?,
+                            device: @Sendable () async throws -> [InstalledWorkspacePage]) async throws -> Self {
+        if let host, let pages = try? await host() { return try Self(pages: InstalledWorkspacePage.checked(pages), origin: .loopback) }
+        return try await Self(pages: InstalledWorkspacePage.checked(device()), origin: .device)
+    }
+
+    public func render(_ page: InstalledWorkspacePage,
+                       host: @Sendable (InstalledWorkspacePage) async throws -> VaporViewNode,
+                       device: @Sendable (InstalledWorkspacePage) async throws -> VaporViewNode) async throws -> VaporViewNode {
+        guard pages.contains(page) else { throw WorkspacePageError.unavailable }
+        switch origin {
+        case .loopback: return try await host(page)
+        case .device: return try await device(page)
+        }
     }
 }

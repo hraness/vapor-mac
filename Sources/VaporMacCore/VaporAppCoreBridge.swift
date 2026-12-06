@@ -121,13 +121,16 @@ public struct VaporSlotLens: Sendable {
 /// run deterministically in `< 1 ms`.
 public final class VaporAppCoreBridge: @unchecked Sendable {
     public static let shared = VaporAppCoreBridge()
+    // This isolated memory store contains only the bundled Forum presenter. Installing a custom
+    // page named "forum" on a paired device must never give it access to private Forum records.
+    private static let bundledForum = VaporAppCoreBridge()
 
     private let lock = NSLock()
     private let nativeSymbols: NativeAppCore?
     #if canImport(VaporCoreBindings)
     let surface: SurfaceCore?
-    private let surfaceLock = NSLock()
     #endif
+    let surfaceLock = NSLock()
     private var sessionCache: (tasks: [TaskRecord], query: String, width: Float, groups: TaskGroups)?
     private var customLenses: [VaporSlotLens] = []
 
@@ -541,7 +544,7 @@ public final class VaporAppCoreBridge: @unchecked Sendable {
         }
 
         let state = (try? JSONEncoder().encode(snapshot)).flatMap { String(data: $0, encoding: .utf8) }
-        let projectedPage = state.flatMap { workspacePageWire("forum", state: $0) }
+        let projectedPage = state.flatMap { Self.bundledForum.workspacePageWire("forum", state: $0) }
         if let wire = projectedPage, let node = Self.nativeSlot(wire, task: nil) {
             guard wire["kind"]?.stringValue == "section_list", let projected = wire["sections"]?.arrayValue else { return node }
             let matchedIds = Set(matchingThreads.map(\.id))

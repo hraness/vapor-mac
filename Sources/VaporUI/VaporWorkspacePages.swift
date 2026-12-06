@@ -5,12 +5,11 @@ import VaporMacCore
 struct VaporWorkspacePages<Forum: View>: View {
     let client: VaporClient?
     let hostId: String?
-    let snapshot: ForumSnapshot
     @ViewBuilder let forum: () -> Forum
 
     @State private var menus = VaporOverlayCoordinator()
-    @State private var catalog: [InstalledWorkspacePage] = [.forum]
-    @State private var selected = "forum"
+    @State private var catalog = WorkspacePageCatalog.bundled
+    @State private var selected: InstalledWorkspacePage = .forum
     @State private var refresh = 0
     @State private var result: (Request, VaporViewNode)?
     @State private var failure: (Request, String)?
@@ -23,21 +22,22 @@ struct VaporWorkspacePages<Forum: View>: View {
     private struct Request: Equatable {
         let source: Source
         let page: InstalledWorkspacePage
-        let snapshot: ForumSnapshot
+        let origin: WorkspacePageCatalog.Origin
     }
 
     var body: some View {
         let source = Source(mode: client?.mode, hostId: hostId, refresh: refresh)
-        let pages = discovered == source ? catalog : [.forum]
-        let page = pages.first { $0.id == selected } ?? .forum
-        let request = Request(source: source, page: page, snapshot: snapshot)
+        let current = discovered == source ? catalog : .bundled
+        let pages = current.pages
+        let page = pages.contains(selected) ? selected : .forum
+        let request = Request(source: source, page: page, origin: current.origin)
         VStack(spacing: 0) {
             if pages.count > 1 {
                 HStack {
                     VaporMenuTrigger(id: "workspace-pages", coordinator: menus, accessibilityId: "vapor.workspace.pages", items: {
                         pages.map { entry in
                             VaporMenuItem(id: entry.id, title: entry.title, subtitle: entry.pluginId, isSelected: entry.id == page.id) {
-                                selected = entry.id
+                                selected = entry
                             }
                         }
                     }) { _, _ in
@@ -60,7 +60,7 @@ struct VaporWorkspacePages<Forum: View>: View {
                     VaporSlotRenderer(node: result.1, onAction: { action in
                         guard action.hasPrefix("workspace.page.") else { return }
                         let next = String(action.dropFirst("workspace.page.".count))
-                        if pages.contains(where: { $0.id == next }) { selected = next }
+                        if let nextPage = pages.first(where: { $0.id == next }) { selected = nextPage }
                     }) { Text("This page is empty.").font(VaporFont.regular(12)) }
                     .frame(maxWidth: .infinity, alignment: .leading).padding(16)
                 }
@@ -78,20 +78,27 @@ struct VaporWorkspacePages<Forum: View>: View {
         .task(id: source) {
             guard let client else { return }
             do {
-                let pages = try await loadCatalog(client)
+                let loaded = try await loadCatalog(client)
                 if !Task.isCancelled {
-                    catalog = pages
-                    if !pages.contains(where: { $0.id == selected }) { selected = "forum" }
+                    catalog = loaded
+                    if !loaded.pages.contains(selected) { selected = .forum }
                     discovered = source
                 }
             } catch {
-                if !Task.isCancelled { catalog = [.forum]; discovered = source }
+                if !Task.isCancelled { catalog = .bundled; discovered = source }
             }
         }
         .task(id: request) {
             guard page != .forum, let client else { return }
             do {
-                let node = try await render(page.id, client: client)
+                let hostId = hostId
+                let node = try await current.render(page, host: { descriptor in
+                    try await client.workspacePage(descriptor, hostId: hostId)
+                }, device: { descriptor in
+                    try await Task.detached(priority: .userInitiated) {
+                        try VaporAppCoreBridge.deviceRuntime(for: client.mode).renderWorkspacePage(descriptor)
+                    }.value
+                })
                 if !Task.isCancelled { result = (request, node); failure = nil }
             } catch {
                 if !Task.isCancelled { result = nil; failure = (request, error.localizedDescription) }
@@ -99,22 +106,19 @@ struct VaporWorkspacePages<Forum: View>: View {
         }
     }
 
-    private func loadCatalog(_ client: VaporClient) async throws -> [InstalledWorkspacePage] {
+    private func loadCatalog(_ client: VaporClient) async throws -> WorkspacePageCatalog {
+        let host: (@Sendable () async throws -> [InstalledWorkspacePage])?
         #if os(macOS)
-        if client.mode.isLocalLoopback, let pages = try? await client.installedWorkspacePages(hostId: hostId) { return pages }
+        let hostId = hostId
+        if client.mode.isLocalLoopback { host = { try await client.installedWorkspacePages(hostId: hostId) } }
+        else { host = nil }
+        #else
+        host = nil
         #endif
-        return try await Task.detached(priority: .userInitiated) {
-            try VaporAppCoreBridge.deviceRuntime(for: client.mode).installedWorkspacePages()
-        }.value
-    }
-
-    private func render(_ id: String, client: VaporClient) async throws -> VaporViewNode {
-        #if os(macOS)
-        if client.mode.isLocalLoopback { return try await client.workspacePage(id, hostId: hostId) }
-        #endif
-        let snapshot = snapshot
-        return try await Task.detached(priority: .userInitiated) {
-            try VaporAppCoreBridge.deviceRuntime(for: client.mode).renderWorkspacePage(id: id, snapshot: snapshot)
-        }.value
+        return try await WorkspacePageCatalog.load(host: host, device: {
+            try await Task.detached(priority: .userInitiated) {
+                try VaporAppCoreBridge.deviceRuntime(for: client.mode).installedWorkspacePages()
+            }.value
+        })
     }
 }
