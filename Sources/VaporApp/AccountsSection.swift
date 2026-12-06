@@ -109,11 +109,19 @@ struct AccountsSection: View {
                 .help(account.label)
 
                 if account.usage?.earnedResetAvailable == true {
-                    Button("Claim Reset") {
-                        Task { await store.claimReset(accountId: account.id, hostId: account.hostId ?? account.pinnedHost) }
+                    HStack(spacing: 6) {
+                        if !detailed, let usage = account.usage, let window = usage.weekly ?? usage.fiveHour {
+                            LiveClock(store: store) { now in
+                                VaporMiniMeter(title: usage.weekly != nil ? "7d" : "5h", window: window, nowSecs: now)
+                            }
+                            .fixedSize()
+                        }
+                        Button("Claim Reset") {
+                            Task { await store.claimReset(accountId: account.id, hostId: account.hostId ?? account.pinnedHost) }
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
+                        .disabled(store.isBusy)
                     }
-                    .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
-                    .disabled(store.isBusy)
                 } else if detailed, hasUsage {
                     EmptyView()
                 } else if let usage = account.usage, hasUsage {
@@ -147,16 +155,29 @@ struct AccountsSection: View {
                     accessibilityId: "vapor.account.menu.\(account.hostIdentity)",
                     items: {
                         var menuItems: [VaporMenuItem] = []
-                        if account.provider == .claude && store.localClaudeResetPath != nil,
+                        if account.provider == .claude
+                            && (store.localBrowserPath != nil || store.localClaudeResetPath != nil),
                            store.canManageLocalAccount(hostId: account.hostId ?? account.pinnedHost) {
                             menuItems.append(
                                 VaporMenuItem(
                                     id: "signin-reset.\(account.id)",
-                                    title: "Connect Reset Browser",
+                                    title: "Connect claude.ai…",
                                     glyph: .key,
                                     action: { store.launchClaudeResetLogin(accountId: account.id, hostId: account.hostId ?? account.pinnedHost) }
                                 )
                             )
+                            if (account.usage?.weekly?.used ?? 0) >= 9_800 && account.usage?.earnedResetAvailable != true {
+                                menuItems.append(
+                                    VaporMenuItem(
+                                        id: "check-reset.\(account.id)",
+                                        title: "Check for Reset",
+                                        glyph: .refresh,
+                                        action: {
+                                            Task { await store.claimReset(accountId: account.id, hostId: account.hostId ?? account.pinnedHost) }
+                                        }
+                                    )
+                                )
+                            }
                         }
                         let pauseItem: VaporMenuItem = account.readiness.isHeld
                             ? VaporMenuItem(

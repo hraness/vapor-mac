@@ -1342,31 +1342,22 @@ final class PoolStore {
         let localBinDir = URL(fileURLWithPath: "\(homeDir)/.local/bin", isDirectory: true)
         var changedAny = false
 
-        if let claudeResetExec = localClaudeResetPath {
-            let manifestPath = LocalPluginDiscovery.claudeResetManifestPath(homeDir: homeDir)
-            let health = LocalPluginDiscovery.inspectManifest(atPath: manifestPath)
-            if health.needsRepair {
-                do {
-                    let manifestURL = URL(fileURLWithPath: manifestPath)
-                    try fm.createDirectory(at: manifestURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    let manifest = LocalPluginDiscovery.renderClaudeResetManifest(executablePath: claudeResetExec)
-                    try manifest.write(to: manifestURL, atomically: true, encoding: .utf8)
-
-                    try? fm.createDirectory(at: localBinDir, withIntermediateDirectories: true)
-                    let symlinkPath = localBinDir.appendingPathComponent("vapor-plugin-claude-reset").path
-                    try? fm.removeItem(atPath: symlinkPath)
-                    try? fm.createSymbolicLink(atPath: symlinkPath, withDestinationPath: claudeResetExec)
-
-                    recorder.record(
-                        level: .info,
-                        event: "plugin_auto_configured",
-                        detail: "claude-reset (\(health.summaryLabel)) -> \(claudeResetExec)"
-                    )
-                    changedAny = true
-                } catch {
-                    recorder.record(level: .error, event: "plugin_auto_config_failed", detail: "claude-reset: \(error.localizedDescription)")
-                }
+        // Clean up any stale legacy `claude-reset` plugin manifest pointing at a missing helper
+        // bundle — Claude resets are now handled directly via Vapor Browser.
+        let legacyResetManifestPath = LocalPluginDiscovery.claudeResetManifestPath(homeDir: homeDir)
+        let legacyResetHealth = LocalPluginDiscovery.inspectManifest(atPath: legacyResetManifestPath)
+        if case .stale = legacyResetHealth {
+            try? fm.removeItem(atPath: legacyResetManifestPath)
+            let legacyDir = URL(fileURLWithPath: legacyResetManifestPath).deletingLastPathComponent()
+            if (try? fm.contentsOfDirectory(atPath: legacyDir.path))?.isEmpty == true {
+                try? fm.removeItem(at: legacyDir)
             }
+            recorder.record(level: .info, event: "plugin_stale_removed", detail: "claude-reset (\(legacyResetHealth.summaryLabel))")
+            changedAny = true
+        } else if case .translocated = legacyResetHealth {
+            try? fm.removeItem(atPath: legacyResetManifestPath)
+            recorder.record(level: .info, event: "plugin_stale_removed", detail: "claude-reset (\(legacyResetHealth.summaryLabel))")
+            changedAny = true
         }
 
         if let browserExec = localBrowserPath {
@@ -1418,7 +1409,8 @@ final class PoolStore {
     }
 
     func launchClaudeResetLogin(accountId: String, hostId: String? = nil) {
-        guard canManageLocalAccount(hostId: hostId ?? state.selectedHostId) else {
+        let targetHostId = hostId ?? state.selectedHostId
+        guard canManageLocalAccount(hostId: targetHostId) else {
             errorMessage = "Sign in for reset on the Mac that owns this account."
             return
         }
@@ -1427,24 +1419,40 @@ final class PoolStore {
             return
         }
         let homeDir = NSHomeDirectory()
-        let executablePath = localClaudeResetPath
-            ?? LocalPluginDiscovery.findClaudeResetExecutable(homeDir: homeDir, bundlePath: Bundle.main.bundlePath)
-        guard let executablePath else {
-            errorMessage = "Built-in Claude Reset helper not found."
+        let browserPath = localBrowserPath
+            ?? LocalBrowserDiscovery.findExecutable(homeDir: homeDir, bundlePath: Bundle.main.bundlePath)
+        guard let browserPath else {
+            errorMessage = "Vapor Browser not found. Install or start Vapor Browser to connect claude.ai."
             return
         }
-        localClaudeResetPath = executablePath
+        localBrowserPath = browserPath
+
+        let displayLabel = state.accounts.first(where: { $0.id == accountId })
+            .map { AccountDisplayFormatter.cleanLabel($0.label) } ?? accountId
+        let message = "Sign in to Claude for \(displayLabel), then choose Return to agent."
 
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = ["login", accountId]
+        process.executableURL = URL(fileURLWithPath: browserPath)
+        process.arguments = [
+            "login",
+            accountId,
+            "https://claude.ai/settings/usage",
+            "--message",
+            message,
+        ]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
+        process.terminationHandler = { [weak self] proc in
+            guard proc.terminationStatus == 0 else { return }
+            Task { @MainActor [weak self] in
+                await self?.syncUsage(userInitiated: true, hostId: targetHostId)
+            }
+        }
         do {
             try process.run()
             recorder.record(level: .info, event: "claude_reset_login_launched", detail: accountId)
         } catch {
-            errorMessage = "Could not open Claude Reset sign-in window: \(error.localizedDescription)"
+            errorMessage = "Could not open Vapor Browser sign-in window: \(error.localizedDescription)"
             recorder.record(level: .error, event: "claude_reset_login_failed", detail: error.localizedDescription)
         }
     }
@@ -1495,10 +1503,11 @@ final class PoolStore {
             if ["restored", "submitted"].contains(resp.status) {
                 self.showNotice(VaporNotice(tone: .success, message: "Reset claimed for \(accountId)."))
             } else if LocalPluginDiscovery.needsClaudeResetSignIn(status: resp.status, reason: resp.reason),
-                      self.canManageLocalAccount(hostId: targetHostId), self.localClaudeResetPath != nil {
+                      self.canManageLocalAccount(hostId: targetHostId),
+                      (self.localBrowserPath != nil || self.localClaudeResetPath != nil) {
                 self.launchClaudeResetLogin(accountId: accountId, hostId: targetHostId)
                 self.showNotice(VaporNotice(tone: .warning,
-                    message: "Sign in to Claude in the Vapor Reset window, then retry.",
+                    message: "Sign in to Claude in Vapor Browser, then retry.",
                     primaryAction: VaporNoticeAction(label: "Open Sign-In") { [weak self] in
                         self?.launchClaudeResetLogin(accountId: accountId, hostId: targetHostId)
                     }, secondaryAction: retry))
