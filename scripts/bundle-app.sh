@@ -234,7 +234,7 @@ cat > "$OUT_PATH/Contents/Info.plist" <<EOF
   <key>SUEnableAutomaticChecks</key>
   <true/>
   <key>SUFeedURL</key>
-  <string>https://github.com/hraness/vapor-mac/releases/latest/download/appcast.xml</string>
+  <string>https://github.com/vaportown/vapor-mac/releases/latest/download/appcast.xml</string>
   <key>SUPublicEDKey</key>
   <string>${SPARKLE_PUBLIC_KEY}</string>
 </dict>

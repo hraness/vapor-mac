@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPO="hraness/vapor-mac"
+REPO="vaportown/vapor-mac"
 APP_NAME="Vapor.app"
 APP_DIR="/Applications"
 VERSION=""
@@ -12,13 +12,13 @@ usage() {
 Install Vapor for macOS from GitHub Releases.
 
 Usage:
-  curl -fsSL https://raw.githubusercontent.com/hraness/vapor-mac/main/scripts/install.sh | sh
+  curl -fsSL https://raw.githubusercontent.com/vaportown/vapor-mac/main/scripts/install.sh | sh
   sh install.sh [options]
 
 Options:
   --app-dir <dir>   Install destination (default: /Applications, e.g. ~/Applications)
   --version <ver>   Install a specific version without leading 'v' (default: latest)
-  --with-vapor      Also install the vapor + vapord CLI/daemon via hraness/vapor
+  --with-vapor      Also install the vapor + vapord CLI/daemon via vaportown/vapor
   -h, --help        Show this help
 EOF
 }
@@ -109,5 +109,5 @@ printf 'Installed %s to %s\n' "$APP_NAME" "$DEST"
 
 if [ "$WITH_VAPOR" -eq 1 ]; then
   printf 'Installing vapor + vapord...\n'
-  curl -fsSL https://raw.githubusercontent.com/hraness/vapor/main/scripts/install.sh | sh
+  curl -fsSL https://raw.githubusercontent.com/vaportown/vapor/main/scripts/install.sh | sh
 fi
