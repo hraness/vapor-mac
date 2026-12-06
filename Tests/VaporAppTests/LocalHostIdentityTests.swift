@@ -21,6 +21,24 @@ private final class LocalHostsProtocol: URLProtocol, @unchecked Sendable {
 
 final class LocalHostIdentityTests: XCTestCase {
     @MainActor
+    func testExplicitWorkspaceLinkVerifiesTheFreshLoopbackHostEvenWhenTheCacheDisagrees() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [LocalHostsProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let client = VaporClient(mode: .local(.defaultLocal), session: session)
+        func link(_ host: String) throws -> WorkspacePageLink {
+            let url = try XCTUnwrap(URL(string: "vapor://workspace/page?id=notes&plugin_id=example%2Fnotes&host_id=" + host))
+            return try XCTUnwrap(WorkspacePageLink(url))
+        }
+        let stale = [HostSummary(hostId: "other", name: "Other", online: true, lastSeenSecs: 1, projectCount: 0, activeTasks: 0)]
+        let matches = await client.canOpenWorkspaceLink(try link("host_this_mac"), knownHosts: stale)
+        let mismatches = await client.canOpenWorkspaceLink(try link("other"), knownHosts: stale)
+        XCTAssertTrue(matches)
+        XCTAssertFalse(mismatches)
+    }
+
+    @MainActor
     func testLocalModeRecognizesAccountsPinnedToThisMac() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [LocalHostsProtocol.self]

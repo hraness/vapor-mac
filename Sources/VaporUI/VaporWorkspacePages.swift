@@ -105,7 +105,13 @@ struct VaporWorkspacePages<Forum: View>: View {
         .task(id: HandoffRequest(catalogSource: discovered, pending: handoff)) {
             guard let handoff, let client, discovered == source else { return }
             defer { self.handoff = nil }
-            guard handoff.mode == client.mode, client.mode.isLocalLoopback || handoff.link.hostID == hostId else { return }
+            guard handoff.mode == client.mode else { return }
+            if let pinnedHost = handoff.link.hostID {
+                guard pinnedHost == hostId, !client.mode.isLocalLoopback || current.origin == .loopback else {
+                    missingPage = true
+                    return
+                }
+            } else if !client.mode.isLocalLoopback { return }
             if let page = handoff.link.resolve(in: current) { selected = page; missingPage = false }
             else { selected = .forum; missingPage = true }
         }

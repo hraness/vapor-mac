@@ -52,6 +52,12 @@ public struct WorkspacePageHandoff: Equatable, Sendable {
 #if os(macOS) || os(iOS)
 public extension VaporClient {
     func canOpenWorkspaceLink(_ link: WorkspacePageLink, knownHosts: [HostSummary]) async -> Bool {
+        if mode.isLocalLoopback, let requested = link.hostID {
+            // A forwarded daemon may also be reachable on 127.0.0.1. Bind the link to the
+            // one identity returned by this endpoint now, even when the UI has cached hosts.
+            guard let reply = try? await fetchHosts() else { return false }
+            return reply.count == 1 && reply[0].hostId == requested
+        }
         if link.permits(mode, knownHosts: knownHosts) { return true }
         guard case .cloudRelay(_, let token) = mode, !token.isEmpty, link.hostID != nil, knownHosts.isEmpty else { return false }
         guard let confirmed = try? await fetchHosts() else { return false }

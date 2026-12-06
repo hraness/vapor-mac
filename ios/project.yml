@@ -16,6 +16,8 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: ../Sources/VaporIOS
+      - path: ../Resources/Builtins/VaporSwift-NOTICES.txt
+        buildPhase: resources
       - path: ../Sources/VaporApp/Resources/Fonts
         type: folder
         buildPhase: resources

@@ -22,6 +22,7 @@ cp "$ROOT_DIR/Package.resolved" VaporIOS.xcodeproj/project.xcworkspace/xcsharedd
 xcodebuild -onlyUsePackageVersionsFromResolvedFile -quiet -project VaporIOS.xcodeproj -scheme VaporIOS \
   -configuration "$CONFIGURATION" -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath "$BUILD_DIR" CODE_SIGNING_ALLOWED=NO build
+cmp "$ROOT_DIR/Resources/Builtins/VaporSwift-NOTICES.txt" "$BUILD_DIR/Build/Products/$CONFIGURATION-iphonesimulator/Vapor.app/VaporSwift-NOTICES.txt"
 python3 - "$BUILD_DIR/Build/Products/$CONFIGURATION-iphonesimulator/Vapor.app/Info.plist" "$CONFIGURATION" <<'PY'
 import plistlib, sys
 with open(sys.argv[1], 'rb') as f:

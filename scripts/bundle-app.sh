@@ -203,21 +203,8 @@ fi
 # Ship license and notice files alongside the code whose weights remain optional.
 LICENSES="$OUT_PATH/Contents/Resources/ThirdPartyLicenses"
 mkdir -p "$LICENSES"
-for checkout in "$ROOT_DIR"/.build/checkouts/*; do
-  [[ -d "$checkout" ]] || continue
-  prefix="$(basename "$checkout")"
-  # Stale local checkouts must never enter a distributed app.
-  python3 - "$ROOT_DIR/Package.resolved" "$prefix" <<'PYCODE' || continue
-import json, sys
-with open(sys.argv[1]) as stream:
-    pins = {pin["identity"] for pin in json.load(stream)["pins"]}
-raise SystemExit(sys.argv[2].lower() not in pins)
-PYCODE
-  for notice in "$checkout"/LICENSE* "$checkout"/NOTICE*; do
-    [[ -f "$notice" ]] || continue
-    cp "$notice" "$LICENSES/$prefix-$(basename "$notice")"
-  done
-done
+python3 "$ROOT_DIR/scripts/swift-notices.py" --check
+cp "$ROOT_DIR/Resources/Builtins/VaporSwift-NOTICES.txt" "$LICENSES/"
 ditto "$SPARKLE_SRC" "$OUT_PATH/Contents/Frameworks/Sparkle.framework"
 
 # Bundle built-in helper apps (VaporBrowser.app & VaporClaudeReset.app) when available.

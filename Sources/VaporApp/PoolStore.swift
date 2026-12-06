@@ -159,6 +159,7 @@ final class PoolStore {
     var isDictating = false
     var dictationPreviewText = ""
     var dictationLevels: [Float] { dictationEngineInstance?.waveformLevels ?? [] }
+    @ObservationIgnored private var dictationHoldID: UUID?
     @ObservationIgnored private var dictationTarget: (mode: RelayConnectionMode, host: String?)?
     @ObservationIgnored private var dictationPrefixBeforeHold = ""
     @ObservationIgnored private var dictationEngineInstance: RealtimeDictationEngine?
@@ -2151,7 +2152,7 @@ final class PoolStore {
     }
 
     func beginHoldToSpeak() {
-        guard dictationPending == nil, !isDictating, dictationEngineInstance?.isFinishing != true, !installingSpeech, isConnected else { return }
+        guard dictationPending == nil, dictationHoldID == nil, !isDictating, !installingSpeech, isConnected else { return }
         guard ModelArtifactStore.shared.isParakeetInstalled() else {
             showNotice(VaporNotice(tone: .info, message: "Local dictation needs the Parakeet speech model (632 MB).",
                 primaryAction: VaporNoticeAction(label: "Download model") { [weak self] in
@@ -2184,11 +2185,13 @@ final class PoolStore {
         }
         let engine = dictationEngineInstance ?? RealtimeDictationEngine()
         dictationEngineInstance = engine
+        let hold = UUID()
+        dictationHoldID = hold
         dictationTarget = (connectionMode, state.selectedHostId)
         dictationPrefixBeforeHold = dispatchPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         dictationPreviewText = ""
         engine.onTranscriptUpdate = { [weak self] committed, preview in
-            guard let self, self.dictationTarget?.mode == self.connectionMode,
+            guard let self, self.dictationHoldID == hold, self.dictationTarget?.mode == self.connectionMode,
                   self.dictationTarget?.host == self.state.selectedHostId else { return }
             let prefix = self.dictationPrefixBeforeHold
             if !committed.isEmpty {
@@ -2201,6 +2204,8 @@ final class PoolStore {
             isDictating = true
             recorder.record(level: .info, event: "dictation_started")
         } catch {
+            dictationHoldID = nil
+            dictationTarget = nil
             isDictating = false
             dictationPreviewText = ""
             showNotice(VaporNotice(tone: .warning, message: "Microphone unavailable for hold-to-speak."))
@@ -2209,22 +2214,24 @@ final class PoolStore {
 
     func endHoldToSpeak(submit: Bool = false) async {
         dictationPending = nil
-        guard isDictating else { return }
+        guard isDictating, let hold = dictationHoldID, let target = dictationTarget,
+              let engine = dictationEngineInstance else { return }
+        let prefix = dictationPrefixBeforeHold
         isDictating = false
-        let committed = await dictationEngineInstance?.finishRecording() ?? ""
-        let target = dictationTarget
+        let committed = await engine.finishRecording()
+        guard dictationHoldID == hold else { return }
+        dictationHoldID = nil
         dictationTarget = nil
         dictationPreviewText = ""
-        guard target?.mode == connectionMode, target?.host == state.selectedHostId else { return }
-        let prefix = dictationPrefixBeforeHold
+        guard target.mode == connectionMode, target.host == state.selectedHostId else { return }
         if !committed.isEmpty {
             dispatchPrompt = prefix.isEmpty ? committed : "\(prefix) \(committed)"
         }
-        if let error = dictationEngineInstance?.lastError {
+        if let error = engine.lastError {
             showNotice(VaporNotice(tone: .warning, message: "Dictation failed. " + error))
         }
         recorder.record(level: .info, event: "dictation_finished", detail: "chars=\(committed.count)")
-        if submit, !committed.isEmpty, dictationEngineInstance?.lastError == nil, DispatchBar.canDispatch(self) { await dispatchTask() }
+        if submit, !committed.isEmpty, engine.lastError == nil, DispatchBar.canDispatch(self) { await dispatchTask() }
     }
 }
 
