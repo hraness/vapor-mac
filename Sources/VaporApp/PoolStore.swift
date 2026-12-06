@@ -97,6 +97,10 @@ final class PoolStore {
     var localClaudeResetPath: String?
     var daemonVersion: String?
     var browserStatus: BrowserStatus = .notInstalled
+    var connectedClaudeProfiles: Set<String> {
+        guard case .running(_, _, let profiles) = browserStatus else { return [] }
+        return Set(profiles.filter { ($0.persisted || $0.openTabs > 0) && $0.profile.hasPrefix("claude:") }.map(\.profile))
+    }
     var isOpeningBrowser = false
     var activityFilter: ActivityCategory = .all
 
@@ -239,6 +243,8 @@ final class PoolStore {
     var cloudExpiryConfirmDelay: Duration = .seconds(3)
     private var syncUsageTask: Task<Void, Never>?
     private var lastUsageSyncAttemptSecs: UInt64 = 0
+    var trailRunways = TrailRunways()
+    private var trailRead: UUID?
     private var usageSyncOperation: UUID?
     private var browserRefreshGeneration: UInt64 = 0
     private var taskMutationGeneration: UInt64 = 0
@@ -516,6 +522,8 @@ final class PoolStore {
         syncUsageTask?.cancel()
         syncUsageTask = nil
         usageSyncOperation = nil
+        trailRead = nil
+        trailRunways = TrailRunways()
         isSyncingUsage = false
         taskMutationGeneration &+= 1
         state.tasks = []
@@ -1207,6 +1215,30 @@ final class PoolStore {
         }
     }
 
+    /// A burst of meter updates shares one cached snapshot read. Forecasting finishes
+    /// asynchronously on the daemon, so an incomplete read gets one delayed retry.
+    func refreshTrailRunways(for meters: Set<TrailRunways.Meter>, settlingDelay: Duration? = nil) async {
+        guard allowConnections, connectionMode.isLocalLoopback, !meters.isEmpty else { return }
+        let operation = UUID()
+        trailRead = operation
+        let activeClient = client
+        func current() -> Bool {
+            !Task.isCancelled && trailRead == operation && connectionMode == activeClient.mode
+                && meters == TrailRunways.meters(in: state.filteredAccounts)
+        }
+        // The daemon evaluates up to two forecasts at a time, with a three-second timeout each.
+        let settle = settlingDelay ?? .seconds(min(30, 1 + 3 * ((meters.count + 1) / 2)))
+        for delay in [Duration.milliseconds(150), settle] {
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard current() else { return }
+            let result = try? await activeClient.fetchLocalTrailRunways()
+            guard current() else { return }
+            trailRunways = result ?? TrailRunways()
+            let now = UInt64(Date().timeIntervalSince1970)
+            if meters.allSatisfy({ trailRunways.hasEstimate(for: $0, at: now) }) { return }
+        }
+    }
+
     func probeNow(hostId: String? = nil) async {
         await syncUsage(userInitiated: true, hostId: hostId)
     }
@@ -1321,31 +1353,22 @@ final class PoolStore {
         let localBinDir = URL(fileURLWithPath: "\(homeDir)/.local/bin", isDirectory: true)
         var changedAny = false
 
-        if let claudeResetExec = localClaudeResetPath {
-            let manifestPath = LocalPluginDiscovery.claudeResetManifestPath(homeDir: homeDir)
-            let health = LocalPluginDiscovery.inspectManifest(atPath: manifestPath)
-            if health.needsRepair {
-                do {
-                    let manifestURL = URL(fileURLWithPath: manifestPath)
-                    try fm.createDirectory(at: manifestURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    let manifest = LocalPluginDiscovery.renderClaudeResetManifest(executablePath: claudeResetExec)
-                    try manifest.write(to: manifestURL, atomically: true, encoding: .utf8)
-
-                    try? fm.createDirectory(at: localBinDir, withIntermediateDirectories: true)
-                    let symlinkPath = localBinDir.appendingPathComponent("vapor-plugin-claude-reset").path
-                    try? fm.removeItem(atPath: symlinkPath)
-                    try? fm.createSymbolicLink(atPath: symlinkPath, withDestinationPath: claudeResetExec)
-
-                    recorder.record(
-                        level: .info,
-                        event: "plugin_auto_configured",
-                        detail: "claude-reset (\(health.summaryLabel)) -> \(claudeResetExec)"
-                    )
-                    changedAny = true
-                } catch {
-                    recorder.record(level: .error, event: "plugin_auto_config_failed", detail: "claude-reset: \(error.localizedDescription)")
-                }
+        // Clean up any stale legacy `claude-reset` plugin manifest pointing at a missing helper
+        // bundle — Claude resets are now handled directly via Vapor Browser.
+        let legacyResetManifestPath = LocalPluginDiscovery.claudeResetManifestPath(homeDir: homeDir)
+        let legacyResetHealth = LocalPluginDiscovery.inspectManifest(atPath: legacyResetManifestPath)
+        if case .stale = legacyResetHealth {
+            try? fm.removeItem(atPath: legacyResetManifestPath)
+            let legacyDir = URL(fileURLWithPath: legacyResetManifestPath).deletingLastPathComponent()
+            if (try? fm.contentsOfDirectory(atPath: legacyDir.path))?.isEmpty == true {
+                try? fm.removeItem(at: legacyDir)
             }
+            recorder.record(level: .info, event: "plugin_stale_removed", detail: "claude-reset (\(legacyResetHealth.summaryLabel))")
+            changedAny = true
+        } else if case .translocated = legacyResetHealth {
+            try? fm.removeItem(atPath: legacyResetManifestPath)
+            recorder.record(level: .info, event: "plugin_stale_removed", detail: "claude-reset (\(legacyResetHealth.summaryLabel))")
+            changedAny = true
         }
 
         if let browserExec = localBrowserPath {
@@ -1397,7 +1420,8 @@ final class PoolStore {
     }
 
     func launchClaudeResetLogin(accountId: String, hostId: String? = nil) {
-        guard canManageLocalAccount(hostId: hostId ?? state.selectedHostId) else {
+        let targetHostId = hostId ?? state.selectedHostId
+        guard canManageLocalAccount(hostId: targetHostId) else {
             errorMessage = "Sign in for reset on the Mac that owns this account."
             return
         }
@@ -1406,24 +1430,52 @@ final class PoolStore {
             return
         }
         let homeDir = NSHomeDirectory()
-        let executablePath = localClaudeResetPath
-            ?? LocalPluginDiscovery.findClaudeResetExecutable(homeDir: homeDir, bundlePath: Bundle.main.bundlePath)
-        guard let executablePath else {
-            errorMessage = "Built-in Claude Reset helper not found."
+        let browserPath = localBrowserPath
+            ?? LocalBrowserDiscovery.findExecutable(homeDir: homeDir, bundlePath: Bundle.main.bundlePath)
+        guard let browserPath else {
+            errorMessage = "Vapor Browser not found. Install or start Vapor Browser to connect claude.ai."
             return
         }
-        localClaudeResetPath = executablePath
+        localBrowserPath = browserPath
+
+        let displayLabel = state.accounts.first(where: { $0.id == accountId })
+            .map { AccountDisplayFormatter.cleanLabel($0.label) } ?? accountId
+        let message = "Sign in to Claude for \(displayLabel), then choose Return to agent."
 
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = ["login", accountId]
-        process.standardOutput = FileHandle.nullDevice
+        let stdoutPipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: browserPath)
+        process.arguments = [
+            "login",
+            accountId,
+            "https://claude.ai/settings/usage",
+            "--message",
+            message,
+        ]
+        process.standardOutput = stdoutPipe
         process.standardError = FileHandle.nullDevice
+        process.terminationHandler = { [weak self] proc in
+            let outputData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            let handoff = LocalBrowserDiscovery.parseLoginHandoffOutput(outputData)
+            if let tabId = handoff.tabId {
+                let closer = Process()
+                closer.executableURL = URL(fileURLWithPath: browserPath)
+                closer.arguments = ["close", tabId]
+                closer.standardOutput = FileHandle.nullDevice
+                closer.standardError = FileHandle.nullDevice
+                try? closer.run()
+            }
+            guard proc.terminationStatus == 0, handoff.completed else { return }
+            Task { @MainActor [weak self] in
+                self?.refreshBrowserStatus()
+                await self?.syncUsage(userInitiated: true, hostId: targetHostId)
+            }
+        }
         do {
             try process.run()
             recorder.record(level: .info, event: "claude_reset_login_launched", detail: accountId)
         } catch {
-            errorMessage = "Could not open Claude Reset sign-in window: \(error.localizedDescription)"
+            errorMessage = "Could not open Vapor Browser sign-in window: \(error.localizedDescription)"
             recorder.record(level: .error, event: "claude_reset_login_failed", detail: error.localizedDescription)
         }
     }
@@ -1473,11 +1525,20 @@ final class PoolStore {
             }
             if ["restored", "submitted"].contains(resp.status) {
                 self.showNotice(VaporNotice(tone: .success, message: "Reset claimed for \(accountId)."))
+                if self.state.hosts.count > 1 {
+                    let delaySecs: Double = resp.status == "submitted" ? 2.5 : 0.2
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .seconds(delaySecs))
+                        guard let self, self.connectionMode == targetClient.mode else { return }
+                        await self.syncUsage(userInitiated: false, hostId: nil)
+                    }
+                }
             } else if LocalPluginDiscovery.needsClaudeResetSignIn(status: resp.status, reason: resp.reason),
-                      self.canManageLocalAccount(hostId: targetHostId), self.localClaudeResetPath != nil {
+                      self.canManageLocalAccount(hostId: targetHostId),
+                      (self.localBrowserPath != nil || self.localClaudeResetPath != nil) {
                 self.launchClaudeResetLogin(accountId: accountId, hostId: targetHostId)
                 self.showNotice(VaporNotice(tone: .warning,
-                    message: "Sign in to Claude in the Vapor Reset window, then retry.",
+                    message: "Sign in to Claude in Vapor Browser, then retry.",
                     primaryAction: VaporNoticeAction(label: "Open Sign-In") { [weak self] in
                         self?.launchClaudeResetLogin(accountId: accountId, hostId: targetHostId)
                     }, secondaryAction: retry))

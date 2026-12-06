@@ -9,7 +9,8 @@ private final class UsageSyncProtocol: URLProtocol, @unchecked Sendable {
         private var requests: [URLRequest] = []
         private var status = 200
         private var body = Data()
-        private var held: UsageSyncProtocol?
+        private var held: (UsageSyncProtocol, Int, Data)?
+        func reply(with data: Data) { lock.withLock { body = data } }
         private var shouldHold = false
 
         func reset(status: Int = 200, body: Data = Data(), hold: Bool = false) {
@@ -19,16 +20,15 @@ private final class UsageSyncProtocol: URLProtocol, @unchecked Sendable {
         func receive(_ handler: UsageSyncProtocol) {
             let response: (Int, Data)? = lock.withLock {
                 requests.append(handler.request)
-                if shouldHold { held = handler; return nil }
+                if shouldHold { held = (handler, status, body); shouldHold = false; return nil }
                 return (status, body)
             }
             if let response { handler.deliver(status: response.0, body: response.1) }
         }
         func release() {
             let response: (UsageSyncProtocol, Int, Data)? = lock.withLock {
-                guard let handler = held else { return nil }
-                held = nil; shouldHold = false
-                return (handler, status, body)
+                defer { held = nil }
+                return held
             }
             if let response { response.0.deliver(status: response.1, body: response.2) }
         }
@@ -47,6 +47,59 @@ private final class UsageSyncProtocol: URLProtocol, @unchecked Sendable {
 }
 
 final class UsageSyncTests: XCTestCase {
+    @MainActor
+    func testTrailReadsOneCachedLoopbackSnapshotAndSkipsRelay() async throws {
+        UsageSyncProtocol.fixture.reset(body: Data(#"{"accounts":[]}"#.utf8))
+        let (remote, relaySession) = makeStore()
+        let (local, localSession) = makeStore(mode: .local(.defaultLocal))
+        defer { relaySession.invalidateAndCancel(); localSession.invalidateAndCancel() }
+        _ = try await remote.client.fetchLocalTrailRunways()
+        XCTAssertTrue(UsageSyncProtocol.fixture.recorded().isEmpty)
+        _ = try await local.client.fetchLocalTrailRunways()
+        let requests = UsageSyncProtocol.fixture.recorded()
+        XCTAssertEqual(requests.map(\.httpMethod), ["GET"])
+        XCTAssertEqual(requests.map { $0.url?.path }, ["/v1/snapshot"])
+    }
+
+    @MainActor
+    func testTrailRecoversWhenForecastFinishesAndRejectsOutOfOrderMeterReplies() async throws {
+        let stamp = UInt64(Date().timeIntervalSince1970) - 10
+        func current(_ delta: UInt64) -> AccountRecord {
+            AccountRecord(id: "same", label: "fixture", provider: .claude, readiness: .ready,
+                          usage: UsageSnapshot(observedAtSecs: stamp + delta, weekly: QuotaWindow(used: 100, resetsAtSecs: stamp + 9000, windowSecs: 604800)))
+        }
+        func payload(_ account: AccountRecord, hours: [Double]?) throws -> Data {
+            var row = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(account)) as? [String: Any])
+            if let hours { row["facets"] = ["vapor-trail-runway": ["bucket": "weekly", "hours": hours,
+                "observed_at": account.usage!.observedAtSecs, "resets_at": stamp + 9000, "reset_first": false] as [String: Any]] }
+            return try JSONSerialization.data(withJSONObject: ["accounts": [row]])
+        }
+        let old = current(0), new = current(1)
+        let (store, session) = makeStore(mode: .local(.defaultLocal), allowConnections: true)
+        defer { session.invalidateAndCancel() }
+        store.state.accounts = [old]
+        UsageSyncProtocol.fixture.reset(body: try payload(old, hours: nil), hold: true)
+        let waiting = Task { await store.refreshTrailRunways(for: TrailRunways.meters(in: [old]), settlingDelay: .milliseconds(5)) }
+        try await waitForRequests(1)
+        UsageSyncProtocol.fixture.reply(with: try payload(old, hours: [1, 2]))
+        UsageSyncProtocol.fixture.release()
+        await waiting.value
+        XCTAssertNotNil(store.trailRunways.description(for: old, at: stamp + 5))
+        XCTAssertEqual(UsageSyncProtocol.fixture.recorded().count, 2)
+
+        UsageSyncProtocol.fixture.reset(body: try payload(old, hours: [1, 2]), hold: true)
+        let delayed = Task { await store.refreshTrailRunways(for: TrailRunways.meters(in: [old]), settlingDelay: .milliseconds(5)) }
+        try await waitForRequests(1)
+        store.state.accounts = [new]
+        UsageSyncProtocol.fixture.reply(with: try payload(new, hours: [0.5, 0.8]))
+        await store.refreshTrailRunways(for: TrailRunways.meters(in: [new]), settlingDelay: .milliseconds(5))
+        UsageSyncProtocol.fixture.release()
+        await delayed.value
+        XCTAssertNotNil(store.trailRunways.description(for: new, at: stamp + 5))
+        XCTAssertNil(store.trailRunways.description(for: old, at: stamp + 5))
+        XCTAssertEqual(UsageSyncProtocol.fixture.recorded().count, 2)
+    }
+
     @MainActor
     func testCloudSyncTargetsExplicitHostWithoutReplacingAggregatedAccounts() async throws {
         let localReply = PoolSnapshot(generatedAtSecs: 1, accounts: [account("reply", host: nil)])
@@ -118,13 +171,13 @@ final class UsageSyncTests: XCTestCase {
     }
 
     @MainActor
-    private func makeStore(mode: RelayConnectionMode? = nil) -> (PoolStore, URLSession) {
+    private func makeStore(mode: RelayConnectionMode? = nil, allowConnections: Bool = false) -> (PoolStore, URLSession) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [UsageSyncProtocol.self]
         let session = URLSession(configuration: configuration)
         let mode = mode ?? .cloudRelay(baseURL: URL(string: "https://vapor.town/api/relay")!, token: "fixture-token")
         let store = PoolStore(session: session, environment: ["VAPOR_DAEMON_URL": "http://127.0.0.1:7845", "VAPOR_MAC_LOG_PATH": "/dev/null"],
-            allowConnections: false, connectionModeOverride: mode)
+            allowConnections: allowConnections, connectionModeOverride: mode)
         return (store, session)
     }
 

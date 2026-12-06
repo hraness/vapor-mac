@@ -11,10 +11,19 @@ struct AccountsSection: View {
     /// With room to spare (Settings in the main window) each account shows full-width
     /// meters with the time until each window resets, instead of the inline pair.
     var detailed = false
+    private struct RunwayRead: Equatable {
+        let endpoint: DaemonEndpoint
+        let meters: Set<TrailRunways.Meter>
+        let refresh: Int
+    }
+    @State private var refresh = 0
     @State private var pendingForceRemove: (id: String, activeSessions: UInt32)?
 
     var body: some View {
         let accounts = store.state.filteredAccounts
+        let read: RunwayRead? = if detailed, case .local(let endpoint) = store.connectionMode, endpoint.isLocalLoopback {
+            RunwayRead(endpoint: endpoint, meters: TrailRunways.meters(in: accounts), refresh: refresh)
+        } else { nil }
         let readyCount = accounts.filter { $0.readiness.isReady }.count
 
         VStack(alignment: .leading, spacing: 0) {
@@ -38,7 +47,10 @@ struct AccountsSection: View {
                                     .foregroundStyle(VaporTheme.inkSubtle)
 
                                 Button {
-                                    Task { await store.syncUsage(userInitiated: true) }
+                                    Task {
+                                        await store.syncUsage(userInitiated: true)
+                                        if detailed { refresh &+= 1 }
+                                    }
                                 } label: {
                                     Text(freshness)
                                         .font(VaporFont.regular(10.5))
@@ -70,6 +82,9 @@ struct AccountsSection: View {
                 }
                 .padding(.horizontal, VaporTheme.horizontalMargin)
             }
+        }
+        .task(id: read) {
+            if let read { await store.refreshTrailRunways(for: read.meters) }
         }
     }
 
@@ -109,11 +124,19 @@ struct AccountsSection: View {
                 .help(account.label)
 
                 if account.usage?.earnedResetAvailable == true {
-                    Button("Claim Reset") {
-                        Task { await store.claimReset(accountId: account.id, hostId: account.hostId ?? account.pinnedHost) }
+                    HStack(spacing: 6) {
+                        if !detailed, let usage = account.usage, let window = usage.weekly ?? usage.fiveHour {
+                            LiveClock(store: store) { now in
+                                VaporMiniMeter(title: usage.weekly != nil ? "7d" : "5h", window: window, nowSecs: now)
+                            }
+                            .fixedSize()
+                        }
+                        Button("Claim Reset") {
+                            Task { await store.claimReset(accountId: account.id, hostId: account.hostId ?? account.pinnedHost) }
+                        }
+                        .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
+                        .disabled(store.isBusy)
                     }
-                    .buttonStyle(VaporActionButtonStyle(variant: .accent, compact: true))
-                    .disabled(store.isBusy)
                 } else if detailed, hasUsage {
                     EmptyView()
                 } else if let usage = account.usage, hasUsage {
@@ -147,16 +170,66 @@ struct AccountsSection: View {
                     accessibilityId: "vapor.account.menu.\(account.hostIdentity)",
                     items: {
                         var menuItems: [VaporMenuItem] = []
-                        if account.provider == .claude && store.localClaudeResetPath != nil,
-                           store.canManageLocalAccount(hostId: account.hostId ?? account.pinnedHost) {
+                        let accountHostId = account.hostId ?? account.pinnedHost
+                        let isWeeklyExhausted = (account.usage?.weekly?.used ?? 0) >= 9_800
+                        if account.provider == .claude
+                            && (store.localBrowserPath != nil || store.localClaudeResetPath != nil),
+                           store.canManageLocalAccount(hostId: accountHostId) {
+                            let isConnected = store.connectedClaudeProfiles.contains(account.id)
                             menuItems.append(
                                 VaporMenuItem(
                                     id: "signin-reset.\(account.id)",
-                                    title: "Connect Reset Browser",
+                                    title: isConnected ? "Reconnect claude.ai…" : "Connect claude.ai…",
                                     glyph: .key,
-                                    action: { store.launchClaudeResetLogin(accountId: account.id, hostId: account.hostId ?? account.pinnedHost) }
+                                    action: { store.launchClaudeResetLogin(accountId: account.id, hostId: accountHostId) }
                                 )
                             )
+                            if isWeeklyExhausted && account.usage?.earnedResetAvailable != true {
+                                menuItems.append(
+                                    VaporMenuItem(
+                                        id: "check-reset.\(account.id)",
+                                        title: "Check for Reset",
+                                        glyph: .refresh,
+                                        action: {
+                                            Task { await store.claimReset(accountId: account.id, hostId: accountHostId) }
+                                        }
+                                    )
+                                )
+                            }
+                        } else if account.provider == .claude,
+                                  isWeeklyExhausted,
+                                  account.usage?.earnedResetAvailable != true {
+                            // Multi-machine coordination: if another online Mac owns this same Claude
+                            // account (where claude.ai is signed into Vapor Browser), route the check/claim there.
+                            let onlineHostIds = Set(store.state.hosts.filter(\.online).map(\.hostId))
+                            let sibling = store.state.accounts
+                                .filter { candidate in
+                                    candidate.id == account.id
+                                        && candidate.provider == .claude
+                                        && (candidate.hostId ?? candidate.pinnedHost) != accountHostId
+                                        && candidate.hostId.map { onlineHostIds.contains($0) } == true
+                                }
+                                .sorted { lhs, rhs in
+                                    (lhs.usage?.earnedResetAvailable == true ? 0 : 1)
+                                        < (rhs.usage?.earnedResetAvailable == true ? 0 : 1)
+                                }
+                                .first
+                            if let sibling, let siblingHostId = sibling.hostId {
+                                let hostName = store.state.hosts.first(where: { $0.hostId == siblingHostId })?.name ?? siblingHostId
+                                let title = sibling.usage?.earnedResetAvailable == true
+                                    ? "Claim Reset via \(hostName)"
+                                    : "Check Reset via \(hostName)"
+                                menuItems.append(
+                                    VaporMenuItem(
+                                        id: "sibling-reset.\(account.id).\(siblingHostId)",
+                                        title: title,
+                                        glyph: .refresh,
+                                        action: {
+                                            Task { await store.claimReset(accountId: account.id, hostId: siblingHostId) }
+                                        }
+                                    )
+                                )
+                            }
                         }
                         let pauseItem: VaporMenuItem = account.readiness.isHeld
                             ? VaporMenuItem(
@@ -205,12 +278,20 @@ struct AccountsSection: View {
 
             if detailed, let usage = account.usage, hasUsage {
                 LiveClock(store: store) { now in
-                    VStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 6) {
                         if let fiveHour = usage.fiveHour {
                             VaporPrecisionMeter(title: "5h", window: fiveHour, nowSecs: now)
                         }
                         if let weekly = usage.weekly {
                             VaporPrecisionMeter(title: "7d", window: weekly, nowSecs: now)
+                        }
+                        if store.connectionMode.isLocalLoopback {
+                            let estimate = store.trailRunways.description(for: account, at: now)
+                            Text(estimate.map { "Trail · " + $0 } ?? "Trail estimate unavailable")
+                                .font(VaporFont.regular(10.5))
+                                .foregroundStyle(VaporTheme.inkMuted)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .help("Trail uses recent local meter readings. The estimate refreshes when usage changes while Accounts is open.")
                         }
                     }
                     .padding(.leading, 21)

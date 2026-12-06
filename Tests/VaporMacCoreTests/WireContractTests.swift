@@ -21,7 +21,7 @@ final class WireContractTests: XCTestCase {
 
     func testVaporMacVersionConstants() {
         XCTAssertEqual(VaporMacVersion.current, "0.11.0")
-        XCTAssertEqual(VaporMacVersion.buildNumber, "24")
+        XCTAssertEqual(VaporMacVersion.buildNumber, "27")
         XCTAssertEqual(
             VaporMacVersion.sparklePublicKey,
             "q3Sn8WkrC5wZWxnaTYiCt/EMw2ioJXjHJ+vm21jgf2Q="
