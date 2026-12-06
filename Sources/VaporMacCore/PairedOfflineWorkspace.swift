@@ -22,6 +22,7 @@ public actor PairedOfflineWorkspace {
     private var running = false
     private var hasMore = false
     private var revision: UInt64 = 0
+    private var suspensionRevision: UInt64 = 0
     private var sleepTask: Task<Void, Error>?
 
     init(native: SurfaceReplica, origin: URL, bearer: String) {
@@ -105,6 +106,7 @@ public actor PairedOfflineWorkspace {
 
     public func suspendAccess() throws {
         #if canImport(VaporCoreBindings)
+        suspensionRevision &+= 1
         try native.suspendAccess()
         NotificationCenter.default.post(name: .vaporPairedWorkspaceSuspended, object: self)
         #endif
@@ -130,11 +132,13 @@ public actor PairedOfflineWorkspace {
         defer { running = false }
         for _ in 0..<4 {
             try Task.checkCancellation()
+            let previousSuspension = suspensionRevision
             let hadAccess = try native.status().lastSyncSecs > 0
             let result: ReplicaSyncResult
             do { result = try await native.synchronize(endpoint: origin.absoluteString, bearer: bearer) }
             catch {
-                if hadAccess, (try? native.status().lastSyncSecs) == 0 {
+                if hadAccess, !Task.isCancelled, previousSuspension == suspensionRevision,
+                   (try? native.status().lastSyncSecs) == 0 {
                     NotificationCenter.default.post(name: .vaporPairedWorkspaceSuspended, object: self,
                         userInfo: ["accessInvalidated": true])
                 }
