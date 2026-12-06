@@ -18,6 +18,8 @@ targets:
       - path: ../Sources/VaporIOS
       - path: ../Resources/Builtins/VaporSwift-NOTICES.txt
         buildPhase: resources
+      - path: ../Resources/Builtins/VaporAppCore-NOTICES.txt
+        buildPhase: resources
       - path: ../Sources/VaporApp/Resources/Fonts
         type: folder
         buildPhase: resources

@@ -31,6 +31,7 @@ xcodebuild -onlyUsePackageVersionsFromResolvedFile -quiet -project VaporIOS.xcod
   -configuration "$CONFIGURATION" -destination "generic/platform=$PLATFORM" \
   -derivedDataPath "$BUILD_DIR" CODE_SIGNING_ALLOWED=NO build
 cmp "$ROOT_DIR/Resources/Builtins/VaporSwift-NOTICES.txt" "$PRODUCT/VaporSwift-NOTICES.txt"
+cmp "$ROOT_DIR/Resources/Builtins/VaporAppCore-NOTICES.txt" "$PRODUCT/VaporAppCore-NOTICES.txt"
 cmp "$ROOT_DIR/Vendor/WhistleEngine/Resources/whistle.cact" "$PRODUCT/VaporMac_WhistleEngine.bundle/whistle.cact"
 cmp "$ROOT_DIR/Vendor/WhistleEngine/Resources/Whistle-NOTICES.txt" "$PRODUCT/VaporMac_WhistleEngine.bundle/Whistle-NOTICES.txt"
 test -s "$PRODUCT/mlx-swift_Cmlx.bundle/default.metallib"

@@ -11,14 +11,20 @@ var products: [Product] = [
 var coreDependencies: [Target.Dependency] = []
 var nativeFrameworks: [Target] = []
 #if os(macOS)
-let sourceBuild = ".build/native/CVaporAppCore.xcframework"
-let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-if FileManager.default.fileExists(atPath: packageRoot.appendingPathComponent(sourceBuild).path) {
-    nativeFrameworks.append(.binaryTarget(name: "CVaporAppCore", path: sourceBuild))
-    nativeFrameworks.append(.target(name: "VaporCoreBindings", dependencies: ["CVaporAppCore"],
-                                    linkerSettings: [.linkedLibrary("sqlite3")]))
-    coreDependencies.append("VaporCoreBindings")
+struct AppCoreRelease: Decodable {
+    let tag: String
+    let archive_sha256: String
 }
+let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+let releaseFile = packageRoot.appendingPathComponent("Resources/Builtins/app-core-release.json")
+let appCoreRelease = try JSONDecoder().decode(AppCoreRelease.self, from: Data(contentsOf: releaseFile))
+nativeFrameworks = [
+    .binaryTarget(name: "CVaporAppCore",
+                  url: "https://github.com/vaportown/vapor/releases/download/" + appCoreRelease.tag + "/VaporAppCore.xcframework.zip",
+                  checksum: appCoreRelease.archive_sha256),
+    .target(name: "VaporCoreBindings", dependencies: ["CVaporAppCore"], linkerSettings: [.linkedLibrary("sqlite3")])
+]
+coreDependencies.append("VaporCoreBindings")
 #endif
 var targets: [Target] = nativeFrameworks + [
     .target(name: "VaporMacCore", dependencies: coreDependencies),

@@ -208,6 +208,7 @@ fi
 # Ship license and notice files alongside the code whose weights remain optional.
 LICENSES="$OUT_PATH/Contents/Resources/ThirdPartyLicenses"
 mkdir -p "$LICENSES"
+cp "$ROOT_DIR/Resources/Builtins/VaporAppCore-NOTICES.txt" "$LICENSES/"
 python3 "$ROOT_DIR/scripts/swift-notices.py" --check
 cp "$ROOT_DIR/Resources/Builtins/VaporSwift-NOTICES.txt" "$LICENSES/"
 ditto "$SPARKLE_SRC" "$OUT_PATH/Contents/Frameworks/Sparkle.framework"

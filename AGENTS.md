@@ -132,3 +132,7 @@ The New Task checkpoints open the real composer on a clean simulator, check that
 
 
 The visible scroll timing test uses 100 synthetic sessions in the real compact Mac window. Run it on the scheduled display with `host-run --lane=mac-ui --mode=heavy --label=vapor-scroll-timing --artifacts=dist/scroll-performance.json -- env DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer VAPOR_SCROLL_RECEIPT=dist/scroll-performance.json bash scripts/check-apple.sh release VaporAppTests.DisplayScrollTests`. It measures main-thread display-link callback intervals during actual scrolling. The receipt records the display’s maximum refresh rate, how far the content scrolled, visibility and timing samples. Runners with a lower refresh rate write the detected value and skip the measurement.
+
+## Rust SDK parity
+
+Apple builds resolve the immutable Rust XCFramework pinned by `Resources/Builtins/app-core-release.json`. Run `python3 scripts/check-app-core-sdk.py --release` after any pin update to check the generated Swift bindings, surface tokens and redistributable notices against the same GitHub release.
