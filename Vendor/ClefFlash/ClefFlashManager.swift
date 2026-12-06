@@ -1,3 +1,4 @@
+import ClefHalfPrecision
 import CoreML
 import Foundation
 
@@ -136,13 +137,13 @@ public actor ClefFlashManager {
         let half = dim / 2
         let cosArray = try MLMultiArray(shape: [length as NSNumber, dim as NSNumber], dataType: .float16)
         let sinArray = try MLMultiArray(shape: [length as NSNumber, dim as NSNumber], dataType: .float16)
-        let c = cosArray.dataPointer.assumingMemoryBound(to: Float16.self)
-        let s = sinArray.dataPointer.assumingMemoryBound(to: Float16.self)
+        let c = cosArray.dataPointer.assumingMemoryBound(to: UInt16.self)
+        let s = sinArray.dataPointer.assumingMemoryBound(to: UInt16.self)
         for position in 0..<length {
             for i in 0..<half {
                 let angle = Double(position) / pow(config.ropeTheta, Double(2 * i) / Double(dim))
-                let cv = Float16(Foundation.cos(angle))
-                let sv = Float16(Foundation.sin(angle))
+                let cv = vapor_clef_encode_half(Foundation.cos(angle))
+                let sv = vapor_clef_encode_half(Foundation.sin(angle))
                 c[position * dim + i] = cv
                 c[position * dim + half + i] = cv
                 s[position * dim + i] = sv
@@ -175,8 +176,8 @@ public actor ClefFlashManager {
         let row = try MLMultiArray(shape: [1, L as NSNumber, D as NSNumber], dataType: .float16)
         let padID = config.padID
         embeddings.withUnsafeBytes { raw in
-            let table = raw.bindMemory(to: Float16.self).baseAddress!
-            let out = row.dataPointer.assumingMemoryBound(to: Float16.self)
+            let table = raw.bindMemory(to: UInt16.self).baseAddress!
+            let out = row.dataPointer.assumingMemoryBound(to: UInt16.self)
             for position in 0..<L {
                 let token = position < record.inputIDs.count ? record.inputIDs[position] : padID
                 (out + position * D).update(from: table + token * D, count: D)
@@ -200,14 +201,14 @@ public actor ClefFlashManager {
         let dst = states.dataPointer.assumingMemoryBound(to: Float.self)
         let rowStride = hidden.strides[1].intValue
         let colStride = hidden.strides[2].intValue
-        let src = hidden.dataPointer.assumingMemoryBound(to: Float16.self)
+        let src = hidden.dataPointer.assumingMemoryBound(to: UInt16.self)
         for row in 0..<L {
-            for col in 0..<D { dst[row * D + col] = Float(src[row * rowStride + col * colStride]) }
+            for col in 0..<D { dst[row * D + col] = vapor_clef_decode_half(src[row * rowStride + col * colStride]) }
         }
         let (headInputs, optionCount) = try outputEmbeddings.withUnsafeBytes { raw in
             try ClefVisionHost.headInputs(
                 record: record, states: states, length: L, maxQ: config.maxQuestions, maxO: config.maxOptions,
-                embeddings: raw.bindMemory(to: Float16.self), hidden: D)
+                embeddings: raw.bindMemory(to: UInt16.self), hidden: D)
         }
         let headOutput = try head.prediction(from: headInputs)
         guard let logits = headOutput.featureValue(for: "logits")?.multiArrayValue else {

@@ -1,10 +1,11 @@
+import ClefHalfPrecision
 import CoreML
 import Foundation
 
 enum ClefVisionHost {
     static func headInputs(
         record: ClefEncodedRecord, states: MLMultiArray, length: Int, maxQ: Int, maxO: Int,
-        embeddings: UnsafeBufferPointer<Float16>, hidden: Int
+        embeddings: UnsafeBufferPointer<UInt16>, hidden: Int
     ) throws -> (MLFeatureProvider, Int) {
         let n = record.inputIDs.count
         let nQ = record.questions.count
@@ -43,7 +44,7 @@ enum ClefVisionHost {
                 let dst = lex + j * hidden
                 for position in optionSpan {
                     let src = embeddings.baseAddress! + record.inputIDs[position] * hidden
-                    for d in 0..<hidden { dst[d] += Float(src[d]) }
+                    for d in 0..<hidden { dst[d] += vapor_clef_decode_half(src[d]) }
                 }
                 for d in 0..<hidden { dst[d] /= Float(optionSpan.count) }
                 j += 1

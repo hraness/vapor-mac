@@ -41,7 +41,8 @@ targets.append(.target(name: "BonsaiEngine", dependencies: [
     .product(name: "MLXFast", package: "mlx-swift"),
     .product(name: "Tokenizers", package: "swift-transformers")
 ], path:"Vendor/BonsaiEngine", exclude:["UPSTREAM"], resources:[.copy("LICENSE"),.copy("NOTICE")],swiftSettings:[.swiftLanguageMode(.v5)]))
-targets.append(.target(name: "ClefFlash", path: "Vendor/ClefFlash", exclude: ["UPSTREAM"], resources: [.copy("LICENSE")]))
+targets.append(.target(name: "ClefHalfPrecision", path: "Vendor/ClefHalfPrecision"))
+targets.append(.target(name: "ClefFlash", dependencies: ["ClefHalfPrecision"], path: "Vendor/ClefFlash", exclude: ["UPSTREAM"], resources: [.copy("LICENSE")]))
 products.append(.library(name: "VaporML", targets: ["VaporML"]))
 products.append(.library(name: "VaporUI", targets: ["VaporUI"]))
 products.append(.executable(name: "Vapor", targets: ["VaporApp"]))
@@ -95,14 +96,14 @@ targets.append(
         ]
     )
 )
-targets.append(.testTarget(name: "VaporMLTests", dependencies: ["VaporML", "VaporMacCore"]))
+targets.append(.testTarget(name: "VaporMLTests", dependencies: ["VaporML", "VaporMacCore", "ClefHalfPrecision"]))
 targets.append(.testTarget(name: "VaporAppTests", dependencies: ["VaporApp"]))
 #endif
 
 // Keep diagnostics strict on shipped Swift sources and their tests. Passing
 // -warnings-as-errors to every dependency conflicts with Xcode's package-level
 // -suppress-warnings on some supported SwiftBuild releases.
-for target in targets where target.type != .binary && target.name != "WhistleRuntime" {
+for target in targets where target.type != .binary && !["WhistleRuntime", "ClefHalfPrecision"].contains(target.name) {
     target.swiftSettings = (target.swiftSettings ?? []) + [.treatAllWarnings(as: .error)]
 }
 
