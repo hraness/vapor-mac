@@ -20,6 +20,7 @@ private final class DevicePluginRuntimes: @unchecked Sendable {
     static let shared = DevicePluginRuntimes()
     private let lock = NSLock()
     private var last: (scope: String, runtime: VaporAppCoreBridge)?
+    private var lastReplica: (scope: String, workspace: PairedOfflineWorkspace)?
     private var deviceKey: SymmetricKey?
 
     /// Keychain's insert-only operation resolves concurrent first launches without replacing a device identity.
@@ -52,31 +53,62 @@ private final class DevicePluginRuntimes: @unchecked Sendable {
         return key
     }
 
+    // The caller holds lock. The filename never includes the bearer or account identifier.
+    private func location(for mode: RelayConnectionMode) throws -> (scope: String, directory: URL) {
+        let scopeData: [String]
+        switch mode {
+        case .local(let endpoint): scopeData = ["local", endpoint.rawString]
+        case .cloudRelay(let origin, let token):
+            guard !token.isEmpty else { throw DevicePluginRuntimeError.invalidScope }
+            scopeData = ["relay", origin.absoluteString, token]
+        }
+        let key = try identity()
+        let scope = HMAC<SHA256>.authenticationCode(for: try JSONEncoder().encode(scopeData), using: key)
+            .map { String(format: "%02x", $0) }.joined()
+        let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let directory = root.appendingPathComponent("Vapor/DeviceExtensions/" + scope, isDirectory: true)
+        return (scope, directory)
+    }
+
+    private func prepare(_ path: URL) throws {
+        var directory = path
+        var fileAttributes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        #if os(iOS)
+        fileAttributes[.protectionKey] = FileProtectionType.completeUntilFirstUserAuthentication
+        #endif
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: fileAttributes)
+        var attributes = URLResourceValues()
+        attributes.isExcludedFromBackup = true
+        try directory.setResourceValues(attributes)
+    }
+
     func open(for mode: RelayConnectionMode) throws -> VaporAppCoreBridge {
         try lock.withLock {
-            let scopeData: [String]
-            switch mode {
-            case .local(let endpoint): scopeData = ["local", endpoint.rawString]
-            case .cloudRelay(let origin, let token):
-                guard !token.isEmpty else { throw DevicePluginRuntimeError.invalidScope }
-                scopeData = ["relay", origin.absoluteString, token]
-            }
-            let key = try identity()
-            let scope = HMAC<SHA256>.authenticationCode(for: try JSONEncoder().encode(scopeData), using: key)
-                .map { String(format: "%02x", $0) }.joined()
+            let (scope, directory) = try location(for: mode)
             if let last, last.scope == scope { return last.runtime }
-            let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            var directory = root.appendingPathComponent("Vapor/DeviceExtensions/" + scope, isDirectory: true)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            var attributes = URLResourceValues()
-            attributes.isExcludedFromBackup = true
-            try directory.setResourceValues(attributes)
+            try prepare(directory)
             let core = try SurfaceCore.open(deviceId: "apple-" + scope, path: directory.appendingPathComponent("surface.sqlite3").path)
             let runtime = VaporAppCoreBridge(surface: core)
             last = (scope, runtime)
             return runtime
         }
     }
+
+    func replica(for mode: RelayConnectionMode) throws -> PairedOfflineWorkspace {
+        guard case .cloudRelay(let origin, let token) = mode else { throw DevicePluginRuntimeError.invalidScope }
+        return try lock.withLock {
+            let (scope, directory) = try location(for: mode)
+            if let lastReplica, lastReplica.scope == scope { return lastReplica.workspace }
+            // Keep synchronized documents separate from device-local code grants and signing state.
+            let data = directory.appendingPathComponent("PairedWorkspace", isDirectory: true)
+            try prepare(data)
+            let core = try SurfaceReplica.open(deviceId: "apple-" + scope, path: data.appendingPathComponent("vapor.db").path)
+            let workspace = PairedOfflineWorkspace(native: core, origin: origin, bearer: token)
+            lastReplica = (scope, workspace)
+            return workspace
+        }
+    }
+
 }
 #endif
 
@@ -146,6 +178,17 @@ public extension VaporAppCoreBridge {
         guard installed.sha256 == approved.sha256, installed.id == approved.id,
               installed.publisher == approved.publisher, installed.version == approved.version else { throw RegistryError.mismatchedPackage }
         NotificationCenter.default.post(name: .vaporDeviceExtensionsChanged, object: nil)
+        #else
+        throw DevicePluginRuntimeError.unavailable
+        #endif
+    }
+}
+
+
+public extension PairedOfflineWorkspace {
+    static func open(for mode: RelayConnectionMode) throws -> PairedOfflineWorkspace {
+        #if canImport(VaporCoreBindings)
+        return try DevicePluginRuntimes.shared.replica(for: mode)
         #else
         throw DevicePluginRuntimeError.unavailable
         #endif

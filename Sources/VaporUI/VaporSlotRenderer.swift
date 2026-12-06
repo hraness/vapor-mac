@@ -31,6 +31,17 @@ private actor VaporBlobImageCache {
 
     init() { images.countLimit = 512 }
 
+    private func replicatedIcon(_ digest: String, source: VaporBlobSource) async -> Data? {
+        #if os(iOS)
+        guard let workspace = try? PairedOfflineWorkspace.open(for: source.client.mode),
+              let bytes = try? await workspace.icon(sha256: digest),
+              bytes.count <= 128 * 1024, ModelArtifactStore.sha256Hex(bytes) == digest else { return nil }
+        return bytes
+        #else
+        return nil
+        #endif
+    }
+
     func image(hash: String, source: VaporBlobSource?) async -> CGImage? {
         let digest = hash.hasPrefix("sha256:") ? String(hash.dropFirst(7)) : hash
         guard digest.utf8.count == 64, digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
@@ -43,6 +54,8 @@ private actor VaporBlobImageCache {
         let bytes: Data
         if let local = store.loadBlob(sha256: digest) {
             bytes = local
+        } else if let replicated = await replicatedIcon(digest, source: source) {
+            bytes = replicated
         } else if let remote = try? await source.client.fetchBlob(sha256: digest, hostId: source.hostId),
                   remote.count <= 1_048_576, ModelArtifactStore.sha256Hex(remote) == digest {
             bytes = remote
