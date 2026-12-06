@@ -279,14 +279,37 @@ cat > "$OUT_PATH/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-# Normalize @rpath: remove any SwiftPM .build/ rpaths and add @executable_path/../Frameworks.
+# SwiftPM command-line products lack an app bundle's Copy Swift Libraries phase.
+# Use the selected Xcode runtime, so older supported Macs can load the app with
+# no developer tools installed.
+if [[ -z "${DEVELOPER_DIR:-}" && "$(xcode-select -p)" == */CommandLineTools ]]; then
+  export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+fi
+swiftc_path="$(xcrun --toolchain com.apple.dt.toolchain.XcodeDefault --find swiftc)"
+toolchain_lib="$(dirname "$(dirname "$swiftc_path")")/lib"
+runtime_sources=()
+for runtime_dir in "$toolchain_lib"/swift-*/macosx; do
+  [[ -d "$runtime_dir" ]] && runtime_sources+=(--source-libraries "$runtime_dir")
+done
+xcrun swift-stdlib-tool --copy --platform macosx --scan-executable "$OUT_PATH/Contents/MacOS/Vapor" \
+  --destination "$OUT_PATH/Contents/Frameworks" "${runtime_sources[@]}"
+required_runtimes="$(otool -L "$OUT_PATH/Contents/MacOS/Vapor" | awk 'index($1, "@rpath/libswift") == 1 && $1 ~ /\.dylib$/ { print substr($1, 8) }')"
+while IFS= read -r runtime_name; do
+  [[ -n "$runtime_name" ]] || continue
+  [[ "$runtime_name" != */* && -f "$OUT_PATH/Contents/Frameworks/$runtime_name" ]] || {
+    echo "Missing back-deployed Swift runtime: $runtime_name" >&2
+    exit 1
+  }
+done <<< "$required_runtimes"
+
+# Remove build-host paths and resolve application frameworks within the bundle.
 EXEC_BIN="$OUT_PATH/Contents/MacOS/Vapor"
 HAS_FRAMEWORKS_RPATH=0
 while IFS= read -r rpath; do
   [[ -z "$rpath" ]] && continue
   if [[ "$rpath" == "@executable_path/../Frameworks" ]]; then
     HAS_FRAMEWORKS_RPATH=1
-  elif [[ "$rpath" == *".build/"* ]]; then
+  elif [[ "$rpath" == *".build/"* || "$rpath" == /*.xctoolchain/* ]]; then
     install_name_tool -delete_rpath "$rpath" "$EXEC_BIN"
   fi
 done < <(
@@ -357,6 +380,9 @@ if [[ -d "$OUT_PATH/Contents/Helpers" ]]; then
   done
 fi
 sign_sparkle_framework "$SPARKLE_FW"
+for runtime in "$OUT_PATH/Contents/Frameworks"/libswift*.dylib; do
+  [[ ! -f "$runtime" ]] || sign_item "$runtime"
+done
 sign_item "$EXEC_BIN"
 if [[ -n "${APPLE_DEVELOPER_ID:-}" ]]; then
   sign_item "$OUT_PATH" --entitlements "$ROOT_DIR/Resources/Vapor.entitlements"
