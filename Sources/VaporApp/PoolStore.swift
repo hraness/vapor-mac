@@ -1232,15 +1232,28 @@ final class PoolStore {
         }
     }
 
-    /// Settings reads a cached local projection on demand; provider usage follows its own refresh schedule.
-    func refreshTrailRunways() async {
-        guard allowConnections, connectionMode.isLocalLoopback else { return }
+    /// A burst of meter updates shares one cached snapshot read. Forecasting finishes
+    /// asynchronously on the daemon, so an incomplete read gets one delayed retry.
+    func refreshTrailRunways(for meters: Set<TrailRunways.Meter>, settlingDelay: Duration? = nil) async {
+        guard allowConnections, connectionMode.isLocalLoopback, !meters.isEmpty else { return }
         let operation = UUID()
         trailRead = operation
         let activeClient = client
-        let result = try? await activeClient.fetchLocalTrailRunways()
-        guard !Task.isCancelled, trailRead == operation, connectionMode == activeClient.mode else { return }
-        trailRunways = result ?? TrailRunways()
+        func current() -> Bool {
+            !Task.isCancelled && trailRead == operation && connectionMode == activeClient.mode
+                && meters == TrailRunways.meters(in: state.filteredAccounts)
+        }
+        // The daemon evaluates up to two forecasts at a time, with a three-second timeout each.
+        let settle = settlingDelay ?? .seconds(min(30, 1 + 3 * ((meters.count + 1) / 2)))
+        for delay in [Duration.milliseconds(150), settle] {
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard current() else { return }
+            let result = try? await activeClient.fetchLocalTrailRunways()
+            guard current() else { return }
+            trailRunways = result ?? TrailRunways()
+            let now = UInt64(Date().timeIntervalSince1970)
+            if meters.allSatisfy({ trailRunways.hasEstimate(for: $0, at: now) }) { return }
+        }
     }
 
     func probeNow(hostId: String? = nil) async {

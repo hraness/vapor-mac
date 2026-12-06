@@ -2,7 +2,7 @@ import Foundation
 
 /// Decodes only the local presentation facet. Account mutations and relay events use AccountRecord unchanged.
 public struct TrailRunways: Decodable, Sendable {
-    private struct Scope: Hashable, Sendable {
+    public struct Meter: Hashable, Sendable {
         let id: String
         let provider: ProviderKind
         let host: String?
@@ -35,10 +35,10 @@ public struct TrailRunways: Decodable, Sendable {
         }
     }
 
-    private var values: [Scope: TrailRunway] = [:]
+    private var values: [Meter: TrailRunway] = [:]
 
     public init(_ entries: [(AccountRecord, TrailRunway)] = []) {
-        for (account, runway) in entries { values[Scope(account)] = runway }
+        for (account, runway) in entries { values[Meter(account)] = runway }
     }
 
     enum Keys: String, CodingKey { case accounts }
@@ -46,16 +46,25 @@ public struct TrailRunways: Decodable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
         let rows = try container.decode([Row].self, forKey: .accounts)
-        var seen = Set<Scope>()
+        var seen = Set<Meter>()
         for row in rows {
-            let scope = Scope(row.account)
+            let scope = Meter(row.account)
             values[scope] = seen.insert(scope).inserted ? row.runway : nil
         }
     }
 
+    public static func meters(in accounts: [AccountRecord]) -> Set<Meter> {
+        Set(accounts.filter { $0.usage?.fiveHour != nil || $0.usage?.weekly != nil }.map(Meter.init))
+    }
+
+    public func hasEstimate(for meter: Meter, at now: UInt64) -> Bool {
+        guard let at = meter.meterAt, at <= now, now - at <= 900 else { return false }
+        return values[meter]?.description(at: now) != nil
+    }
+
     public func description(for account: AccountRecord, at now: UInt64) -> String? {
         guard let stamp = account.usage?.observedAtSecs, stamp <= now, now - stamp <= 900,
-              let runway = values[Scope(account)] else { return nil }
+              let runway = values[Meter(account)] else { return nil }
         return runway.description(at: now)
     }
 }

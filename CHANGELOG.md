@@ -4,7 +4,7 @@ All notable changes to Vapor for Mac are documented in this file.
 
 ## 0.10.2
 
-- Open Settings → Accounts to see how long a quota would last at its recent pace and whether it should reset first. Vapor reads the local Trail estimate when you open Accounts or refresh usage.
+- Open Settings → Accounts to see how long a quota would last at its recent pace and whether it should reset first. While Accounts is open, Vapor updates the estimate when the local daemon reports new meter readings.
 
 ## 0.10.1
 
