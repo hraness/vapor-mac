@@ -3,6 +3,19 @@ import XCTest
 @testable import VaporMacCore
 
 final class WireContractTests: XCTestCase {
+    func testIconTileWithoutDownloadedBytesKeepsItsGlyphAccentAndComposedChild() throws {
+        let wire = try JSONDecoder().decode(JSONValue.self, from: Data(#"""
+        {"kind":"icon_tile","fallback_glyph":"◇","accent_hex":"#987654","size_pt":18,
+         "child":{"kind":"stack","axis":"horizontal","gap_pt":2,"children":[{"kind":"badge_pill","label":"owner"},{"kind":"default_slot"}]}}
+        """#.utf8))
+        let node = try XCTUnwrap(VaporAppCoreBridge.nativeSlot(wire, task: nil))
+        XCTAssertEqual(node, .iconTile(
+            sha256: "", sizePt: 18, fallbackGlyph: "◇", accentHex: "#987654",
+            child: .stack(axis: .horizontal, spacingPt: 2, children: [.badgePill(text: "owner"), .defaultSlot])
+        ))
+        XCTAssertTrue(node.containsDefaultSlot)
+    }
+
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
 

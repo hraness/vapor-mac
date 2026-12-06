@@ -8,7 +8,7 @@ import VaporMacCore
 import VaporML
 import WebKit
 
-// MARK: - Content-Addressed Decoded `CGImage` Icon Cache (120Hz Zero-Hitch)
+// MARK: - Content-Addressed Decoded `CGImage` Icon Cache
 
 public struct VaporBlobSource: Sendable {
     public let client: VaporClient
@@ -118,6 +118,8 @@ public struct VaporIconTileView: View {
     @State private var image: CGImage?
     @State private var loadedRequest: ImageRequest?
     public let sha256: String
+    let fallbackGlyph: String?
+    let accentHex: String?
     public var sizePt: CGFloat = 18
     public var cornerRadiusPt: CGFloat = 4.5
     public var statusMark: TaskMark?
@@ -130,9 +132,13 @@ public struct VaporIconTileView: View {
         cornerRadiusPt: CGFloat = 4.5,
         statusMark: TaskMark? = nil,
         fallbackSeed: String? = nil,
-        providerSlot: Int = 1
+        providerSlot: Int = 1,
+        fallbackGlyph: String? = nil,
+        accentHex: String? = nil
     ) {
         self.sha256 = sha256
+        self.fallbackGlyph = fallbackGlyph
+        self.accentHex = accentHex
         self.sizePt = sizePt
         self.cornerRadiusPt = cornerRadiusPt
         self.statusMark = statusMark
@@ -153,10 +159,18 @@ public struct VaporIconTileView: View {
                     .clipShape(shape)
                     .overlay(shape.strokeBorder(VaporTheme.panelRim, lineWidth: 0.5))
             } else {
+                let tint = accentHex.map(VaporCanvas2DView.parseHex)
+                    ?? VaporTheme.color(for: ProviderPaletteSlot(rawValue: providerSlot) ?? .slot1Claude)
                 shape
                     .fill(VaporTheme.fieldBg)
                     .frame(width: sizePt, height: sizePt)
-                    .overlay(shape.strokeBorder(VaporTheme.rule, lineWidth: 0.5))
+                    .overlay {
+                        Text(fallbackGlyph ?? VaporGlyph.sparkle.rawValue)
+                            .font(VaporFont.regular(sizePt * 0.72))
+                            .foregroundStyle(tint)
+                            .accessibilityHidden(true)
+                    }
+                    .overlay(shape.strokeBorder(tint.opacity(0.36), lineWidth: 0.5))
             }
 
             if let statusMark {
@@ -182,7 +196,7 @@ public struct VaporIconTileView: View {
     }
 }
 
-// MARK: - Declarative `VaporSlotRenderer` (120Hz Native + Tier-3 Isolated `vapor-plugin://` WKWebView)
+// MARK: - Declarative `VaporSlotRenderer` (Native + Tier-3 Isolated `vapor-plugin://` WKWebView)
 
 public struct VaporSlotRenderer<DefaultContent: View>: View {
     public let node: VaporViewNode
@@ -210,15 +224,25 @@ public struct VaporSlotRenderer<DefaultContent: View>: View {
         case .defaultSlot:
             defaultContent()
 
-        case .iconTile(let sha256, let sizePt, let cornerRadiusPt, let statusMark, _):
+        case .iconTile(let sha256, let sizePt, let cornerRadiusPt, let statusMark, let wraps, let glyph, let accent, let child):
             VaporIconTileView(
                 sha256: sha256,
                 sizePt: CGFloat(sizePt),
                 cornerRadiusPt: CGFloat(cornerRadiusPt),
                 statusMark: statusMark,
                 fallbackSeed: fallbackSeed,
-                providerSlot: providerSlot
+                providerSlot: providerSlot,
+                fallbackGlyph: glyph,
+                accentHex: accent
             )
+            .overlay(alignment: .bottomTrailing) {
+                if let child {
+                    VaporSlotRenderer(node: child, fallbackSeed: fallbackSeed, providerSlot: providerSlot,
+                                      onAction: onAction, defaultContent: defaultContent)
+                } else if wraps && statusMark == nil {
+                    defaultContent()
+                }
+            }
 
         case .badgePill(let text, let tone, _):
             VaporMonoChip(text: text, tint: Self.color(for: tone))
@@ -498,7 +522,7 @@ private struct VaporForumThreadNodeView: View {
     }
 }
 
-// MARK: - 120Hz `SwiftUI.Canvas` 2D Renderer
+// MARK: - `SwiftUI.Canvas` 2D Renderer
 
 private struct VaporCanvas2DView: View {
     let widthPt: CGFloat
@@ -540,7 +564,7 @@ private struct VaporCanvas2DView: View {
         .frame(width: widthPt, height: heightPt)
     }
 
-    private static func parseHex(_ hex: String) -> Color {
+    fileprivate static func parseHex(_ hex: String) -> Color {
         let clean = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
         var val: UInt64 = 0
         Scanner(string: clean).scanHexInt64(&val)

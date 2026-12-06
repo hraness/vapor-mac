@@ -121,14 +121,15 @@ In **Settings → Extensions**, review the package publisher, digest, destinatio
 
 ## Architecture
 
-Vapor for macOS is split into two SwiftPM targets:
+The Mac and iPhone apps share three Swift targets.
 
-- **`Sources/VaporMacCore/`** — Pure Foundation, cross-platform (`macOS` + `Linux`) wire models (`PoolSnapshot`, `TaskRecord`, `DispatchRequest`, `FocusTaskResponse`, `ProjectInfo`, `BrowserTab`, `BrowserProfilesPayload`, `BrowserRPCEnvelope`, 12 `PoolEvent` variants), deterministic `PoolReducer`, `RexFocusHelper`, `NotificationPolicy`, `ReconnectBackoff`, `AccountSlug`, `ProfileLoginPlan`, `LocalDaemonDiscovery`, `LocalBrowserDiscovery`, and `DurationFormatter`. Covered by unit tests, canonical Rust golden `v1.json` contract tests, and 500-seed deterministic simulation testing (DST).
-- **`Sources/VaporApp/`** — Thin macOS AppKit + SwiftUI + Sparkle 2 shell (`AppDelegate`, `GlobalHotkey`, `PoolStore`, `PoolView`, `TasksView`, `ActivityView`, `AddAccountView`, `SettingsView`, `NotificationManager`, `TerminalLauncher`) with zero business logic and zero extra SwiftPM dependencies.
+- **VaporMacCore** implements the daemon and relay wire contracts, connection state, per-device approval flow and offline storage. On Apple platforms, generated Swift bindings call the Rust session presenter and extension engine.
+- **VaporUI** renders the shared slot tree, workspace pages, provider icons, scroll views and custom controls. The Mac app owns its menu bar, windows and Sparkle updates. The iOS app owns its companion views and notification handling.
+- **VaporML** manages optional local models, verifies the downloaded files and runs supported inference on the device. The Mac app exposes its local model service to the daemon through an owner-only Unix socket.
 
-## Linux-First CI
+## Continuous integration
 
-Because `VaporMacCore` has zero Apple-only imports, `VaporMacCoreTests` (including wire contract tests and 500-seed DST) run on `ubuntu-latest` (`swift:6.0-jammy`) on every push and pull request. The `macos-15` compile job runs only when a PR touches `Sources/VaporApp/**`, `Package.swift`, or `scripts/**` (and on `main`), keeping CI fast and cost-disciplined.
+Linux runs the cross-platform core tests, Rust wire fixtures and 500-seed simulations. Native changes also build and test the Swift package with warnings as errors on a macOS 26 runner, render synthetic app checkpoints, and build the iOS simulator app with its APNs configuration.
 
 ## Development
 

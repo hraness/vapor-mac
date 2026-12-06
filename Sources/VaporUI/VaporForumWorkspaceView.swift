@@ -3,7 +3,7 @@ import VaporMacCore
 
 // MARK: - Shared Native `Forum` Workspace Page (macOS Regular/Compact + iOS)
 
-/// Renders the `@vapor/forum` workspace tab natively at 120Hz via `VaporSmoothScrollView` and `VaporSlotRenderer`.
+/// Renders the `@vapor/forum` workspace tab via `VaporSmoothScrollView` and `VaporSlotRenderer`.
 public struct VaporForumWorkspaceView: View {
     public let snapshot: ForumSnapshot
     @Binding public var selectedThreadId: String?

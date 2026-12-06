@@ -39,11 +39,11 @@ private struct VaporScrollDocument<Content: View>: View {
     }
 }
 
-// MARK: - macOS 120Hz Layer-Backed NSScrollView + Matte Overlay Scroller
+// MARK: - macOS Layer-Backed NSScrollView + Matte Overlay Scroller
 
 #if os(macOS)
 /// Flipped `NSClipView` with GPU-backed layer compositing (`layerContentsRedrawPolicy = .onSetNeedsDisplay`)
-/// so scrolling composites existing GPU layers at 120Hz ProMotion without re-rasterizing the viewport.
+/// so the compositor can reuse existing layers while scrolling on ProMotion displays.
 public final class VaporGPUClipView: NSClipView {
     override public var isFlipped: Bool { true }
 
@@ -180,7 +180,7 @@ private final class VaporHostingScrollView<Content: View>: NSScrollView {
 }
 #endif
 
-// MARK: - iOS 120Hz ProMotion UIScrollView + Custom 4pt Matte `paperWhite@24%` Indicator
+// MARK: - iOS UIScrollView + Custom 4pt Matte `paperWhite@24%` Indicator
 
 #if os(iOS)
 private final class VaporIOSHostingScrollView<Content: View>: UIScrollView, UIScrollViewDelegate {
@@ -340,7 +340,7 @@ private final class VaporIOSHostingScrollView<Content: View>: UIScrollView, UISc
 
 // MARK: - Cross-Platform `VaporScrollController` & `VaporSmoothScrollView`
 
-/// Programmatic 120Hz scroll controller shared by macOS (`NSScrollView`) and iOS (`UIScrollView`).
+/// Programmatic scroll controller shared by macOS (`NSScrollView`) and iOS (`UIScrollView`).
 @MainActor
 public final class VaporScrollController {
     #if os(macOS)

@@ -196,7 +196,7 @@ public struct VaporViewSection: Codable, Equatable, Hashable, Identifiable, Send
     }
 }
 
-/// Deterministic 2D vector drawing commands rendered natively via `SwiftUI.Canvas` at 120Hz.
+/// Deterministic 2D vector drawing commands rendered natively via `SwiftUI.Canvas`.
 public enum VaporCanvasCommand: Codable, Equatable, Hashable, Sendable {
     case clear(hexColor: String)
     case line(x1: Double, y1: Double, x2: Double, y2: Double, strokeHex: String, lineWidth: Double)
@@ -215,7 +215,10 @@ public indirect enum VaporViewNode: Codable, Equatable, Hashable, Sendable {
         sizePt: Double = 18.0,
         cornerRadiusPt: Double = 4.5,
         statusMark: TaskMark? = nil,
-         wrapsDefaultSlot: Bool = false
+        wrapsDefaultSlot: Bool = false,
+        fallbackGlyph: String? = nil,
+        accentHex: String? = nil,
+        child: VaporViewNode? = nil
     )
     case badgePill(text: String, tone: VaporBadgeTone = .neutral, glyph: String? = nil)
     case stack(axis: VaporStackAxis, spacingPt: Double = 6.0, children: [VaporViewNode])
@@ -244,8 +247,8 @@ public indirect enum VaporViewNode: Codable, Equatable, Hashable, Sendable {
         switch self {
         case .defaultSlot:
             return true
-        case .iconTile(_, _, _, _, let wraps):
-            return wraps
+        case .iconTile(_, _, _, _, let wraps, _, _, let child):
+            return wraps || child?.containsDefaultSlot == true
         case .stack(_, _, let children):
             return children.contains(where: \.containsDefaultSlot)
         case .sectionList(let sections):

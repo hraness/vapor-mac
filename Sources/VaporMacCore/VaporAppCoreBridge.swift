@@ -250,7 +250,8 @@ public final class VaporAppCoreBridge: @unchecked Sendable {
             sizePt: 18.0,
             cornerRadiusPt: 4.5,
             statusMark: TaskPresentation.mark(for: task),
-            wrapsDefaultSlot: inner.containsDefaultSlot
+            wrapsDefaultSlot: inner == .defaultSlot,
+            child: inner == .defaultSlot ? nil : inner
         )
     }
 
@@ -268,7 +269,8 @@ public final class VaporAppCoreBridge: @unchecked Sendable {
             sizePt: 20.0,
             cornerRadiusPt: 5.0,
             statusMark: TaskPresentation.mark(for: task),
-            wrapsDefaultSlot: inner.containsDefaultSlot
+            wrapsDefaultSlot: inner == .defaultSlot,
+            child: inner == .defaultSlot ? nil : inner
         )
     }
 
@@ -394,10 +396,19 @@ public final class VaporAppCoreBridge: @unchecked Sendable {
         switch wire["kind"]?.stringValue {
         case "default_slot": return .defaultSlot
         case "icon_tile":
-            guard let hash = wire["icon_sha256"]?.stringValue else { return .defaultSlot }
-            let wraps = wire["child"]?["kind"]?.stringValue == "default_slot"
-            return .iconTile(sha256: hash, sizePt: min(128, max(1, wire["size_pt"]?.doubleValue ?? 18)),
-                             statusMark: wraps ? task.map { TaskPresentation.mark(for: $0) } : nil, wrapsDefaultSlot: wraps)
+            let glyph = wire["fallback_glyph"]?.stringValue
+            let accent = wire["accent_hex"]?.stringValue
+            let child = wire["child"].flatMap { decodeAdmittedSlot($0, task: task) }
+            let wraps = child == .defaultSlot
+            return .iconTile(
+                sha256: wire["icon_sha256"]?.stringValue ?? "",
+                sizePt: min(128, max(1, wire["size_pt"]?.doubleValue ?? 18)),
+                statusMark: wraps ? task.map { TaskPresentation.mark(for: $0) } : nil,
+                wrapsDefaultSlot: wraps,
+                fallbackGlyph: glyph.flatMap { $0.count == 1 && $0.utf8.count <= 16 ? $0 : nil },
+                accentHex: accent.flatMap { [7, 9].contains($0.utf8.count) && $0.first == "#" && $0.dropFirst().allSatisfy(\.isHexDigit) ? $0 : nil },
+                child: wraps ? nil : child
+            )
         case "badge_pill": return wire["label"]?.stringValue.map { .badgePill(text: $0) }
         case "status_banner": return wire["message"]?.stringValue.map { .statusBanner(tone: .neutral, title: "", message: $0) }
         case "action_button":
