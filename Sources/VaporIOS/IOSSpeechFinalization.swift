@@ -60,6 +60,7 @@ final class IOSSpeechFinalization {
             guard let progress = self?.progress else { return }
             progress.completedUnitCount = max(0, progress.totalUnitCount - Int64(max(0, total - processed)))
         }
+        #if compiler(>=6.4)
         if #available(iOS 27, *) {
             Task {
                 do {
@@ -67,12 +68,13 @@ final class IOSSpeechFinalization {
                     markSubmitted()
                 } catch { Self.pending[identifier] = nil }
             }
-        } else {
-            do {
-                try BGTaskScheduler.shared.submit(request)
-                markSubmitted()
-            } catch { Self.pending[identifier] = nil }
+            return
         }
+        #endif
+        do {
+            try BGTaskScheduler.shared.submit(request)
+            markSubmitted()
+        } catch { Self.pending[identifier] = nil }
     }
 
     private func markSubmitted() {
